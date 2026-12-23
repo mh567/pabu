@@ -4,7 +4,8 @@ const FIELDS = ['theme', 'themeStyle', 'showBookmarkIcons', 'searchEngine', 'sea
 // 新主题在此注册；样式集中在 themes.css，明暗偏好独立保留。
 const THEMES = Object.freeze({
     classic: Object.freeze({ name: '经典', mode: null }),
-    prism: Object.freeze({ name: '棱镜', mode: 'dark' })
+    prism: Object.freeze({ name: '棱镜', mode: 'dark' }),
+    liquid: Object.freeze({ name: '液态玻璃', mode: 'light' })
 });
 const LEGACY_THEMES = Object.freeze({ graphite: 'prism' });
 function normalizeLegacy(config) {

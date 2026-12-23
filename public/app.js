@@ -7,6 +7,17 @@
     const html = (str) => { const t = document.createElement('template'); t.innerHTML = str.trim(); return t.content.firstChild; };
     const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
 
+    // 共用一次动态导入。模块加载期间可能再次切换主题，以当前 DOM 为准。
+    let glassModule;
+    function syncGlassControls() {
+        if (!glassModule && document.documentElement.dataset.themeStyle !== 'liquid') return;
+        glassModule ??= import('/liquid-glass.js');
+        glassModule.then(module => module.updateGlass()).catch(error => {
+            glassModule = null;
+            console.warn('液态玻璃控件加载失败', error);
+        });
+    }
+
     // ========== 端到端加密工具 ==========
     const Crypto = {
         // 一期服务器中转文件仍用单词取件码派生 AES-GCM 密钥。
@@ -209,6 +220,7 @@
 
     class App {
         constructor() {
+            try { this.temporaryEngineMode = localStorage.getItem('pabu.engine.once') === '1'; } catch {}
             this.adminPage = location.pathname === '/admin' || location.pathname === '/admin/';
             this.config = null;
             this.authenticated = false;
@@ -3241,7 +3253,8 @@
             if (modeSelect) { modeSelect.disabled = fixed; modeSelect.value = theme; }
             document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
                 const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-                meta.content = appearance.style === 'prism' ? '#1b232b' : dark ? '#211f1c' : '#efede8';
+                const colors = { prism: '#1b232b', liquid: '#d9edfb' };
+                meta.content = colors[appearance.style] || (dark ? '#211f1c' : '#efede8');
                 if (theme === 'auto') {
                     meta.content = meta.media.includes('dark') ? '#211f1c' : '#efede8';
                 }
@@ -3255,6 +3268,7 @@
                 root.setAttribute('data-theme', theme);
             }
             this.renderHomeThemeSwitcher();
+            syncGlassControls();
         }
 
         render() {
@@ -3262,15 +3276,29 @@
             this.renderGrid();
         }
 
-        renderEngines() {
-            const current = this.config.searchEngines.find(e => e.id === this.config.searchEngine) || this.config.searchEngines[0];
-            $('#engineName').textContent = current.name;
-            $('#engineBtn').setAttribute('aria-label', `选择搜索引擎，当前为${current.name}`);
+        selectedEngine() {
+            const engines = this.config.searchEngines;
+            return engines.find(e => e.id === this.nextSearchEngine)
+                || engines.find(e => e.id === this.config.searchEngine) || engines[0];
+        }
 
+        renderEngines() {
+            const current = this.selectedEngine();
+            const temporary = current.id !== this.config.searchEngine;
+            const button = $('#engineBtn');
+            $('#engineName').textContent = current.name;
+            button.dataset.temporary = String(temporary);
+            button.title = current.name + (temporary ? ' · 仅下次网页搜索' : ' · 切换搜索引擎');
+            button.setAttribute('aria-label', '选择搜索引擎，当前为' + button.title);
             const dropdown = $('#engineDropdown');
+            dropdown.setAttribute('role', 'group');
+            button.removeAttribute('aria-haspopup');
             dropdown.innerHTML = this.config.searchEngines.map((e, i) =>
-                `<button type="button" role="option" aria-selected="${e.id === this.config.searchEngine}" class="engine-option${e.id === this.config.searchEngine ? ' active' : ''}" style="--option-index:${i}" data-id="${this.esc(e.id)}">${this.esc(e.name)}</button>`
-            ).join('');
+                `<button type="button" aria-pressed="${e.id === current.id}" class="engine-option${e.id === current.id ? ' active' : ''}" style="--option-index:${i}" data-id="${this.esc(e.id)}">${this.esc(e.name)}</button>`
+            ).join('') + `<div class="engine-preferences">
+                <button type="button" role="switch" aria-checked="${!this.temporaryEngineMode}">记住选择<i></i></button>
+                <button type="button" data-manage-engines>管理搜索引擎<span aria-hidden="true">›</span></button>
+            </div>`;
         }
 
         /**
@@ -3337,6 +3365,7 @@
                         <div class="bookmarks"></div>
                     </section>
                 `);
+                section.dataset.groupId = cat.id;
                 const bms = $('.bookmarks', section);
                 cat.bookmarks.forEach((bm, bmIdx) => {
                     bms.appendChild(this.createBookmark(bm, catIdx, bmIdx, surface));
@@ -3422,7 +3451,7 @@
             $('#searchForm').onsubmit = event => { event.preventDefault(); this.handleSearch(); };
             const input = $('#searchInput');
             input.addEventListener('keydown', event => {
-                if (event.key !== 'Enter') return;
+                if (event.key !== 'Enter' || event.isComposing) return;
                 if (this.pasteMode && (event.shiftKey || event.ctrlKey || event.metaKey)) return;
                 if (!event.shiftKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); this.handleSearch(); }
             });
@@ -3511,19 +3540,65 @@
                 event.stopPropagation();
                 const rect = engineBtn.getBoundingClientRect();
                 const wrapperRect = dropdown.parentElement.getBoundingClientRect();
-                const width = Math.min(rect.width, window.innerWidth - 24);
+                const width = Math.min(window.innerWidth <= 560 ? 172 : 184, window.innerWidth - 24);
                 dropdown.style.width = `${width}px`;
                 dropdown.style.left = `${rect.left - wrapperRect.left}px`;
                 dropdown.hidden = !dropdown.hidden;
                 engineBtn.setAttribute('aria-expanded', String(!dropdown.hidden));
-                if (!dropdown.hidden) dropdown.querySelector('.engine-option.active')?.focus();
+                if (!dropdown.hidden) {
+                    const below = window.innerHeight - rect.bottom - 20;
+                    const above = rect.top - 20;
+                    const upward = below < 300 && above > below;
+                    dropdown.style.maxHeight = Math.max(44, upward ? above : below) + 'px';
+                    dropdown.style.overflowY = 'auto';
+                    dropdown.style.top = upward ? 'auto' : (rect.bottom - wrapperRect.top + 8) + 'px';
+                    dropdown.style.bottom = upward ? (wrapperRect.bottom - rect.top + 8) + 'px' : 'auto';
+                    dropdown.querySelector('.engine-option.active')?.focus();
+                }
             };
-            dropdown.onclick = event => {
+            dropdown.onkeydown = event => {
+                const keys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+                if (!keys.includes(event.key)) return;
+                event.preventDefault();
+                const items = [...dropdown.querySelectorAll('button')];
+                const i = items.indexOf(document.activeElement);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+                    (i + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                items[next].focus();
+            };
+            dropdown.onclick = async event => {
+                const toggle = event.target.closest('[role="switch"]');
+                if (toggle) {
+                    this.temporaryEngineMode = !this.temporaryEngineMode;
+                    try { localStorage.setItem('pabu.engine.once', this.temporaryEngineMode ? '1' : '0'); } catch {}
+                    toggle.setAttribute('aria-checked', String(!this.temporaryEngineMode));
+                    return;
+                }
+                const manage = event.target.closest('[data-manage-engines]');
                 const option = event.target.closest('.engine-option');
-                if (!option) return;
-                this.config.searchEngine = option.dataset.id;
-                this.saveLocalNavigation();
-                this.renderEngines(); dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); input.focus();
+                if (!manage && !option) return;
+                dropdown.hidden = true;
+                engineBtn.setAttribute('aria-expanded', 'false');
+                if (manage) {
+                    if (!this.editLayout) await this.toggleEditLayout();
+                    if (!this.editLayout) return;
+                    this.setLocalDrawerOpen(true);
+                    const editor = $('#localEnginesDetails');
+                    editor.open = true;
+                    await Promise.allSettled($('#localNavigationTools').getAnimations().map(animation => animation.finished));
+                    if (!this.editLayout || !editor.open) return;
+                    editor.scrollIntoView({ block: 'start' });
+                    editor.querySelector('summary').focus({ preventScroll: true });
+                    return;
+                }
+                this.nextSearchEngine = null;
+                if (this.temporaryEngineMode) this.nextSearchEngine = option.dataset.id;
+                else if (option.dataset.id !== this.config.searchEngine) {
+                    this.config.searchEngine = option.dataset.id;
+                    this.saveLocalNavigation();
+                }
+                this.renderEngines();
+                input.focus();
             };
             document.onclick = event => {
                 if (!event.target.closest('.search-wrapper')) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); }
@@ -4150,9 +4225,14 @@
         search() {
             const q = $('#searchInput').value.trim();
             if (!q) return;
-            const engine = this.config.searchEngines.find(e => e.id === this.config.searchEngine);
-            if (engine) window.open(engine.url + encodeURIComponent(q), '_blank');
+            const engine = this.selectedEngine();
+            if (engine) window.open(engine.url + encodeURIComponent(q), '_blank', 'noopener');
+            if (this.nextSearchEngine) {
+                this.nextSearchEngine = null;
+                this.renderEngines();
+            }
             $('#searchInput').value = '';
+            $('#searchInput').dispatchEvent(new Event('pabu-search-change'));
         }
 
         // ========== 书签模糊检索 ==========
@@ -4370,6 +4450,11 @@
             const header = $('#siteHeader');
             if (!header || !this.siteConfig) return;
             const engine = this.siteConfig.searchEngines.find(e => e.id === this.siteConfig.searchEngine) || this.siteConfig.searchEngines[0];
+            const name = header.querySelector('.engine-name');
+            if (name) {
+                name.textContent = engine?.name || '';
+                return;
+            }
             header.innerHTML = `<div class="search-wrapper"><div class="search" role="presentation">
                 <span class="search-engine" aria-hidden="true"><span class="engine-name">${this.esc(engine ? engine.name : '')}</span><svg class="engine-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
                 <textarea class="search-input" rows="1" readonly tabindex="-1" aria-hidden="true" placeholder="搜索网页"></textarea>
@@ -4384,6 +4469,7 @@
             root.dataset.themeStyle = appearance.style;
             if (appearance.mode === 'auto') root.removeAttribute('data-theme');
             else root.setAttribute('data-theme', appearance.mode);
+            syncGlassControls();
         }
 
         renderSiteThemeSwitcher() {

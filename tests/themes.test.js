@@ -124,7 +124,7 @@ test('themes: fixed dark style preserves the saved classic mode', () => {
     assert.deepEqual(schema.appearance({ ...config, themeStyle: 'classic', theme: 'light' }), { style: 'classic', mode: 'light' });
 });
 
-for (const style of ['prism']) {
+for (const [style, mode] of [['prism', 'dark'], ['liquid', 'light']]) {
     test(`themes: ${style} persists through real HTTP writes and restart`, async t => {
         const fs = require('node:fs');
         const path = require('node:path');
@@ -136,19 +136,20 @@ for (const style of ['prism']) {
         const login = await app.request('/api/verify-password', { password: 'StrongPass123!', body: {} });
         const cookie = login.headers.get('set-cookie').split(';')[0];
         const site = await (await app.request('/api/admin/navigation', { cookie })).json();
-        const themed = { ...site.config, themeStyle: style, theme: 'light' };
+        const savedMode = mode === 'light' ? 'dark' : 'light';
+        const themed = { ...site.config, themeStyle: style, theme: savedMode };
         assert.equal((await app.request('/api/admin/navigation', { cookie, body: { config: themed, revision: site.revision, operationId: 'theme-site' } })).status, 200);
         assert.equal((await (await app.request('/api/config')).json()).themeStyle, style);
-        assert.equal((await (await app.request('/api/config')).json()).theme, 'light');
+        assert.equal((await (await app.request('/api/config')).json()).theme, savedMode);
         await app.stop();
         await app.start();
         assert.equal((await (await app.request('/api/config')).json()).themeStyle, style);
         const persisted = await (await app.request('/api/admin/navigation', { cookie })).json();
         assert.equal(persisted.config.themeStyle, style);
-        assert.equal(persisted.config.theme, 'light');
+        assert.equal(persisted.config.theme, savedMode);
         // 文本分享只接受 26 位散列 ID 页面；这里不创建内容，只校验页面主题落盘。
         const share = await (await app.request('/p/abcdefghijklmnopqrstuvwxyz')).text();
-        assert.ok(share.includes(`data-theme-style="${style}" data-theme="dark"`));
+        assert.ok(share.includes(`data-theme-style="${style}" data-theme="${mode}"`));
         assert.match(share, /href="\/themes.css"/);
     });
 }
@@ -175,7 +176,7 @@ test('themes: file share restores registered styles with their fixed mode', () =
     const html = fs.readFileSync(path.join(__dirname, '../public/file.html'), 'utf8');
     assert.ok(html.indexOf('src="/navigation-schema.js"') < html.indexOf('<script>'));
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-    for (const [style, expected] of [['prism', 'dark'], ['classic', 'light'], ['unknown', undefined]]) {
+    for (const [style, expected] of [['prism', 'dark'], ['liquid', 'light'], ['classic', 'light'], ['unknown', undefined]]) {
         const dataset = {};
         vm.runInNewContext(script, {
             NavigationSchema: schema,
@@ -184,6 +185,43 @@ test('themes: file share restores registered styles with their fixed mode', () =
         });
         assert.equal(dataset.theme, expected);
         assert.equal(dataset.themeStyle, expected ? style : undefined);
+    }
+});
+
+test('themes: liquid bundle is cached only on demand and survives offline requests', async () => {
+    const vm = require('node:vm');
+    const source = fs.readFileSync(path.join(__dirname, '../public/sw.js'), 'utf8');
+    const bundle = fs.readFileSync(path.join(__dirname, '../public/liquid-glass.js'));
+    const listeners = {};
+    const request = new Request('https://pabu.test/liquid-glass.js');
+    let cached, online = true;
+    const cache = {
+        async addAll(paths) {
+            for (const path of ['/liquid-glass.js', '/wallpapers/night.webp', '/wallpapers/lake.webp',
+                '/admin.js', '/bookmark-icons.js', '/rtc-transfer.js', '/lib/qrcode.js']) {
+                assert.ok(!paths.includes(path), path);
+            }
+        },
+        async put(key, response) { assert.equal(key, request); cached = response; }
+    };
+    vm.runInNewContext(source, {
+        URL,
+        self: { location: new URL(request.url), addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting() {} },
+        caches: { open: async () => cache, match: async () => cached?.clone() },
+        fetch: async () => {
+            if (!online) throw new Error('offline');
+            return new Response(bundle);
+        }
+    });
+    const tasks = [];
+    const event = { request, waitUntil: task => tasks.push(task), respondWith: task => { event.response = task; } };
+    listeners.install(event);
+    await Promise.all(tasks);
+    for (online of [true, false]) {
+        event.response = undefined;
+        listeners.fetch(event);
+        assert.deepEqual(Buffer.from(await (await event.response).arrayBuffer()), bundle);
+        await Promise.all(tasks);
     }
 });
 

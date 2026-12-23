@@ -336,3 +336,345 @@
 }
 
 @media (prefers-reduced-motion: reduce) { :root[data-theme-style="prism"] :is(.category,.module-widget)::after { transition: none; } }
+
+/* 四字主题名在三个主题的等宽菜单中都要完整显示。 */
+:root[data-theme-style] .home-theme-trigger { width: 96px; min-width: 96px; }
+
+/* 液态玻璃。固定浅色，保留经典主题的明暗偏好。 */
+:root[data-theme-style="liquid"] {
+    color-scheme: light;
+    --bg: #d9edfb;
+    --bg-card: #f7fbff;
+    --bg-hover: #dceeff;
+    --text: #102d49;
+    --text-secondary: #304e69;
+    --text-muted: #45617b;
+    --accent-hover: #034b9c;
+    --focus: #0b65c2;
+    --border: #25578533;
+    --divider-rgb: 32,77,121;
+    --panel: var(--glass-strong);
+    --input-top: #e8f3ff;
+    --input-bottom: white;
+    --inner-light: #ffffffbf;
+    --inner-dark: #16477b24;
+    --card-bottom: #e2f1fc;
+    --control-top: #fff;
+    --control-bottom: #e2f1ff;
+    --control-hover-top: #fff;
+    --control-hover-bottom: #cce8ff;
+    --control-pressed-top: #cfdef4;
+    --control-pressed-bottom: #f1faff;
+    --mode-hue: 36,112,152;
+    --engine-hue: 40,98,158;
+    --submit-hue: 10,96,196;
+    --shadow: 0 6px 18px -9px #16477b44;
+    --shadow-lg: 0 18px 44px -16px #123d7166;
+    --press-shadow: inset 0 2px 5px #204c7626;
+    --bookmark-face: transparent;
+    --bookmark-border: transparent;
+    --bookmark-idle-shadow: none;
+    --bookmark-hover-border: #ffffffd9;
+    --bookmark-pressed-border: var(--border);
+    --bookmark-press-shadow: var(--press-shadow);
+    --admin-primary-text: white;
+    --admin-row: transparent;
+    --admin-row-hover: #ffffff80;
+    --admin-active: #dcefff;
+    --admin-input-top: #ffffffa8;
+    --admin-input-bottom: #ffffff80;
+    --admin-panel: var(--glass-strong);
+    --admin-inner-dark: #16477b24;
+    --line: 1px solid #23557826;
+    --radius: 20px;
+    --accent: #075aab;
+    --bookmark-hover-face: #ffffff8f;
+    --bookmark-pressed-face: #ffffffc9;
+    --bookmark-hover-shadow: none;
+    --bookmark-lift: 0px;
+    --glass-strong: #f5fbfff2;
+    --glass: #ffffff66;
+
+    & body {
+        color: var(--text);
+        background:
+            radial-gradient(ellipse 88vw 42vh at 16% 110vh, #199ac144 20%, #75e6e470 72%, #efffff9c 73%, transparent 73.5%),
+            radial-gradient(ellipse 105vw 60vh at 98% 118vh, #688aeb77 28%, #b0dfff96 78%, #ffffff94 78.5%, transparent 79%),
+            radial-gradient(ellipse 86vw 62vh at 82% 122vh, transparent 80%, #ffffff96 90%, transparent 90.5%),
+            radial-gradient(ellipse 44vw 53vh at 100% 34vh, #ffd4be, transparent 92%),
+            radial-gradient(ellipse 66vw 82vh at 3% -10vh, #83dcf7, transparent 93%),
+            linear-gradient(152deg,#bcdcff, #e8f6ff 38%, #d4eff7 65%, #adc6ff) var(--bg);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+    }
+    & :is(button,input,textarea,select) { font-family: inherit; }
+    & .app { max-width: 1112px; padding: clamp(20px,4vh,48px) clamp(18px,5vw,56px) 64px; }
+    & .backboard {
+        width: 100%; max-width: none; margin: 0; padding: 0;
+        border: none; background: none; box-shadow: none;
+        backdrop-filter: none; -webkit-backdrop-filter: none;
+    }
+    & .backboard::before, & .backboard::after,
+    & .bookmark::before, & .bookmark::after, & .search::before, & .search::after { display: none; }
+
+    /* 全站操作置顶，保持同一套按钮、焦点和编辑状态。 */
+    & .home-theme-toolbar { position: static; align-items: center; gap: 20px; margin: 0 0 clamp(28px,6vh,64px); }
+    & .liquid-brand { margin-right: auto; font-size: 27px; font-weight: 720; letter-spacing: -.055em; }
+    & .site-footer { padding: 0; border: 0; margin: 0; }
+    & .site-footer-links { gap: 6px; }
+    & .site-footer-sep { display: none; }
+    & .site-footer-link {
+        min-height: 40px; padding: 0 12px; border-radius: 40px;
+        font-size: 14px; font-weight: 500; color: var(--text);
+    }
+    & .site-footer-link:hover { background: var(--glass); text-decoration: none; }
+    & .site-footer-link.is-save { background: var(--accent); color: white; }
+    & .home-theme-trigger { min-height: 40px; border-radius: 40px; font-size: 13px; }
+    & .app .backboard {
+        display: grid;
+        grid-template-columns: minmax(0,1fr) auto;
+        align-items: center;
+        column-gap: 20px;
+    }
+    & .app .backboard > * { grid-column: 1 / -1; min-width: 0; }
+    & .app .backboard > .header { grid-column: 1; }
+    & .app .backboard > .search-caption { grid-column: 2; }
+    & .header { text-align: left; margin: 0; }
+    & .search-wrapper { display: block; max-width: none; }
+    & .search {
+        background: #ffffff75; border: 1px solid #ffffffdb; border-radius: 32px;
+        box-shadow: inset 0 1px 1px white, 0 10px 30px -18px #1751896b;
+    }
+    & .search:focus-within { border-color: var(--focus); background: #ffffffa3; }
+    & .search.paste-mode { border-radius: 22px; }
+    & .search-input { font-size: 16px; }
+    & .search-input::placeholder { color: var(--text-muted); }
+    & .liquid-submit { display: inline-flex; flex: none; }
+    & .liquid-submit + .search-btn { display: none; }
+    & .paste-mode .liquid-submit { grid-area: submit; justify-self: end; }
+    & :is(.search-mode,.search-engine,.search-btn) { border-radius: 99px; height: 48px; }
+    & .search-engine { width: 108px; }
+    & .search-caption { flex-wrap: wrap; gap: 10px; margin: 0; }
+    & .caption-action { gap: 7px; color: var(--text); padding-inline: 16px; min-height: 48px; font-size: 14px; font-weight: 500; }
+    & .caption-action svg { width: 17px; height: 17px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    & .caption-action kbd { display: none; }
+    & .caption-action:active { transform: none; }
+
+    /* 分类切换及视图设置。 */
+    & .liquid-directory-tools {
+        display: flex; justify-content: space-between; align-items: center;
+        margin: clamp(28px,6vh,64px) 0 12px; gap: 12px;
+    }
+    /* 单一目录流：分类控制列与链接正文共用基线，长名称可用整行宽度。 */
+    & .grid { gap: 0; border-bottom: var(--line); }
+    & .category {
+        display: grid; grid-template-columns: minmax(124px,16%) minmax(0,1fr);
+        gap: 24px; align-items: start; padding: 14px 0;
+        border: 0; border-top: var(--line); border-radius: 0; background: none; box-shadow: none; animation: none;
+    }
+    & .category-header { margin: 0; min-width: 0; min-height: 44px; padding: 0; gap: 8px; border: 0; background: none; }
+    & .category-title { width: 100%; min-width: 0; color: var(--text); font-size: 15px; font-weight: 650; letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }
+    & .liquid-category {
+        --glass-tint: #a9e7ff;
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        width: 100%; min-height: 44px; padding: 8px 18px; text-align: left;
+        border-radius: 24px; border: 1px solid #ffffffc4; background: var(--glass);
+        font: inherit; color: inherit; cursor: pointer;
+    }
+    & .liquid-category[aria-expanded="false"] { --glass-tint: #f3fcff; }
+    & .liquid-category::after {
+        content: ''; width: 6px; height: 6px; flex: none;
+        border: solid currentColor; border-width: 0 1.6px 1.6px 0;
+        transform: rotate(45deg) translate(-1px,-1px);
+    }
+    & .liquid-category[aria-expanded="false"]::after { transform: rotate(-45deg); }
+    & .liquid-category:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+    & .bookmarks { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; align-items: center; }
+    & .bookmark {
+        display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start;
+        min-width: 0; max-width: 100%; min-height: 44px; width: auto; padding: 6px 14px; border-radius: 24px;
+    }
+    & .grid:not(.is-editing) .bookmark { min-width: min(112px,100%); }
+    & .bookmark-title { width: auto; font-size: 15px; font-weight: 500; letter-spacing: 0; text-align: left; }
+    & .bookmark:hover { color: var(--accent-hover); }
+    & .bookmark:focus-visible { outline-offset: 0; }
+
+    /* 编辑、管理和分享沿用分隔线与内联操作。 */
+    & .grid.is-editing .category { grid-template-columns: minmax(0,1fr); gap: 4px; }
+    & .grid.is-editing .category-header { gap: 4px; }
+    & .grid.is-editing .category-title { flex: 1; }
+    & .grid.is-editing .category-action { min-width: 40px; min-height: 40px; border-radius: 50%; background: var(--glass); }
+    & .grid.is-editing .bookmark:not(.bookmark-add) { padding-right: 36px; }
+    & .grid.is-editing .bookmark-del { top: 50%; transform: translateY(-50%); border-radius: 50%; }
+    & .grid.is-editing .bookmark-add { border: 1px dashed var(--border); color: var(--accent); }
+    & .category-add { border: none; border-top: var(--line); border-radius: 0; min-height: 48px; color: var(--accent); }
+    & .local-settings-grid { gap: 28px 40px; padding: 20px 0; }
+    & .local-settings-row { min-height: 50px; border-bottom: var(--line); }
+    & :is(.local-settings-group > h2,.section-title,.help-section strong) { color: var(--text); font-weight: 650; }
+    & :is(.local-select-button,.btn,.help-close,.admin-tab,.special-line-btn) { border-radius: 24px; box-shadow: none; }
+    & :is(.btn,.local-select-button,.help-close):not(.btn-primary,.btn-danger) { background: var(--glass); border-color: var(--border); }
+    & :is(.search-btn,.btn-primary,.special-line-save,.special-line-btn--primary) { color: white; background: var(--accent); border-color: transparent; box-shadow: none; }
+    & :is(.search-btn,.btn-primary,.special-line-save,.special-line-btn--primary):hover:not(:disabled) { background: var(--accent-hover); }
+    & :is(.ui-dialog,.fav-dialog,.help-content,.toast,.engine-dropdown,.local-select-menu) {
+        background: var(--glass-strong); border: 1px solid white; border-radius: var(--radius); box-shadow: var(--shadow-lg);
+    }
+    & :is(.help-section,.setting-row,.sync-stat,.paste-result,.module-widget) {
+        border: 0; border-top: var(--line); border-radius: 0; background: transparent; box-shadow: none;
+    }
+    & .help-section { padding-top: 14px; }
+    & .local-select-menu [aria-selected="true"] { background: var(--bg-hover); color: var(--accent-hover); }
+    &.admin-page .modal-content, & .container {
+        background: transparent; border: none; border-radius: 0; box-shadow: none;
+        backdrop-filter: none; -webkit-backdrop-filter: none;
+    }
+    & .admin-tabs { border: 0; padding: 0; gap: 8px; }
+    & .admin-tab { font-size: 14px; }
+    & .admin-tab[aria-selected="true"] { background: var(--glass); color: var(--accent-hover); box-shadow: none; }
+    & .modal .setting-row { border: 0; border-bottom: var(--line); background: transparent; }
+    & .site-canvas .home-theme-toolbar { margin-bottom: 14px; }
+    & .site-canvas .grid { margin-top: 20px; }
+    & .container .content { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 0 0 16px; }
+    & .container .title { font-size: 19px; padding-bottom: 14px; border-bottom: var(--line); color: var(--text); }
+}
+@media (max-width: 900px) {
+    :root[data-theme-style="liquid"] {
+        & .app .backboard { grid-template-columns: minmax(0,1fr); }
+        & .app .backboard > .search-caption { grid-column: 1; margin-top: 14px; }
+        & .category { gap: 14px; }
+        & .bookmarks { gap: 2px 6px; }
+    }
+}
+@media (max-width: 600px) {
+    :root[data-theme-style="liquid"] {
+        & .app { padding: 16px 16px 40px; }
+        & .liquid-brand { font-size: 22px; }
+        & .home-theme-toolbar { gap: 6px; flex-wrap: wrap; margin-bottom: 22px; }
+        & .site-footer-links { gap: 0; }
+        & .site-footer-link { min-height: 44px; min-width: 44px; font-size: 13px; padding: 0 6px; }
+        & .site-footer:has(#localDoneBtn:not([hidden])) { order: 1; width: 100%; }
+        & .home-theme-trigger { min-height: 44px; width: 88px; min-width: 88px; }
+        & .search-engine { width: 80px; min-width: 64px; }
+        & .caption-action { gap: 5px; padding-inline: 9px; font-size: 13px; }
+        & .grid:not(.is-editing) .bookmark { min-width: 0; }
+        & .header:has(.paste-mode) + .search-caption { display: none; }
+        & .liquid-directory-tools { margin: 24px 0 6px; }
+        & .category { grid-template-columns: minmax(0,1fr); gap: 6px; padding: 12px 0; }
+        & .category-title { width: fit-content; font-size: 14px; }
+        & .liquid-category { gap: 16px; padding: 8px 14px; }
+        & .bookmark { padding: 4px 10px; }
+        & .bookmark-title { font-size: 14px; }
+        & .grid.is-editing .category-action { min-height: 44px; min-width: 44px; }
+    }
+}
+@media (max-width: 365px) {
+    :root[data-theme-style="liquid"] .caption-action svg { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+    :root[data-theme-style="liquid"] { --glass: var(--bg-card); --glass-strong: var(--bg-card); }
+    :root[data-theme-style="liquid"] :is(.search,.search:focus-within) { background: var(--bg-card); }
+}
+
+/* 切换引擎与偏好设置共用键盘焦点和触控区域。 */
+:root #engineDropdown .engine-option {
+    justify-content: flex-start; text-align: left; padding-inline: 12px;
+    min-height: 44px; white-space: normal; overflow-wrap: anywhere;
+}
+:root #engineDropdown .engine-option.active::after { content: '✓'; display: block; margin-left: auto; }
+:root #engineBtn[data-temporary=true] .engine-name::after { content: '仅下次'; display: block; font-size: 11px; }
+.engine-preferences {
+    border-top: 1px solid var(--border);
+    margin-top: 4px;
+    padding-top: 4px;
+    & button {
+        display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px;
+        padding: 0 12px; font: inherit; font-size: 13px; color: inherit; background: transparent;
+        border: 0; border-radius: 14px; cursor: pointer;
+    }
+    & button:hover { background: color-mix(in srgb,currentColor 12%,transparent); }
+    & span { font-size: 20px; }
+    & i { width: 30px; padding: 3px; background: #8290a5; border-radius: 20px; }
+    & i::after { content: ''; display: block; background: white; width: 14px; height: 14px; border-radius: 50%; }
+    & [aria-checked=true] i { background: #367df5; }
+    & [aria-checked=true] i::after { margin-left: auto; }
+}
+
+/* 壁纸仅应用于首页。编辑器、后台预览和浮窗保留独立的文本色。 */
+:root[data-theme-style=liquid][data-pabu-scene] {
+    --scene: url(/wallpapers/night.webp);
+    --mist: #edf6ff1c;
+    --edge: 1px solid #ffffff42;
+    &[data-pabu-scene=lake] { --scene: url(/wallpapers/lake.webp); }
+    & body { background: #101c32; isolation: isolate; }
+    & body::before {
+        content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+        background: linear-gradient(#0c162c54,#0a183c80 48%,#091229ba),var(--scene) center / cover;
+    }
+    & .app .backboard { grid-template-columns: minmax(0,1fr); }
+    & .app .backboard > :is(.header,.search-caption) { grid-column: 1; width: min(100%,640px); justify-self: center; }
+    & .app .backboard > .search-caption { justify-content: center; margin-top: 14px; gap: 8px; }
+    & .liquid-clock { text-align: center; margin-bottom: 28px; color: white; text-shadow: 0 2px 16px #091d4866; }
+    & .liquid-clock time { display: block; font-size: clamp(56px,9vh,82px); line-height: 1.14; font-weight: 500; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+    & .liquid-clock span { display: block; margin-top: 6px; font-size: 15px; letter-spacing: .06em; }
+    & :is(.liquid-brand,.site-footer-link,.home-theme-trigger,.home-theme-trigger-label,.search-input,.search-engine,.engine-name,.search-mode,.caption-action,.liquid-category,.bookmark,.bookmark-title,.liquid-directory-tools) { color: #fff; }
+    & :is(.home-theme-trigger,.search,.caption-action,.liquid-rail,.liquid-category) {
+        background: var(--mist); border: var(--edge); backdrop-filter: blur(22px) saturate(145%);
+        box-shadow: inset 0 1px #ffffff24, 0 6px 20px #020a2017;
+    }
+    & .search-engine { background: #14244150; }
+    & .search:focus-within { border-color: #ffffffa1; background: #13244288; }
+    & .search-input::placeholder { color: #f4f7ffcf; }
+    & .caption-action { min-height: 44px; border-radius: 30px; }
+    & .caption-action svg { stroke: currentColor; }
+    & :is(.site-footer-link,.search-engine,.search-mode,.caption-action,.home-theme-trigger,.bookmark,.liquid-category):hover { background: #ffffff29; color: white; }
+    & .engine-dropdown {
+        color: white; background: #17253bec; border: var(--edge); backdrop-filter: blur(28px);
+        border-radius: 22px; padding: 6px; box-shadow: 0 16px 42px #050d2540; --border: #ffffff2e;
+    }
+    & .engine-option { justify-content: flex-start; text-align: left; overflow-wrap: anywhere; color: white; min-height: 44px; padding: 0 12px; border-radius: 15px; font-size: 14px; }
+    & .engine-option:is(.active,:hover) { background: #ffffff20; color: white; }
+    & .engine-option.active::after { content: '✓'; display: block; margin-left: auto; color: #bde4ff; }
+    & .liquid-directory-tools { flex-direction: column; margin: clamp(24px,5vh,54px) 0 20px; gap: 6px; }
+    & .liquid-rail {
+        display: flex; gap: 3px; padding: 4px; max-width: 100%; position: relative;
+        border-radius: 32px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    }
+    & .liquid-options { display: flex; justify-content: center; flex-wrap: wrap; }
+    & .liquid-directory-tools button {
+        position: relative; flex: none; background: transparent; color: inherit; font-size: 14px;
+        border: 0; min-height: 44px; border-radius: 24px; padding: 0 20px; cursor: pointer;
+        max-width: 80vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    & .liquid-options button { font-size: 13px; padding-inline: 10px; color: #f2f6ffed; }
+    & .liquid-directory-tools button:hover { background: var(--mist); }
+    & .liquid-directory-tools button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+    & .liquid-rail button[aria-pressed=true] { background: #f5faffef; color: #142341; font-weight: 600; }
+    & .liquid-directory-tools span[role=status]:empty { display: none; }
+    & #grid { border-bottom: none; }
+    & #grid .category { border-color: #ffffff30; }
+    & #grid.liquid-tiles { display: grid; grid-template-columns: repeat(min(6,var(--visible-links)),minmax(0,1fr)); gap: 22px 8px; width: min(100%,840px,calc(var(--visible-links) * 140px)); margin: auto; }
+    & .liquid-tiles :is(.category,.bookmarks):not([hidden]) { display: contents; }
+    & .liquid-tiles .category-header { display: none; }
+    & #grid.liquid-tiles .bookmark {
+        flex-direction: column; gap: 9px; justify-self: center; width: 100%; min-width: 0; padding: 6px 2px;
+        text-shadow: 0 1px 5px #08163388; background: transparent;
+    }
+    & .liquid-tiles .bookmark-title { max-width: 100%; text-align: center; font-size: 14px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    & .liquid-initial { display: none; }
+    & .liquid-tiles .liquid-initial { display: grid; place-items: center; }
+    & .liquid-tiles .bookmark-icon, & .liquid-tiles .liquid-initial {
+        width: 54px; height: 54px; margin: 0; border-radius: 17px; background: #cedeff33;
+        border: var(--edge); box-shadow: inset 0 1px #fff3,0 5px 14px #081a371c; font-size: 24px; font-weight: 600;
+    }
+    & .liquid-tiles .bookmark:hover { transform: translateY(-2px); }
+    & .grid.is-editing, & .app:has(.grid.is-editing) .local-navigation-tools {
+        background: #f4f8fff5; padding: 16px; border-radius: 22px;
+        & :is(.bookmark,.bookmark-title) { color: var(--text); }
+    }
+    @media (max-width: 650px) {
+        & #grid.liquid-tiles { grid-template-columns: repeat(min(4,var(--visible-links)),minmax(0,1fr)); width: min(100%,calc(var(--visible-links) * 100px)); gap: 14px 4px; }
+        & .liquid-rail button { padding-inline: 14px; }
+        & .liquid-options button { padding-inline: 6px; }
+        & .app .backboard > .search-caption { gap: 5px; }
+        & .caption-action { padding-inline: 8px; }
+    }
+    @media (prefers-reduced-transparency: reduce) { --mist: #243653; }
+}

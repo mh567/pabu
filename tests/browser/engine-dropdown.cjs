@@ -29,9 +29,16 @@ test('browser: engine dropdown animates open, selects, and toggles closed', asyn
         `下拉左缘应与搜索引擎按钮对齐，实际按钮 ${buttonBox.x}，菜单 ${menuBox.x}`);
     assert.ok(menuBox.y >= buttonBox.y + buttonBox.height,
         '下拉应展开在搜索引擎按钮下方');
-    assert.ok(Math.abs(menuBox.width - buttonBox.width) <= 1,
-        `下拉宽度应与搜索引擎按钮等宽，实际菜单 ${menuBox.width}，按钮 ${buttonBox.width}`);
+    assert.ok(Math.abs(menuBox.width - 184) <= 1,
+        `桌面菜单应为 184px，实际 ${menuBox.width}`);
 
+    assert.ok(Math.abs(menuBox.y - buttonBox.y - buttonBox.height - 8) <= 1);
+    await button.click();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await button.click();
+    await dropdown.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
+    assert.equal((await dropdown.boundingBox()).width, 172);
+    assert.equal(await dropdown.evaluate(el => el.scrollWidth > el.clientWidth), false);
     const options = dropdown.locator('.engine-option');
     assert.ok(await options.count() >= 2, '默认至少有两个搜索引擎');
     const before = await page.locator('#engineName').innerText();
