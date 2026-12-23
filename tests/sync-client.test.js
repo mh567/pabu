@@ -184,13 +184,52 @@ test('凭据保存失败不能显示连接成功（真实 finishSyncConnection�
     // ③ 连接既有空间并「以本机配置替换云端」→ recovery 是**云端**那一份
     states.length = 0;
     const replaced = make(false);
-    const cloudBefore = { config: { theme: 'auto' }, modules: { enabled: [] } };
+    const cloudBefore = { config: { theme: 'dark' }, modules: { enabled: [] } };
     await invoke(replaced, { spaceId: 'space', deviceToken: 'tok'.repeat(20), generation: 1, revision: 3, cloud: cloudBefore }, 'local');
     assert.deepEqual(states.map(s => s.state), ['connected']);
     // 连接收尾会写两次（凭据 + 内容指纹），所以按**内容**找回那一份而不是取最后一条
     const replaceSnapshot = persisted.filter(p => p.recovery).pop();
     assert.equal(replaceSnapshot.recovery.direction, 'cloud');
     assert.deepEqual(replaceSnapshot.recovery.config, cloudBefore.config, '存的是被覆盖前的云端内容');
+
+    // 两端完全一致时只建立连接，不覆盖配置，也不写入恢复副本。
+    states.length = 0;
+    const identical = make(false);
+    const initialRecovery = { direction: 'local', savedAt: 10, config: { theme: 'before' }, modules: {} };
+    identical.syncRecovery = initialRecovery;
+    const equalPersisted = [];
+    identical.persistSyncConnection = async snapshot => {
+        equalPersisted.push(snapshot);
+        identical.syncConnection = snapshot.connection;
+        return { revision: equalPersisted.length };
+    };
+    await invoke(identical, {
+        spaceId: 'space', deviceToken: 'tok'.repeat(20), generation: 1, revision: 8,
+        cloud: { config: { theme: 'auto' }, modules: { enabled: [], widgets: [], settings: {} } }
+    }, 'local');
+    assert.deepEqual(states.map(s => s.state), ['connected']);
+    assert.equal(equalPersisted.some(p => p.uploadedPayloadKey), true, '相同配置仍落盘同步基线');
+    assert.equal(equalPersisted[0].recovery, initialRecovery, '相同配置不覆盖既有恢复副本');
+    assert.equal(equalPersisted.some(p => p.recovery && p.recovery !== initialRecovery), false, '相同配置不新增恢复副本');
+
+    const different = make(false);
+    const candidate = { ...cloudBefore, revision: 5, updatedAt: 100 };
+    await invoke(different, { spaceId: 'space', deviceToken: 'tok', generation: 1, revision: 5, cloud: candidate }, 'compare');
+    assert.equal(different.syncStatus, 'conflict');
+    assert.deepEqual(persisted.at(-1).connection.comparison, candidate);
+    assert.equal(persisted.at(-1).uploadedPayloadKey, undefined);
+    const reloaded = {
+        ...make(false), waitForSession: async () => {}, bindSyncChannel() {},
+        localStore: { readSync: async () => persisted.at(-1) },
+        syncPayload: () => ({ config: { theme: 'auto' }, modules: {} }),
+        syncPullCheck: () => assert.fail('待裁决期间不能拉取覆盖'),
+        scheduleSyncUpload: () => assert.fail('待裁决期间不能上传')
+    };
+    reloaded.setSyncStatus = status => { reloaded.syncStatus = status; };
+    await buildMethod(methodBodyOf(cleanApp, 'loadSyncState'), {}).loadSyncState.call(reloaded);
+    assert.equal(reloaded.syncStatus, 'conflict');
+    assert.equal(reloaded.syncConflict.baseRevision, 5);
+    assert.equal(reloaded.syncConflict.cloud.config.theme, 'dark');
 
     // ④ 采用云端配置 → recovery 是**本机**那一份，且取自改动之前
     states.length = 0;
@@ -529,4 +568,38 @@ test('批量撤销只动未使用的：确认后调用批量接口，计数按�
     assert.match(list, /invite\.state === 'unused'/, '只有未使用的能批量撤销');
     assert.match(list, /data-select-invite/, '每行有复选框');
     assert.match(list, /counts\.unused/, '计数行来自服务端的 counts');
+});
+
+test('同步冲突保护：轮询不清除待裁决内容，替换旧恢复副本前必须确认并可导出', () => {
+    const pull = methodBodyOf(cleanApp, 'syncPullCheck');
+    assert.match(pull, /this\.syncStatus === 'conflict' && this\.syncConflict/, '冲突待裁决时轮询立即停止');
+
+    const resolve = methodBodyOf(cleanApp, 'resolveSyncConflict');
+    assert.match(resolve, /if \(this\.syncRecovery\)/, '已存在恢复副本时单独提示');
+    assert.match(resolve, /await this\.confirmAction\(/, '覆盖恢复副本前必须明确确认');
+    assert.match(resolve, /先在冲突页导出/, '确认提示说明如何保留旧副本');
+    const render = methodBodyOf(cleanApp, 'renderSyncDialog');
+    assert.match(render, /id="syncRecoveryExport">先导出/, '冲突页提供旧恢复副本导出入口');
+    assert.match(render, /id="syncConflictCloud">采用云端并覆盖本机/);
+    assert.match(render, /id="syncConflictLocal">保留本机并覆盖云端/);
+    assert.match(render, /class="btn" id="syncConflictCloud"/);
+    assert.match(render, /class="btn" id="syncConflictLocal"/, '两个决策按钮同级显示');
+});
+
+test('同步比较按稳定 ID 识别共有项排序差异', () => {
+    const body = methodBodyOf(cleanApp, 'syncDiffSummary');
+    const { syncDiffSummary } = buildMethod(body, {});
+    const base = {
+        theme: 'light', themeStyle: 'classic', showBookmarkIcons: false, searchEngine: 'g',
+        searchEngines: [{ id: 'g', name: 'Google', url: 'https://google.com' }],
+        categories: [
+            { id: 'a', name: '工作', bookmarks: [{ id: 'x', title: '甲', url: 'https://a.test' }] },
+            { id: 'b', name: '生活', bookmarks: [{ id: 'y', title: '乙', url: 'https://b.test' }] }
+        ]
+    };
+    const cloud = structuredClone(base);
+    cloud.categories.reverse();
+    assert.deepEqual(syncDiffSummary(base, cloud), ['分类：新增 0，移除 0，内容不同 0，共有项顺序不同']);
+    const same = structuredClone(base);
+    assert.deepEqual(syncDiffSummary(base, same), ['两侧数据没有内容差异']);
 });

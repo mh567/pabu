@@ -39,6 +39,7 @@ test('browser: remote site update preserves another administrator draft', async 
 
     await addSiteCategory(page, '远端分类');
     await page.locator('#saveBtn').click();
+    await page.getByRole('button', { name: '确认发布', exact: true }).click();
     await page.getByText('站点导航已保存并发布', { exact: true }).waitFor();
 
     await addSiteCategory(other, '本地草稿');

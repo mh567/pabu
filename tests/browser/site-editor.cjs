@@ -52,6 +52,7 @@ test('browser: /admin canvas edits the site navigation while the local homepage 
     await addCategory(page, '#siteGrid', '站点新分类');
     await page.locator('#siteGrid').getByRole('heading', { name: '站点新分类', exact: true }).waitFor();
     await page.locator('#saveBtn').click();
+    await page.getByRole('button', { name: '确认发布', exact: true }).click();
     await page.getByText('站点导航已保存并发布', { exact: true }).waitFor();
 
     const freshContext = await browser.newContext();

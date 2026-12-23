@@ -34,6 +34,7 @@ async function login(page) {
 async function saveAdmin(page) {
     const response = page.waitForResponse(r => r.url().endsWith('/api/admin/navigation') && r.request().method() === 'POST');
     await page.locator('#saveBtn').click();
+    await page.getByRole('button', { name: '确认发布', exact: true }).click();
     assert.equal((await response).status(), 200);
     await page.getByText('站点导航设置已保存', { exact: true }).waitFor();
     await page.goto(new URL('/', page.url()).href);

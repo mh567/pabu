@@ -1301,6 +1301,17 @@
             this.markSyncEntry();
             if (!this.syncConnection) { this.setSyncStatus('local'); this.setSyncState('disconnected'); return; }
             this.setSyncState('connected');
+            // 首次连接的裁决必须跨刷新保留，用户选择前不能产生同步基线。
+            if (this.syncConnection.comparison) {
+                const cloud = this.syncConnection.comparison;
+                this.syncConflict = {
+                    local: this.syncPayload(), cloud: { config: cloud.config, modules: cloud.modules || {} },
+                    baseRevision: cloud.revision, updatedAt: cloud.updatedAt
+                };
+                this.setSyncStatus('conflict');
+                this.startSyncPolling();
+                return;
+            }
             this.setSyncStatus(this.syncPending ? 'pending' : 'synced');
             // 打开即检查一次（设计 §5 的四个触发点之一），并起 30 秒轮询。
             await this.syncPullCheck();
@@ -1498,6 +1509,7 @@
                 if (id === 'syncResetConfirm') return this.confirmResetDevices();
                 if (id === 'syncCheck') return this.submitSyncPassphrase();
                 if (id === 'syncCreate') return this.createSyncSpace();
+                if (id === 'syncCompare') return this.connectSyncSpace('compare');
                 if (id === 'syncPull') return this.connectSyncSpace('cloud');
                 if (id === 'syncPush') return this.connectSyncSpace('local');
                 if (id === 'syncRecoveryExport') return this.exportSyncRecovery();
@@ -1556,15 +1568,21 @@
             if (this.syncState === 'connected' && this.syncStatus === 'conflict' && this.syncConflict) {
                 // 冲突态：两个候选都还在，选之前可以先导出。
                 const conflict = this.syncConflict;
+                const oldRecovery = this.syncRecovery
+                    ? `<p class="sync-note">现有恢复副本：${this.syncRecovery.direction === 'cloud' ? '云端' : '本机'} · ${this.esc(this.syncRelTime(this.syncRecovery.savedAt))} <button type="button" class="sync-link" id="syncRecoveryExport">先导出</button></p>`
+                    : '';
+                const differences = this.syncDiffSummary(conflict.local.config, conflict.cloud.config);
                 body.innerHTML = `
                     <p class="sync-state">${this.esc(SYNC_STATUS_TEXT.conflict)}</p>
                     <p class="sync-note">本机与云端不一致 · 最近更新 ${this.esc(conflict.updatedAt ? this.syncRelTime(conflict.updatedAt) : '—')} · 本机有一份未上传的修改</p>
                     <p class="sync-hint">两份都完整保留，选择其中一份覆盖另一份。选之前可以先导出。</p>
+                    <ul class="sync-diff-list">${differences.map(item => `<li>${this.esc(item)}</li>`).join('')}</ul>
+                    ${oldRecovery}
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncConflictExport">导出两边</button>
-                        <button type="button" class="btn" id="syncConflictCloud">采用云端（覆盖本机）</button>
-                        <button type="button" class="btn btn-primary" id="syncConflictLocal">保留本机（覆盖云端）</button>
+                        <button type="button" class="btn" id="syncConflictCloud">采用云端并覆盖本机</button>
+                        <button type="button" class="btn" id="syncConflictLocal">保留本机并覆盖云端</button>
                     </div>`;
                 return;
             }
@@ -1636,12 +1654,11 @@
                 body.innerHTML = `
                     <p class="sync-state">该口令已存在云端空间</p>
                     <p class="sync-note">最近更新 ${this.esc(info.updatedAt ? this.syncRelTime(info.updatedAt) : '—')} · ${this.esc(String(info.entryCount ?? 0))} 个条目</p>
-                    <p class="sync-hint">两个方向都会先把被替换的那一份留在本机。</p>
+                    <p class="sync-hint">先比较本机和云端。相同内容直接连接；有差异时可导出两边，再平等选择保留方向。</p>
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncBack">返回</button>
-                        <button type="button" class="btn" id="syncPull" ${this.syncBusy ? 'disabled' : ''}>使用云端配置</button>
-                        <button type="button" class="btn btn-primary" id="syncPush" ${this.syncBusy ? 'disabled' : ''}>以本机配置替换云端</button>
+                        <button type="button" class="btn" id="syncCompare" ${this.syncBusy ? 'disabled' : ''}>比较并连接</button>
                     </div>
                     <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices">撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；云端内容不动。</p>`;
                 return;
@@ -1746,7 +1763,7 @@
         }
 
         /**
-         * 连接既有空间。direction='cloud' 用云端配置覆盖本机，'local' 反过来。
+         * 连接既有空间。先比较；有差异时停在裁决页，不自动覆盖任一侧。
          * 两个方向都先把**被替换的那份**写进 recovery，再动另一侧。
          */
         async connectSyncSpace(direction) {
@@ -1770,6 +1787,35 @@
             return { enabled: [], widgets: [], settings: {} };
         }
 
+        /** 按稳定 ID 比较内容，并只比较两侧共有 ID 的相对顺序。 */
+        syncDiffSummary(local, cloud) {
+            const rows = [];
+            const scalar = ['theme', 'themeStyle', 'showBookmarkIcons', 'searchEngine'];
+            for (const key of scalar) if (JSON.stringify(local?.[key]) !== JSON.stringify(cloud?.[key])) rows.push(`${key} 设置不同`);
+            const compare = (label, left, right, fields = []) => {
+                const a = Array.isArray(left) ? left : [];
+                const b = Array.isArray(right) ? right : [];
+                const am = new Map(a.map(item => [item.id, item]));
+                const bm = new Map(b.map(item => [item.id, item]));
+                const added = [...bm.keys()].filter(id => !am.has(id)).length;
+                const removed = [...am.keys()].filter(id => !bm.has(id)).length;
+                const changed = [...am.keys()].filter(id => bm.has(id) && fields.some(key => JSON.stringify(am.get(id)?.[key]) !== JSON.stringify(bm.get(id)?.[key]))).length;
+                const common = new Set([...am.keys()].filter(id => bm.has(id)));
+                const leftOrder = a.map(item => item.id).filter(id => common.has(id));
+                const rightOrder = b.map(item => item.id).filter(id => common.has(id));
+                const orderChanged = leftOrder.some((id, index) => id !== rightOrder[index]);
+                if (added || removed || changed || orderChanged) rows.push(`${label}：新增 ${added}，移除 ${removed}，内容不同 ${changed}${orderChanged ? '，共有项顺序不同' : ''}`);
+            };
+            compare('搜索引擎', local?.searchEngines, cloud?.searchEngines, ['name', 'url']);
+            compare('分类', local?.categories, cloud?.categories, ['name']);
+            const cloudCategories = new Map((cloud?.categories || []).map(category => [category.id, category]));
+            for (const category of local?.categories || []) {
+                const counterpart = cloudCategories.get(category.id);
+                if (counterpart) compare(`书签（${category.name}）`, category.bookmarks, counterpart.bookmarks, ['title', 'url', 'iconUrl']);
+            }
+            return rows.length ? rows : ['两侧数据没有内容差异'];
+        }
+
         /**
          * 收尾：先落盘，再采用内容，最后才说「已连接」。
          *
@@ -1779,11 +1825,20 @@
          *   · 采用云端配置时先写本机 recovery 再覆盖 this.config。
          */
         async finishSyncConnection(material, direction) {
+            const localConfig = window.NavigationSchema.publicConfig(structuredClone(this.config));
+            const cloudContent = material.cloud;
+            const alreadyEqual = !!cloudContent
+                && JSON.stringify(localConfig) === JSON.stringify(window.NavigationSchema.publicConfig(structuredClone(cloudContent.config)))
+                && JSON.stringify(this.localModulePayload()) === JSON.stringify(cloudContent.modules || {});
+            if (alreadyEqual) direction = 'same';
+            else if (direction === 'compare') direction = 'conflict';
             // 只有**替换**才有「替换前的副本」。新建空间时云端本来就没有内容，
             // 那时写一份空的 recovery 只会在界面上写出一句没有意义的
             // 「已保留替换前的副本（云端）」——判据就取「这次动的是哪一侧」。
-            const recovery = direction === 'cloud'
-                ? { direction: 'local', savedAt: Date.now(), config: window.NavigationSchema.publicConfig(structuredClone(this.config)), modules: this.localModulePayload() }
+            const recovery = direction === 'same' || direction === 'conflict'
+                ? this.syncRecovery
+                : direction === 'cloud'
+                ? { direction: 'local', savedAt: Date.now(), config: localConfig, modules: this.localModulePayload() }
                 : material.cloud
                     ? { direction: 'cloud', savedAt: Date.now(), config: material.cloud.config, modules: material.cloud.modules || {} }
                     : null;
@@ -1794,6 +1849,7 @@
                 revision: material.revision,
                 connectedAt: Date.now()
             };
+            if (direction === 'conflict') connection.comparison = cloudContent;
             try {
                 // ⚠️ 连接代次的递增必须和「写入连接」在**同一次**落盘里（与 clearSyncConnection
                 // 同一个规矩）。只在内存里 +1 的话，记录里的代次还是旧值，而之后每一次
@@ -1821,11 +1877,11 @@
                     // 上传成功后云端就是刚写下的这一版：把版本号与时间补上，
                     // 否则状态行会一直显示上传**前**的版本（或一个空的「—」）。
                     cloud = { revision: written.revision, updatedAt: Date.now() };
-                } else if (direction === 'reset') {
+                } else if (direction === 'reset' || direction === 'same' || direction === 'conflict') {
                     // 「撤销全部旧设备并重新连接」：只换了本机凭据，**两侧内容都没动**，
                     // 所以既不上传、也不采用——内容协调交给随后的那次拉取（不同就摆候选）。
                     // 这里若落进下面那个 else，会拿一个不存在的云端内容去采用。
-                    cloud = { revision: connection.revision, updatedAt: Date.now() };
+                    cloud = material.cloud || { revision: connection.revision, updatedAt: Date.now() };
                 } else {
                     await this.adoptCloudConfig(material.cloud);
                 }
@@ -1849,6 +1905,19 @@
             // ⚠️ 指纹要在**内容定下来之后**才落盘（采用方向会替换本机内容）：
             // 只在内存里设的话，连接后一刷新，loadSyncState 会读到「没上传过的
             // 指纹」而把同一份内容再传一次（云端 revision 白 +1）。
+            if (direction === 'conflict') {
+                this.syncConflict = {
+                    local: { config: localConfig, modules: this.localModulePayload() },
+                    cloud: { config: cloudContent.config, modules: cloudContent.modules || {} },
+                    baseRevision: cloudContent.revision,
+                    updatedAt: cloudContent.updatedAt
+                };
+                this.setSyncStatus('conflict');
+                this.syncError = '';
+                this.notifySyncPeers('changed');
+                this.startSyncPolling();
+                return;
+            }
             this.syncUploadedPayloadKey = this.syncPayloadKey();
             await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey });
             this.setSyncStatus('synced');
@@ -1856,7 +1925,8 @@
             this.startSyncPolling();
             this.showToast(direction === 'cloud' ? '已连接，已采用云端配置'
                 : direction === 'reset' ? '已用新凭据继续同步'
-                    : '已连接，已上传本机配置');
+                    : direction === 'same' ? '两侧内容一致，已连接同步'
+                        : '已连接，已上传本机配置');
         }
 
         /** 「3 分钟前」这类相对时间。不走 Intl（首屏预算），也不引库。 */
@@ -2137,7 +2207,7 @@
          * 一次上传。所有分支都在这里，别在别处再发 `/api/sync/config`。
          */
         async uploadOnce() {
-            if (!this.syncConnection || this.syncStatus === 'conflict') return;
+            if (!this.syncConnection || this.syncConnection.comparison || this.syncStatus === 'conflict') return;
             // 空间停用期间绝不发上传：它是真正发请求的那一处，排程那一层的挡板
             // 挡不住「停用开始时已经排好但还没跑」的那一轮。
             if (this.syncHalted) return;
@@ -2503,6 +2573,8 @@
          */
         async syncPullCheck() {
             if (!this.syncConnection || !this.canRunOrdinarySync()) return;
+            // 用户正在裁决的两份内容必须保持稳定，轮询不能把冲突静默变成已同步。
+            if (this.syncConnection.comparison || (this.syncStatus === 'conflict' && this.syncConflict)) return;
             if (this.syncChecking) return;
             this.syncChecking = true;
             const context = this.syncContextSnapshot();
@@ -2686,7 +2758,24 @@
         /** 冲突裁决。两个方向都会先保住被覆盖的那一份。 */
         async resolveSyncConflict(direction) {
             const conflict = this.syncConflict;
-            if (!conflict) return;
+            if (!conflict || !this.syncConnection || !this.canRunOrdinarySync()) return;
+            const connection = { ...this.syncConnection };
+            delete connection.comparison;
+            // 单槽恢复记录即将被新恢复点替代时，先给出来源和时间并要求确认。
+            // 冲突页同时提供旧副本导出入口，用户可以先下载再继续。
+            if (this.syncRecovery) {
+                const source = this.syncRecovery.direction === 'cloud' ? '云端' : '本机';
+                const target = direction === 'cloud' ? '本机' : '云端';
+                if (!await this.confirmAction(`继续后，现有${source}恢复副本（${this.syncRelTime(this.syncRecovery.savedAt)}）会被新的${target}恢复副本替换。需要保留旧副本时，请先在冲突页导出。`, '替换恢复副本')) return;
+            }
+            if (this.syncConflict !== conflict || !this.syncConnection || !this.canRunOrdinarySync()) return;
+            const current = this.syncPayload();
+            if (JSON.stringify(current) !== JSON.stringify(conflict.local)) {
+                conflict.local = current;
+                this.syncError = '本机内容已更新，请重新比较后选择';
+                this.renderSyncDialog();
+                return;
+            }
             if (direction === 'cloud') {
                 let cloud;
                 try { cloud = await this.fetchSyncCloud(); }
@@ -2699,10 +2788,11 @@
                     this.renderSyncDialog();
                     return;
                 }
-                this.syncConflict = null;
+                if (this.syncConflict !== conflict || !this.canRunOrdinarySync() || !this.syncConnection) return;
                 await this.persistSyncRecord({ pending: null });
                 await this.applyCloudConfig(cloud);
-                await this.persistSyncRecord({ connection: { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation }, lastSuccessAt: Date.now() });
+                await this.persistSyncRecord({ connection: { ...connection, revision: cloud.revision, generation: cloud.generation }, uploadedPayloadKey: this.syncPayloadKey(), lastSuccessAt: Date.now() });
+                this.syncConflict = null;
                 this.syncError = '';
                 this.setSyncStatus('synced');
                 this.showToast('已采用云端配置，本机被替换的那一份已保留');
@@ -2711,8 +2801,8 @@
             // 保留本机：以**检查时**的云端 revision 为基线重提。云端若已再变，
             // 服务端会再给一次 409，那时重新摆候选并说明原因。
             // 被覆盖的是云端那一份 → 与「采用云端」方向对称，先把它留在本机。
-            this.syncConflict = null;
             await this.persistSyncRecord({
+                connection,
                 recovery: { direction: 'cloud', savedAt: Date.now(), config: conflict.cloud.config, modules: conflict.cloud.modules || {} },
                 pending: {
                     operationId: crypto.randomUUID(),
@@ -2722,6 +2812,7 @@
                     createdAt: Date.now()
                 }
             });
+            this.syncConflict = null;
             this.syncError = '';
             this.setSyncStatus(navigator.onLine === false ? 'pending' : 'syncing');
             await this.startSyncUpload();
@@ -4287,20 +4378,14 @@
 
         async expirePrivateState() {
             if (!this.authenticated) return;
-            const keep = this.siteDirty() ? {
-                config: structuredClone(this.siteConfig),
-                revision: this.navigationRevision,
-                snapshot: this.configSnapshot,
-                pending: this.pendingNavigation
-            } : null;
             this.authenticated = false;
             this.sessionTrusted = false;
             this.privateEpoch = (this.privateEpoch || 0) + 1;
-            this.resetSiteEditorState(keep);
+            this.resetSiteEditorState();
             this.applyTheme();
             $('#modal').hidden = true;
             if (this.adminPage) {
-                const login = await this.showUiDialog({ title: '登录已失效', message: keep ? '站点导航草稿仅保留在当前标签页，重新登录后继续编辑。' : '请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
+                const login = await this.showUiDialog({ title: '登录已失效', message: '未发布草稿已清除，请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
                 if (login) await this.openAdmin();
                 else { this.suspendedSiteDraft = null; location.href = '/'; }
             } else {
@@ -5169,7 +5254,7 @@
             this.toastTimer = setTimeout(() => { toast.hidden = true; }, duration);
         }
 
-        showUiDialog({ title, message = '', fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
+        showUiDialog({ title, message = '', preview = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
             const previousFocus = document.activeElement;
             // 分组内的选项同样计入取值与焦点流转，否则 choices.ttl 会永远读不到。
             // 顺序必须与模板渲染顺序一致（options 先、groups 后），allOptions 依赖这一点。
@@ -5185,8 +5270,8 @@
             </div>`;
             const overlay = html(`
                 <div class="ui-dialog-overlay">
-                    <div class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle">
-                        <h3 id="uiDialogTitle">${this.esc(title)}</h3>
+                    <div class="ui-dialog" role="${danger ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-label="${this.esc(title)}">
+                        <h3>${this.esc(title)}</h3>
                         ${message ? `<p class="ui-dialog-message">${this.esc(message)}</p>` : ''}
                         <form class="ui-dialog-form">
                             ${fields.map((field, index) => `<label class="ui-dialog-field">
@@ -5220,10 +5305,22 @@
             document.body.appendChild(overlay);
             const dialog = overlay.querySelector('.ui-dialog');
             const form = overlay.querySelector('form');
+            if (preview) {
+                const details = document.createElement('details');
+                details.className = 'publish-preview';
+                details.innerHTML = '<summary>预览站点导航</summary><div class="grid"></div>';
+                form.before(details);
+                const host = details.querySelector('.grid');
+                // 只读预览沿用首页分类及链接结构，打开前不访问书签站点。
+                const config = { ...preview, showBookmarkIcons: false };
+                this.renderGrid(this.gridSurface({ host, getConfig: () => config, isEditing: () => false }));
+                for (const link of host.querySelectorAll('a')) link.title = link.href;
+            }
             const fieldInputs = [...overlay.querySelectorAll('input[name^="field"], .ui-dialog-reveal input')];
             const optionInputs = [...overlay.querySelectorAll('.ui-dialog-option input')];
             const focusables = [...overlay.querySelectorAll('input, button')];
-            (fieldInputs[0] || optionInputs[0] || focusables.at(-1)).focus();
+            const cancel = overlay.querySelector('[data-action="cancel"]');
+            (fieldInputs[0] || optionInputs[0] || (danger && cancel) || focusables.at(-1)).focus();
 
             // 复选框可展开同弹窗内的附加区域（如 PIN 输入框）
             const revealBox = overlay.querySelector('.ui-dialog-reveal');
@@ -5239,7 +5336,22 @@
             }
 
             return new Promise(resolve => {
-                const close = value => {
+                const changed = () => fieldInputs.some(input =>
+                    !input.readOnly && input.type !== 'password' && input.value !== (input.defaultValue ?? ''));
+                let checking = false;
+                const close = async value => {
+                    if (checking) return;
+                    if (value === null && changed()) {
+                        checking = true;
+                        overlay.inert = true;
+                        const discard = await this.showUiDialog({
+                            title: '放弃未保存的输入？', message: '返回后可以继续编辑。',
+                            cancelText: '继续编辑', confirmText: '放弃输入', danger: true
+                        });
+                        overlay.inert = false;
+                        checking = false;
+                        if (!discard) { fieldInputs[0]?.focus(); return; }
+                    }
                     overlay.remove();
                     if (previousFocus?.isConnected) previousFocus.focus();
                     resolve(value);
@@ -5253,8 +5365,9 @@
                         event.stopPropagation();
                         close(null);
                     } else if (event.key === 'Tab') {
-                        const first = focusables[0];
-                        const last = focusables.at(-1);
+                        const visible = preview ? [...overlay.querySelectorAll('summary, a, button')].filter(el => el.getClientRects().length) : focusables;
+                        const first = visible[0];
+                        const last = visible.at(-1);
                         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
                         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
                     }

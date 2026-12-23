@@ -9,6 +9,13 @@ const { installation } = require('./helpers/installation');
 const app = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
+function checkResultPage(markup) {
+    for (const [, script] of markup.matchAll(/<script>([\s\S]*?)<\/script>/g)) new (require('node:vm').Script)(script);
+    assert.match(markup, /id="downloadBtn"/);
+    assert.match(markup, /id="completion"/);
+    assert.match(markup, /beforeunload/);
+}
+
 const ID = 'abcdefghijklmnopqrstuvwxyz';
 const PROOF = 'bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const WRONG_PROOF = 'cccccccccccccccccccccccccc';
@@ -23,6 +30,7 @@ test('HTTP text share v2: 26 位散列 ID 可以创建并取回一次', async t 
     assert.equal(created.status, 200);
     assert.equal((await created.json()).success, true);
 
+    checkResultPage(await (await appUnderTest.request('/p/' + ID)).text());
     const needsPin = await appUnderTest.request(`/api/p/${ID}`, { body: { proof: PROOF } });
     assert.equal((await needsPin.json()).requirePin, true);
 
@@ -55,6 +63,7 @@ test('分享页加载共享码模块，缺 fragment 时不去取件', async t =>
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /<script src="\/share-code\.js"><\/script>/);
+    checkResultPage(html);
     assert.match(html, /needsShareKey/);
     assert.match(html, /verifyShareKey/);
     assert.match(html, /getShareProof/);

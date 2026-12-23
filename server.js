@@ -1799,8 +1799,54 @@ app.get('/p/:code', (req, res) => {
         .hljs-deletion { color: var(--code-deletion); }
         .hljs-emphasis { font-style: italic; }
         .hljs-strong { font-weight: 600; }
+
     </style>
     <link rel="stylesheet" href="/themes.css">
+    <style>
+        /* 独立取件页采用与新版全局主题一致的液态玻璃层次。 */
+        :root[data-theme-style="liquid"] {
+            color-scheme: dark;
+            --bg: #0b172a; --panel: rgba(19, 38, 63, .78); --text: #f3f7ff;
+            --text-secondary: #c5d6eb; --border: rgba(220, 239, 255, .2); --accent: #a9d9ff;
+            --accent-hover: #d2edff; --focus: rgba(142, 210, 255, .82);
+            --control-top: rgba(255,255,255,.2); --control-bottom: rgba(255,255,255,.07);
+            --control-hover-top: rgba(255,255,255,.28); --control-hover-bottom: rgba(255,255,255,.12);
+            --control-pressed-top: rgba(6,18,36,.76); --control-pressed-bottom: rgba(22,42,66,.8);
+            --input-top: rgba(6,19,38,.68); --input-bottom: rgba(22,43,69,.82);
+            --inner-light: rgba(255,255,255,.16); --inner-dark: rgba(0,0,0,.22);
+            --press-shadow: inset 0 2px 6px rgba(0,0,0,.3);
+        & body {
+            background: radial-gradient(ellipse at 50% -8%, rgba(91,151,207,.32), transparent 56%),
+                        radial-gradient(ellipse at 88% 75%, rgba(48,92,139,.2), transparent 48%),
+                        linear-gradient(180deg, #10213a, #081426 78%);
+        }
+        .container {
+            max-width: 620px; border-radius: 24px;
+            background: linear-gradient(145deg, rgba(44,69,99,.78), rgba(12,29,51,.88));
+            border-color: rgba(224,241,255,.28);
+            box-shadow: inset 0 1px rgba(255,255,255,.24), 0 24px 64px rgba(0,7,21,.42);
+            backdrop-filter: blur(26px) saturate(145%); -webkit-backdrop-filter: blur(26px) saturate(145%);
+        }
+        .title { color: #deebfa; font-size: 14px; letter-spacing: .02em; }
+        .content { border-radius: 14px; border-color: rgba(220,239,255,.16); }
+        .btn { min-height: 44px; padding-inline: 17px; border-radius: 12px; }
+        .pin-input { min-height: 48px; border-radius: 12px; }
+        .pin-form { align-items: center; }
+        .pin-form .btn { margin-top: 0; }
+        .notice { line-height: 1.65; }
+        }
+        .result-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+        .result-actions .btn { margin-top: 14px; }
+        .btn.primary { background: linear-gradient(180deg, #c8e8ff, #9bcfff); color: #102b49; border-color: rgba(232,247,255,.55); }
+        .completion {
+            margin-top: 14px; padding: 12px 14px; border: 1px solid rgba(153,226,197,.25);
+            border-radius: 13px; background: rgba(65,157,126,.13); color: var(--text); line-height: 1.55;
+        }
+        .completion[hidden] { display: none; }
+        @media (max-width: 480px) { .container { padding: 21px 18px; } .result-actions .btn { flex: 1 1 130px; } }
+        @media (prefers-reduced-transparency: reduce) { :root[data-theme-style="liquid"] .container { background: #142944; } }
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root[data-theme-style="liquid"] .container { background: #142944; } }
+    </style>
 </head>
 <body>
     <div class="container">
@@ -1821,8 +1867,12 @@ app.get('/p/:code', (req, res) => {
         ` : `
             <div class="title">分享内容</div>
             <div class="content" id="content">加载中...</div>
-            <button class="btn" id="copyBtn">复制内容</button>
-            <p class="notice">此内容已从服务器删除</p>
+            <div class="result-actions">
+                <button class="btn primary" id="copyBtn" type="button">复制内容</button>
+                <button class="btn" id="downloadBtn" type="button">下载文本</button>
+            </div>
+            <div class="completion" id="completion" role="status" aria-live="polite" hidden>内容已领取并从服务器删除，当前页面仍保留副本。复制或下载完成后可安全离开。</div>
+            <p class="notice" id="leaveNotice">请在复制或下载内容前保留此页面，离开时会再次确认。</p>
         `}
     </div>
     <script src="/lib/highlight.min.js"></script>
@@ -1882,6 +1932,13 @@ app.get('/p/:code', (req, res) => {
         }
 
         let decryptedText = '';
+        let receiptComplete = false;
+        let allowLeave = false;
+        window.addEventListener('beforeunload', (event) => {
+            if (!receiptComplete || allowLeave) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
 
         // 语言识别：先用高精度签名判定明确语言，再用 hljs 自动识别兜底。
         // 分享内容多为短片段，hljs 的 relevance 在短文本上区分度不足，
@@ -1933,11 +1990,40 @@ app.get('/p/:code', (req, res) => {
             try {
                 decryptedText = await Crypto.decrypt(encryptedContent, pin);
                 renderContent(decryptedText);
-                document.getElementById('copyBtn').onclick = () => {
-                    navigator.clipboard.writeText(decryptedText).then(() => {
+                receiptComplete = true;
+                document.getElementById('completion').hidden = false;
+                document.getElementById('leaveNotice').textContent = '内容已保留在此页面。复制或下载完成后可离开。';
+                document.getElementById('copyBtn').onclick = async () => {
+                    try {
+                        await navigator.clipboard.writeText(decryptedText);
                         document.getElementById('copyBtn').textContent = '已复制';
-                        setTimeout(() => { document.getElementById('copyBtn').textContent = '复制内容'; }, 2000);
-                    });
+                        allowLeave = true;
+                    } catch {
+                        const fallback = document.createElement('textarea');
+                        fallback.value = decryptedText;
+                        fallback.setAttribute('readonly', '');
+                        fallback.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+                        document.body.appendChild(fallback);
+                        fallback.select();
+                        const copied = document.execCommand('copy');
+                        fallback.remove();
+                        if (copied) {
+                            document.getElementById('copyBtn').textContent = '已复制';
+                            allowLeave = true;
+                        } else {
+                            document.getElementById('leaveNotice').textContent = '自动复制不可用，请选择内容后手动复制；离开页面会再次确认。';
+                        }
+                    }
+                };
+                document.getElementById('downloadBtn').onclick = () => {
+                    const blob = new Blob([decryptedText], { type: 'text/plain;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = '分享内容.txt';
+                    anchor.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    allowLeave = true;
                 };
             } catch {
                 document.getElementById('content').textContent = '解密失败';
@@ -2001,8 +2087,10 @@ app.get('/p/:code', (req, res) => {
                     document.querySelector('.container').innerHTML =
                         '<div class="title">分享内容</div>' +
                         '<div class="content" id="content">解密中...</div>' +
-                        '<button class="btn" id="copyBtn">复制内容</button>' +
-                        '<p class="notice">此内容已从服务器删除</p>';
+                        '<div class="result-actions"><button class="btn primary" id="copyBtn" type="button">复制内容</button>' +
+                        '<button class="btn" id="downloadBtn" type="button">下载文本</button></div>' +
+                        '<div class="completion" id="completion" role="status" aria-live="polite" hidden>内容已领取并从服务器删除，当前页面仍保留副本。复制或下载完成后可安全离开。</div>' +
+                        '<p class="notice" id="leaveNotice">请在复制或下载内容前保留此页面，离开时会再次确认。</p>';
                     showContent(data.content, pin);
                 } else {
                     // 用 textContent 而非拼接 innerHTML：不必依赖「服务端错误文案恒为

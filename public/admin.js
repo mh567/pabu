@@ -288,9 +288,61 @@
                 };
             }
 
+            sitePublishSummary(previous = this.configSnapshot ? JSON.parse(this.configSnapshot) : null, next = this.siteConfig) {
+                if (!previous || !next) return { added: 0, removed: 0, changed: 0, reordered: false, total: 0 };
+                const flatten = config => (config.categories || []).flatMap(category =>
+                    (category.bookmarks || []).map(bookmark => ({ category: category.id, ...bookmark })));
+                const oldItems = flatten(previous), newItems = flatten(next);
+                const oldById = new Map(oldItems.map(item => [item.id, item]));
+                const newById = new Map(newItems.map(item => [item.id, item]));
+                const oldCategories = new Map((previous.categories || []).map(category => [category.id, category.name]));
+                const newCategories = new Map((next.categories || []).map(category => [category.id, category.name]));
+                let added = 0, removed = 0, changed = 0;
+                for (const [id, item] of newById) {
+                    const old = oldById.get(id);
+                    if (!old) { added++; continue; }
+                    if (old.title !== item.title || old.url !== item.url || old.iconUrl !== item.iconUrl
+                        || old.category !== item.category || oldCategories.get(old.category) !== newCategories.get(item.category)) changed++;
+                }
+                for (const id of oldById.keys()) if (!newById.has(id)) removed++;
+                const order = (categories, others, otherItems) => categories
+                    .filter(cat => others.has(cat.id))
+                    .map(cat => [cat.id, cat.bookmarks.filter(item => otherItems.get(item.id)?.category === cat.id).map(item => item.id)]);
+                const reordered = JSON.stringify(order(previous.categories, newCategories, newById))
+                    !== JSON.stringify(order(next.categories, oldCategories, oldById));
+                return { added, removed, changed, reordered, total: newItems.length };
+            }
+
+            async confirmSitePublish() {
+                if (!this.configDirty) return false;
+                const summary = this.sitePublishSummary();
+                const lines = [
+                    '发布后将更新 ' + summary.total + ' 个站点默认书签。',
+                    summary.added ? '新增 ' + summary.added + ' 项' : '',
+                    summary.removed ? '移除 ' + summary.removed + ' 项' : '',
+                    summary.changed ? '修改 ' + summary.changed + ' 项' : '',
+                    summary.reordered ? '调整了分类或书签顺序' : '',
+                    '个人导航不会改变。'
+                ].filter(Boolean);
+                if (!await this.showUiDialog({
+                    title: '发布站点导航',
+                    message: lines.join('\n'),
+                    preview: this.siteConfig,
+                    confirmText: '确认发布'
+                })) return false;
+                if (!this.siteConfig || !this.configDirty) return false;
+                if (summary.total) return true;
+                return !!(await this.showUiDialog({
+                    title: '确认发布空导航？',
+                    message: '尚未自定义导航的访客将看不到任何默认书签。',
+                    danger: true, confirmText: '发布空导航'
+                }));
+            }
+
             async save() {
                 const button = $('#saveBtn');
                 if (button.disabled) return;
+                if (!await this.confirmSitePublish()) return;
                 this.configSaving = true;
                 button.disabled = true;
                 $('#modalBody').inert = true;

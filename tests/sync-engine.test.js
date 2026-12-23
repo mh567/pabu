@@ -606,7 +606,7 @@ test('管理员会话生效期间本地同步照常轮询', async () => {
 
 test('冲突裁决：两个方向都会先保住被覆盖的那一份', async () => {
     const h = makeHarness({ get: async () => ({ ...cloudOf({ theme: 'dark' }), revision: 9, updatedAt: 1 }) });
-    h.app.syncConflict = { local: { config: cloudOf({ theme: 'light' }).config, modules: {} }, cloud: { config: cloudOf().config, modules: {} }, baseRevision: 9, updatedAt: 1 };
+    h.app.syncConflict = { local: h.app.syncPayload(), cloud: { config: cloudOf().config, modules: {} }, baseRevision: 9, updatedAt: 1 };
     h.app.syncStatus = 'conflict';
     h.app.localRevision = 7;
     await h.app.resolveSyncConflict('cloud');
@@ -620,7 +620,7 @@ test('冲突裁决：两个方向都会先保住被覆盖的那一份', async ()
 test('冲突裁决「保留本机」：也要把被覆盖的云端那一份留在本机', async () => {
     const h = makeHarness({ record: seedRecord({ recovery: null }) });
     const cloudConfig = cloudOf({ theme: 'dark' }).config;
-    h.app.syncConflict = { local: { config: cloudOf({ theme: 'light' }).config, modules: {} }, cloud: { config: cloudConfig, modules: { enabled: [], widgets: [], settings: {} } }, baseRevision: 9, updatedAt: 1 };
+    h.app.syncConflict = { local: h.app.syncPayload(), cloud: { config: cloudConfig, modules: { enabled: [], widgets: [], settings: {} } }, baseRevision: 9, updatedAt: 1 };
     h.app.syncStatus = 'conflict';
     h.app.localRevision = 7;
     await h.app.resolveSyncConflict('local');
@@ -1032,4 +1032,15 @@ test('上传确认期间登录管理员不丢弃本地同步结果', async () =>
     await flush(20);
     assert.notEqual(JSON.stringify(h.localStore.snapshot()), recordAtPost, '确认照常写回');
     assert.equal(h.app.syncStatus, 'synced', '上传完成后状态为已同步');
+});
+
+test('裁决期间本机发生变化时重新显示差异，不上传旧内容', async () => {
+    const h = makeHarness();
+    h.app.syncConflict = { local: h.app.syncPayload(), cloud: cloudOf(), baseRevision: 9 };
+    h.app.syncStatus = 'conflict';
+    h.app.config.theme = h.app.config.theme === 'dark' ? 'light' : 'dark';
+    await h.app.resolveSyncConflict('local');
+    assert.equal(h.app.syncConflict.local.config.theme, h.app.config.theme);
+    assert.equal(h.calls.posts.length, 0);
+    assert.match(h.app.syncError, /重新比较/);
 });

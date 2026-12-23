@@ -98,6 +98,97 @@
         @media (prefers-reduced-transparency: reduce) { .container { background: var(--input-bottom); backdrop-filter: none; -webkit-backdrop-filter: none; } }
     </style>
     <link rel="stylesheet" href="/themes.css">
+    <style>
+        :root[data-theme-style="liquid"] {
+            color-scheme: dark;
+            --bg: #08162a;
+            --panel: rgba(17, 34, 58, .84);
+            --text: #f3f7ff;
+            --text-secondary: #c8d8ef;
+            --text-muted: #a8bbd4;
+            --border: rgba(222, 240, 255, .2);
+            --accent: #b4ddff;
+            --accent-hover: #d4edff;
+            --focus: rgba(148, 211, 255, .85);
+            --control-top: rgba(255,255,255,.22);
+            --control-bottom: rgba(255,255,255,.08);
+            --input-top: rgba(5,18,37,.72);
+            --input-bottom: rgba(22,42,68,.8);
+            --inner-light: rgba(255,255,255,.18);
+            --inner-dark: rgba(0,0,0,.2);
+        & body {
+            background:
+                radial-gradient(ellipse at 50% -8%, rgba(84,137,190,.34), transparent 56%),
+                radial-gradient(ellipse at 12% 72%, rgba(42,82,128,.2), transparent 48%),
+                linear-gradient(180deg, #0d1d35, #08162a 72%);
+            color: var(--text);
+        }
+        .container {
+            max-width: 440px;
+            border-radius: 24px;
+            background: linear-gradient(145deg, rgba(52,75,105,.79), rgba(13,30,53,.9));
+            border-color: rgba(226,243,255,.3);
+            box-shadow: inset 0 1px rgba(255,255,255,.28), 0 22px 60px rgba(0,8,24,.38);
+            backdrop-filter: blur(24px) saturate(145%);
+            -webkit-backdrop-filter: blur(24px) saturate(145%);
+        }
+        .title { font-size: 13px; letter-spacing: .02em; }
+        .file-name { font-size: 19px; }
+        .file-meta { line-height: 1.6; }
+        .btn {
+            min-height: 44px;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #c7e7ff, #9ed2ff);
+            border-color: rgba(232,247,255,.55);
+            color: #102a49;
+            box-shadow: inset 0 1px rgba(255,255,255,.7), 0 5px 14px rgba(1,14,34,.17);
+            font-size: 14px;
+        }
+        .btn:disabled { opacity: .72; color: #102a49; }
+        .pin-input { min-height: 48px; border-radius: 12px; font-size: 20px; }
+        .notice { line-height: 1.65; }
+        .status { min-height: 24px; color: #e0edfc; line-height: 1.55; }
+        .progress { height: 7px; border: 1px solid rgba(226,243,255,.16); background: rgba(4,17,36,.68); }
+        .progress span { background: linear-gradient(90deg,#70b9ff,#d5efff); }
+        .msg.error-msg { border-radius: 12px; background: rgba(110,37,50,.25); color: #ffd3d9; }
+        }
+        #completion {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 12px 13px;
+            margin-top: 14px;
+            border: 1px solid rgba(165,231,210,.25);
+            border-radius: 14px;
+            background: rgba(84,179,149,.12);
+            color: var(--text);
+            line-height: 1.55;
+        }
+        #completion[hidden] { display: none; }
+        #completion .completion-mark {
+            display: grid;
+            flex: 0 0 24px;
+            width: 24px;
+            height: 24px;
+            place-items: center;
+            border-radius: 50%;
+            background: rgba(120,223,185,.19);
+            color: #9cf0cf;
+            font-weight: 700;
+        }
+        #completion strong { display:block; margin-bottom:2px; }
+        :root[data-theme-style="liquid"] .error .btn { color:#102a49; }
+        @media (max-width: 480px) {
+            body { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+            .container { padding: 21px 18px; }
+        }
+        @media (prefers-reduced-transparency: reduce) {
+            :root[data-theme-style="liquid"] .container { background: #142944; }
+        }
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+            :root[data-theme-style="liquid"] .container { background: #142944; }
+        }
+    </style>
 </head>
 <body>
     <div class="container">
@@ -124,6 +215,7 @@
             <div class="file-name" id="fileName"></div>
             <div class="file-meta" id="fileMeta"></div>
             <button class="btn" id="downloadBtn" type="button">下载并解密</button>
+            <div id="completion" role="status" aria-live="polite" hidden><span class="completion-mark" aria-hidden="true">✓</span><span><strong>取件完成</strong><span id="completionText">文件已解密并开始下载，服务器副本已删除。</span></span></div>
             <div class="progress" id="progress" hidden><span id="progressBar"></span></div>
             <div class="status" id="status" role="status" aria-live="polite"></div>
             <p class="notice" id="notice">下载期间请不要关闭或刷新此页面。文件在浏览器内解密，服务端只保存密文，下载完成后会从服务器删除。</p>
@@ -287,7 +379,9 @@
 
                     downloading = false;
                     $('#progressBar').style.width = '100%';
-                    $('#status').textContent = '已开始下载，文件已从服务器删除';
+                    $('#status').textContent = '';
+                    $('#completion').hidden = false;
+                    $('#downloadPanel').dataset.state = 'complete';
                     $('#notice').textContent = '此文件已从服务器删除。';
                     button.textContent = '已取件';
                 } catch (error) {

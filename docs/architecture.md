@@ -5,7 +5,11 @@ Pabu 是从 Habu 独立拆分的轻量导航服务，核心功能是导航编辑
 ## 导航与存储
 
 - `public/navigation-schema.js` 在浏览器和服务端共同校验导航结构。
+- 液态玻璃主题的 `src/directory.ts` 在浏览态增强现有导航目录。分类折叠和筛选只影响当前页面显示，不写入导航配置。整条分类栏共用一个玻璃渲染层，进入编辑时显示全部书签并沿用原有拖拽宿主。设备显示偏好使用 localStorage 的 `pabu.view.*`，单次搜索模式使用 `pabu.engine.once`。
+- 首页与后台画布按主题动态导入 `public/liquid-glass.js`。React 19 只挂载玻璃控件，搜索、分享和菜单状态仍由原生页面管理。Tailwind v4 不引入全局重置。独立分享页沿用全局配色。Service Worker 在首次请求时缓存壁纸、玻璃模块、后台脚本、图标模块、二维码和实时传输脚本。
+- `src/components/liquid-glass/` 原样保留上游 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass) 的按钮、渲染层、引擎、DOM 采样器及 MIT 许可。通过 `src/glass.tsx` 集成，构建期依赖和 UI SDK 版本由锁文件固定。
 - 普通访客导航保存在 IndexedDB `pabu-personal`；站点导航保存在 SQLite 的单一 `site` 文档，管理员在 `/admin` 的一比一画布中直接编辑，保存即发布。首页始终使用用户本地导航，管理员会话不改变首页数据。
+- 已有空间首次比较时如有差异，IndexedDB 同步连接的 `comparison` 字段暂存云端候选。此时暂停自动上传和拉取，不更新已同步指纹。重载后使用当前个人导航恢复比较。确认方向后清除候选，继续使用现有版本校验与恢复记录。
 - 管理会话、站点导航版本、同步空间、设备授权、邀请码和幂等回执共用 `pabu.db`。
 - SQLite 保留上游历史迁移步骤以维持编号，新增尾部迁移删除不适用的模块缓存、监控、备忘、待办、时间线和恢复记录表。Pabu 数据库仅保留会话、导航、同步空间及治理配置相关表。
 - 管理会话 Cookie 为 `pabu_session`。管理写请求校验会话、同源信息和 `X-Pabu-Request` 请求头。

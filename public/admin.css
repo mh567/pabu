@@ -1276,3 +1276,24 @@ tr.sync-space-row.is-gone td { color: var(--text-secondary); text-decoration: li
     .modal-actions { flex: 1 1 100%; gap: 6px; }
     .modal-actions .btn { flex: 1 1 0; min-width: 0; padding: 0 8px; font-size: 12px; }
 }
+
+/* V3.3 touch targets and readable publish confirmation */
+.ui-dialog-message { white-space: pre-line; line-height: 1.65; }
+#saveBtn, #cancelBtn, .admin-tabs .admin-tab { min-height: 44px; }
+.admin-tabs .admin-tab { padding-inline: 14px; }
+@media (pointer: coarse) {
+    .admin-tabs .admin-tab { min-height: 46px; }
+}
+@media (max-width: 600px) {
+    .admin-tabs { gap: 6px; }
+    .admin-tabs .admin-tab { flex: 0 0 auto; }
+}
+.ui-dialog:has(.publish-preview) { display: flex; flex-direction: column; width: min(620px, 96vw); max-height: 90dvh; }
+.publish-preview { min-height: 0; overflow: auto; margin: 8px 0; }
+.publish-preview summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+.publish-preview .grid { display: block; }
+.publish-preview .category { padding: 12px; }
+.publish-preview .bookmarks:empty::before { content: '空分类'; color: var(--text-muted); }
+.publish-preview a.bookmark::after { content: attr(href); display: block; font-size: 12px; overflow-wrap: anywhere; }
+.publish-preview .bookmarks { display: flex; flex-direction: column; align-items: stretch; }
+.publish-preview a.bookmark { display: block; text-align: left; width: 100%; height: auto; }
