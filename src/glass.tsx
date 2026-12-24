@@ -1,11 +1,11 @@
-import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
-import { GlassButton } from '@/components/liquid-glass';
-import { GlassLayer } from './components/liquid-glass/glass-layer';
-import styles from '../dist/glass.css';
 import { mountDirectory } from './directory';
 
-function attachHome(grid: HTMLElement) {
+export function mountPreviewDirectory(grid: HTMLElement) {
+    return attachHome(grid, true);
+}
+
+function attachHome(grid: HTMLElement, preview = false) {
+    const document = grid.ownerDocument;
     const toolbar = document.querySelector('.home-theme-toolbar')!;
     const footer = document.querySelector('.site-footer')!;
     const marker = document.createComment('site-footer');
@@ -14,7 +14,7 @@ function attachHome(grid: HTMLElement) {
     brand.className = 'liquid-brand';
     brand.textContent = 'Pabu';
     toolbar.prepend(brand, footer);
-    const dispose = mountDirectory(grid, attachLayer);
+    const dispose = mountDirectory(grid, preview ? () => () => {} : attachLayer, preview);
     return () => {
         dispose();
         brand.remove();
@@ -28,75 +28,36 @@ const actionIcons: Record<string, string> = {
     captionPickup: 'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'
 };
 
-// 原生菜单保留自己的焦点、弹层和事件。只让 React 管理玻璃和操作图标。
+// 性能保护使用主题原有的静态边缘和磨砂底。提交、焦点和键盘操作都留在原生控件。
 function attachLayer(host: HTMLElement) {
-    const content = Array.from(host.childNodes);
-    const root = createRoot(host);
-    host.dataset.glassHost = '';
     const icon = actionIcons[host.id];
-    flushSync(() => root.render(<>
-        <GlassLayer material="clear" />
-        {icon && <svg aria-hidden="true" viewBox="0 0 24 24"><path d={icon} /></svg>}
-    </>));
-    host.append(...content);
-    return () => {
-        root.unmount();
-        delete host.dataset.glassHost;
-    };
-}
-
-function attachSubmit(button: HTMLElement) {
-    const slot = document.createElement('span');
-    slot.className = 'liquid-submit';
-    button.before(slot);
-    const root = createRoot(slot);
-    const preview = button.tagName !== 'BUTTON';
-    const render = () => root.render(
-        <GlassButton size="lg" material="tinted" className="border-none bg-blue-600 text-white px-4!"
-            type="submit" title={button.title} disabled={preview} aria-hidden={preview || undefined}>
-            {button.textContent}
-        </GlassButton>
-    );
-    // 搜索、取件、选文件及发送共用原按钮的文案，提交仍走原表单。
-    flushSync(render);
-    let label = button.textContent;
-    let title = button.title;
-    const observer = new MutationObserver(() => {
-        if (label === button.textContent && title === button.title) return;
-        label = button.textContent;
-        title = button.title;
-        render();
-    });
-    if (!preview) observer.observe(button, { childList: true, attributeFilter: ['title'] });
-    return () => {
-        observer.disconnect();
-        root.unmount();
-        slot.remove();
-    };
+    if (!icon) return () => {};
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = host.ownerDocument.createElementNS(ns, 'svg');
+    const path = host.ownerDocument.createElementNS(ns, 'path');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    path.setAttribute('d', icon);
+    svg.append(path);
+    host.prepend(svg);
+    return () => svg.remove();
 }
 
 const mounted = new Map<HTMLElement, () => void>();
-const sheet = document.createElement('style');
-sheet.textContent = styles;
 
 export function updateGlass() {
     const enabled = document.documentElement.dataset.themeStyle === 'liquid';
     const targets = new Set(enabled ? document.querySelectorAll<HTMLElement>(
-        ':is(#app, #modal):not([hidden]) :is(#grid, .home-theme-trigger, .search-engine, .search-btn, .caption-action)'
+        ':is(#app, #modal):not([hidden]) :is(#grid, .caption-action)'
     ) : []);
     for (const [host, dispose] of mounted) {
         if (targets.has(host)) continue;
         dispose();
         mounted.delete(host);
     }
-    if (!enabled) {
-        sheet.remove();
-        return;
-    }
-    if (!sheet.isConnected) document.head.append(sheet);
     for (const host of targets) {
         if (mounted.has(host)) continue;
-        const attach = host.id === 'grid' ? attachHome : host.matches('.search-btn') ? attachSubmit : attachLayer;
+        const attach = host.id === 'grid' ? attachHome : attachLayer;
         mounted.set(host, attach(host));
     }
 }

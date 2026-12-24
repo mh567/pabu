@@ -1,0 +1,654 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const read=name=>fs.readFileSync('public/'+name,'utf8');
+const index=read('index.html');
+test('PAB37 首页与后台样式分流，保留通用对话框',()=>{
+    const styles=admin=>{
+        const paths=[...index.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m=>m[1]);
+        const script=index.match(/<script id="page-controls">([\s\S]*?)<\/script>/);
+        if(script)vm.runInNewContext(script[1],{isAdminPage:admin,document:{createElement:()=>({setAttribute(){}}),head:{append:link=>paths.push(link.href)}}});
+        return paths;
+    };
+    assert.ok(!styles(false).includes('admin.css'));
+    assert.ok(styles(true).includes('admin.css'));
+    assert.ok(styles(false).includes('home-controls.css'));
+    const css=read('home-controls.css');
+    assert.equal(css.search(/[ \t]+$/m),-1,'生成样式含行尾空白');
+    for(const selector of ['.ui-dialog-overlay','.sync-dialog-close','.fav-dialog','.help-content','.toast[data-state=error]','#localCheckpoint','--kb-inset'])assert.ok(css.includes(selector),selector);
+    assert.doesNotMatch(css,/\.admin-tabs|\.sync-table|\.sync-invite-row/);
+});
+test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
+    const handlers={},paths=[];
+    vm.runInNewContext(read('sw.js'),{URL,Request,Response,self:{location:new URL('https://pabu.test/sw.js'),
+        addEventListener:(k,v)=>handlers[k]=v,skipWaiting(){}},
+        caches:{match:async()=>undefined,open:async()=>({match:async()=>new Response(read('index.html')),put:async (req,res)=>{
+            if(new URL(req.url).pathname==='/index.html'){
+                assert.equal(await res.text(),read('index.html'));
+                return;
+            }
+            assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
+            assert.equal((await res.json()).cache,'pabu-v96');
+        },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
+    await new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
+        assert.ok(!paths.includes('/'+path),path);
+    }
+    assert.ok(paths.includes('/home-controls.css'));
+});
+
+function home(){
+    const nodes={},document={readyState:'loading',addEventListener(){},querySelector:s=>nodes[s]??=( {dataset:{},setAttribute(){},focus(){}} )};
+    const window={NavigationSchema:require('../public/navigation-schema'),addEventListener(){},imports:[]};
+    vm.runInNewContext(read('share-code.js'),{window});
+    vm.runInNewContext(read('app.js').replace("import('/liquid-glass.js')","(window.imports.push('glass'), Promise.resolve({updateGlass(){}}))").replace('    let app;','    window.App=App; let app;'),
+        {window,ShareCode:window.ShareCode,document,structuredClone,URL,TextEncoder,crypto,Event,setInterval(){}});
+    const app=Object.assign(Object.create(window.App.prototype),{renderGrid(){},renderThemeStyleSelect(){},syncLocalSelects(){}});
+    app.config={theme:'auto',showBookmarkIcons:false,searchEngine:'a',searchEngines:['a','b'].map(id=>({id,name:id,url:'https://example.test/?q='})),
+        categories:['one','two'].map(id=>({name:id,id,bookmarks:['a','b','c'].map(s=>({id:id+s,title:s,url:'https://example.test/'+s}))}))};
+    return {app,document,nodes,window};
+}
+for(const [group,move,expected] of [['two','stay',['twoa','twob','twoc','oneb']],['one','next',['onea','onec','oneb']],['one','previous',['oneb','onea','onec']]]){
+    test('PAB06 书签编辑可选择分类和顺序 '+group+move,async()=>{
+        const {app}=home();
+        let changes=0,dialog;
+        app.showUiDialog=async spec=>{
+            dialog=spec;
+            return {values:['新标题','https://example.test/b','',group,move],choices:{}};
+        };
+        await app.editHomeBookmark(0,1,{getConfig:()=>app.config,changed:()=>changes++});
+        assert.deepEqual(app.config.categories.find(c=>c.id===group).bookmarks.map(b=>b.id),expected);
+        assert.equal(changes,1);
+        assert.equal(dialog.fields[3].value,'one');
+        assert.deepEqual(Array.from(dialog.fields[3].items,i=>i.value),['one','two']);
+        if(group==='two')assert.deepEqual(app.config.categories[0].bookmarks.map(b=>b.id),['onea','onec']);
+    });
+}
+test('PAB06 分类前后移动可用按钮且触屏可操作',()=>{
+    assert.ok(read('app.js').includes('data-move-cat='));
+    assert.ok(read('styles.css').includes('.grid.is-editing .category-action { min-width: 44px'));
+});
+
+function directory(size,showClock=true,preference=null){
+    const code=require('esbuild').transformSync(fs.readFileSync('src/directory.ts','utf8'),{loader:'ts',format:'cjs'}).code;
+    const module={exports:{}},events={};
+    function node(){
+        const parts=new Map(),attrs={};
+        return {dataset:{},children:[],value:'',hidden:false,
+            classList:{contains:()=>false,toggle(){},remove(){}},style:{setProperty(){},removeProperty(){}},
+            getAttribute:k=>attrs[k],setAttribute:(k,v)=>attrs[k]=v,removeAttribute(){},
+            querySelector(k){if(!parts.has(k))parts.set(k,node());return parts.get(k);},
+            querySelectorAll(){return this.children;},append(n){this.children.push(n);},
+            replaceChildren(...items){this.children=items;},before(){},closest(){return null;},
+            addEventListener(k,fn){events[k]=fn;},dispatchEvent(e){events[e.type]?.(e);},
+            focus(){this.focused=true;},click(){this.onclick();},select(){}};
+    }
+    const document=node(),grid=node(),search=document.querySelector('#searchInput');
+    grid.ownerDocument=document;
+    document.documentElement=node();document.createElement=node;
+    document.documentElement.dataset.showClock=String(showClock);
+    const writes=[];
+    const localStorage={getItem:key=>key==='pabu.view.hideClock'?preference:null,setItem:(k,v)=>writes.push([k,v])};
+    let tools;
+    grid.before=v=>tools=v;
+    for(let i=0;i<size;i++){
+        const section=node(),link=node();
+        section.dataset.cat=String(i);
+        section.querySelector('h2').textContent='分类'+i;
+        Object.assign(link,{title:'item'+i,href:'https://site'+i+'.test'});
+        section.querySelector('.bookmarks').append(link);
+        grid.append(section);
+    }
+    vm.runInNewContext(code,{module,AbortController,Event,localStorage,window:{setInterval(){}},MutationObserver:class{observe(){}}});
+    module.exports.mountDirectory(grid,()=>()=>{});
+    return {grid,tools,search,events,writes,rail:tools.querySelector('nav'),input:q=>{search.value=q;events.input();}};
+}
+test('PAB10 长分类查找与键盘进入，退出全局搜索后恢复范围和折叠',()=>{
+    const {grid,tools,rail,input,search}=directory(12);
+    tools.querySelector('.liquid-layout').click();
+    const links=i=>grid.children[i].querySelector('.bookmarks');
+    grid.children[9].querySelector('h2').children[0].click();
+    rail.children[10].click();
+    for(const q of ['item2','site2.test','分类2']){
+        input(q);
+        assert.equal(grid.children[2].hidden,false);
+        assert.equal(rail.children[0].getAttribute('aria-pressed'),'true');
+        input('');
+        assert.equal(grid.children[2].hidden,true);
+        assert.equal(links(9).hidden,true);
+    }
+    input('item0');
+    const finder=tools.querySelector('.liquid-find');
+    assert.equal(typeof finder.oninput,'function');
+    finder.value='分类8';finder.oninput();
+    assert.equal(rail.children[1].hidden,true);
+    assert.equal(rail.children[9].hidden,false);
+    finder.onkeydown({key:'Enter',preventDefault(){}});
+    assert.equal(search.value,'');
+    assert.equal(rail.children[9].getAttribute('aria-pressed'),'true');
+    assert.equal(rail.children[9].focused,true);
+    assert.equal(finder.value,'');
+    assert.equal(directory(3).tools.querySelector('.liquid-find').hidden,true);
+});
+test('PAB10 个别分类折叠后仍可执行全部折叠再展开',()=>{
+    const {grid,tools}=directory(4);
+    tools.querySelector('.liquid-layout').click();
+    grid.children[0].querySelector('h2').children[0].click();
+    const fold=tools.querySelector('.liquid-fold');
+    assert.equal(fold.textContent,'折叠全部');
+    fold.click();
+    assert.ok(grid.children.every(g=>g.querySelector('.bookmarks').hidden));
+    fold.click();
+    assert.ok(grid.children.every(g=>!g.querySelector('.bookmarks').hidden));
+});
+
+test('PAB11 仅下次选择与默认相同仍有标记，空输入保留，网页搜索消耗一次',()=>{
+    const {app,document,window}=home(),opened=[];
+    const button=document.querySelector('#engineBtn'),field=document.querySelector('#searchInput');
+    button.removeAttribute=()=>{};
+    field.dispatchEvent=()=>{};
+    window.open=(...args)=>opened.push(args);
+    app.temporaryEngineMode=true;
+    app.nextSearchEngine='a';
+    app.renderEngines();
+    assert.equal(button.dataset.temporary,'true');
+    field.value=' ';
+    app.search();
+    assert.equal(app.nextSearchEngine,'a');
+    app.nextSearchEngine='b';
+    app.config.searchEngines[1].url='https://b.test/?q=';
+    field.value='x y';app.search();
+    assert.deepEqual(opened,[['https://b.test/?q=x%20y','_blank','noopener']]);
+    assert.equal(app.nextSearchEngine,null);
+    assert.equal(button.dataset.temporary,'false');
+    assert.equal(app.config.searchEngine,'a');
+});
+test('PAB11 窄屏为 DuckDuckGo 和仅下次保留两行宽度',()=>{
+    const css=read('themes.css');
+    assert.ok(css.includes('#engineBtn .engine-name { max-width: none;'));
+    assert.ok(css.includes('#engineBtn { flex: 0 0 108px;'));
+});
+
+test('PAB12 默认引擎须先替换，按钮及委托均保护',()=>{
+    const {app,nodes}=home();
+    app.setLocalDrawerOpen=()=>{};
+    app.renderLocalSettings();
+    const editor=nodes['#localEngineEditor'],select=nodes['#localCurrentEngine'];
+    const draft=app.localSettingsDraft;
+    const remove=i=>editor.onclick({target:{dataset:{action:'delete'},closest:()=>({dataset:{index:String(i)}})}});
+    const first=editor.innerHTML.split('data-action="delete"')[1].split('>')[0];
+    assert.match(first,/disabled/);
+    remove(0);
+    assert.equal(draft.searchEngines.length,2);
+    const buttons=[{},{}];
+    editor.children=buttons.map(b=>({querySelector:s=>s.includes('delete')?b:{}}));
+    select.value='b';select.onchange();
+    assert.deepEqual(buttons.map(b=>b.disabled),[false,true]);
+    remove(0);remove(0);
+    assert.deepEqual(draft.searchEngines.map(e=>e.id),['b']);
+    assert.equal(app.config.searchEngine,'a');
+});
+test('PAB12 仅末尾单个 {q} 在保存候选中还原前缀，保留编辑输入',()=>{
+    const {app,window}=home();
+    app.localSettingsDraft=structuredClone(app.config);
+    const engine=app.localSettingsDraft.searchEngines[0],prefix=engine.url;
+    engine.url=prefix+'{q}';
+    const candidate=app.localNavigationCandidate();
+    assert.equal(candidate.searchEngines[0].url,prefix);
+    assert.equal(engine.url,prefix+'{q}');
+    window.NavigationSchema.validate(candidate);
+    for(const url of [prefix+'{q}&more=1',prefix+'{q}{q}',prefix+'{x}']){
+        engine.url=url;
+        assert.throws(()=>window.NavigationSchema.validate(app.localNavigationCandidate()),/前缀/);
+    }
+});
+
+test('PAB13 帮助按需加载 200 项，普通点击只提示，关闭归还焦点',()=>{
+    const {app,document}=home();
+    const before=structuredClone(app.config),parts={};
+    let markup,sample,returned=false,prevented=false;
+    const overlay={querySelector:s=>parts[s]??={focus(){}},remove(){this.removed=true;}};
+    document.body={append(){}};
+    document.createElement=()=>({set innerHTML(v){markup=v;},content:{firstChild:overlay}});
+    document.activeElement={isConnected:true,focus(){returned=true;}};
+    app.renderGrid=surface=>sample=surface;
+    app.showHelp();
+    assert.match(markup,/加载 200 项/);
+    assert.match(markup,/仅下次/);
+    assert.equal(sample,undefined);
+    const trigger=overlay.querySelector('details');
+    trigger.querySelector=overlay.querySelector;
+    trigger.open=true;trigger.ontoggle();
+    assert.equal(sample.preview,true);
+    assert.equal(sample.getConfig().showBookmarkIcons,false);
+    const links=sample.getConfig().categories.flatMap(c=>c.bookmarks);
+    assert.equal(links.length,200);
+    assert.equal(new Set(links.map(l=>l.url)).size,200);
+    const click=mods=>sample.host.onclick({button:0,target:{closest:()=>({href:links[0].url})},preventDefault(){prevented=true;},...mods});
+    click({ctrlKey:true});
+    assert.equal(prevented,false);
+    click({});
+    assert.equal(prevented,true);
+    assert.ok(overlay.querySelector('[role="status"]').textContent.includes(links[0].url));
+    overlay.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
+    assert.ok(returned && overlay.removed);
+    assert.deepEqual(app.config,before);
+});
+test('PAB13 正式书签保留原生目标与修饰键行为',()=>{
+    const {app,document}=home();
+    document.createElement=()=>({set innerHTML(value){this.content={firstChild:value};}});
+    const link=app.createBookmark(app.config.categories[0].bookmarks[0],0,0,{isEditing:()=>false,getConfig:()=>app.config});
+    assert.match(link,/<a .*href="https:\/\/example.test\/a" target="_blank" rel="noopener"/);
+    assert.doesNotMatch(link,/onclick|data-bm=/);
+});
+
+test('PAB13scroll 长样本限定在帮助内滚动，关闭按钮保持可达',()=>{
+    const css=read('styles.css');
+    assert.match(css.match(/\.help-content\s*\{[^}]*\}/)?.[0]||'',/overflow-y:\s*auto/);
+    assert.ok(css.includes('.help-close { position: sticky;'));
+});
+
+test('PAB07 自定义图标预览只用本机首字母，正式链接按开关加载',async()=>{
+    const {app,document}=home();
+    document.createElement=()=>({set innerHTML(value){this.content={firstChild:value};}});
+    const bm={...app.config.categories[0].bookmarks[0],iconUrl:'https://assets.test/favicon.svg'};
+    let requests=0;
+    app.ensureBookmarkIcons=async()=>requests++;
+    const card=(preview,showIcons)=>app.createBookmark(bm,0,0,{isEditing:()=>false,preview,showIcons});
+    const sample=card(true,true);
+    assert.equal(requests,0);
+    assert.doesNotMatch(sample,/assets.test|<img/);
+    assert.match(sample,/>A<\/span>/);
+    assert.doesNotMatch(card(false,false),/<img/);
+    assert.equal(requests,0);
+    assert.match(card(false,true),/data-icon-mode="custom"/);
+    assert.equal(requests,1);
+});
+test('PAB07 导出保留图标，清空后恢复自动发现',async()=>{
+    const {app}=home();
+    const edit=icon=>app.editHomeBookmark(0,0,{getConfig:()=>app.config,changed(){}});
+    for(const icon of ['https://assets.test/a.svg','']){
+        app.showUiDialog=async()=>({values:['a','https://example.test/a',icon,'one','stay'],choices:{}});
+        await edit(icon);
+        const saved=app.localNavigationCandidate().categories[0].bookmarks[0];
+        assert.equal(saved.iconUrl,icon||undefined);
+    }
+    assert.ok(app.bookmarkFieldError(['a','https://example.test','javascript:1']));
+});
+
+test('PAB08 关闭图标后编辑书签，旧刷新选择不得触发图标请求',async()=>{
+    const {app}=home();
+    let loads=0,options;
+    app.showUiDialog=async spec=>{
+        options=spec.options;
+        return {values:['a','https://example.test/a','','one','stay'],choices:{refreshIcon:true}};
+    };
+    app.ensureBookmarkIcons=async()=>loads++;
+    app.refreshBookmarkIcon=async()=>{loads++;};
+    app.showToast=()=>{};
+    const surface={getConfig:()=>app.config,changed(){}};
+    await app.editHomeBookmark(0,0,surface);
+    assert.equal(loads,0);
+    assert.equal(options.length,0);
+    app.config.showBookmarkIcons=true;
+    await app.editHomeBookmark(0,0,surface);
+    assert.equal(options[0].name,'refreshIcon');
+    assert.equal(loads,2);
+});
+
+test('PAB09 经典明暗、旧石墨和棱镜零玻璃导入，液态只导入一次',()=>{
+    const {app,document,window}=home();
+    const root=document.documentElement={dataset:{},removeAttribute(){this.theme='auto';},setAttribute(k,v){this.theme=v;}};
+    document.querySelectorAll=()=>[];
+    app.renderHomeThemeSwitcher=()=>{};
+    for(const mode of ['auto','light','dark']){
+        app.config.themeStyle='classic';
+        app.config.theme=mode;
+        app.applyTheme();
+        assert.equal(root.theme,mode);
+    }
+    app.config.themeStyle='graphite';
+    window.NavigationSchema.normalizeLegacy(app.config);
+    app.applyTheme();
+    assert.equal(root.dataset.themeStyle,'prism');
+    assert.equal(root.theme,'dark');
+    assert.equal(window.imports.length,0);
+    app.config.themeStyle='liquid';
+    app.applyTheme();app.applyTheme();
+    assert.equal(root.theme,'light');
+    assert.equal(window.imports.length,1);
+});
+test('PAB09 全主题首页斜杠聚焦，保留输入框及弹层键盘操作',()=>{
+    const {app,document}=home();
+    const input=document.querySelector('#searchInput');
+    let focused=0,blocked=false;
+    Object.assign(input,{addEventListener(){},focus(){focused++;},select(){}});
+    for(const method of ['bindLocalNavigation','bindSyncDialog','syncEditEntries','bindPointerEffects','bindKeyboardViewport','bindBookmarkPress','bindGridEdit','syncFooterEntries'])app[method]=()=>{};
+    app.bind();
+    document.querySelector=()=>blocked?{}:null;
+    const press=editing=>document.onkeydown({key:'/',preventDefault(){},target:{closest:()=>editing}});
+    press(false);
+    assert.equal(focused,1);
+    press(true);blocked=true;press(false);
+    assert.equal(focused,1);
+});
+
+test('H02 关闭显示后迟到刷新零提示',async()=>{
+    const {app}=home(),gate=Promise.withResolvers(),messages=[];
+    app.config.showBookmarkIcons=true;
+    app.showUiDialog=async()=>({values:['a','https://example.test/a','','one','stay'],choices:{refreshIcon:true}});
+    app.ensureBookmarkIcons=async()=>{};
+    app.refreshBookmarkIcon=()=>gate.promise;
+    app.showToast=m=>messages.push(m);
+    const job=app.editHomeBookmark(0,0,{getConfig:()=>app.config,changed(){}});
+    await new Promise(setImmediate);
+    app.config.showBookmarkIcons=false;
+    gate.resolve('');
+    await job;
+    assert.deepEqual(messages,[]);
+});
+
+for(const change of ['sort','move','delete','render'])test('H03 迟到失败保持当前卡片 '+change,async()=>{
+    const {app}=home(),gate=Promise.withResolvers(),messages=[];
+    app.config.showBookmarkIcons=true;
+    const card={dataset:{cat:'1',bm:'3'},href:'other',title:'other',querySelector:()=>({setAttribute(){}})};
+    const surface={getConfig:()=>app.config,changed(){},host:{querySelectorAll:()=>[card]}};
+    app.showUiDialog=async()=>({values:['a','https://example.test/a','','two','stay'],choices:{refreshIcon:true}});
+    app.ensureBookmarkIcons=async()=>{};
+    app.refreshBookmarkIcon=()=>gate.promise;
+    app.showToast=m=>messages.push(m);
+    const job=app.editHomeBookmark(0,0,surface);
+    await new Promise(setImmediate);
+    const [first,last]=app.config.categories;
+    const bm=last.bookmarks.pop();
+    assert.equal(bm.id,'onea');
+    if(change==='sort')last.bookmarks.unshift(bm);
+    if(change==='move')first.bookmarks.push(bm);
+    if(change==='render')app.config=structuredClone(app.config);
+    gate.resolve('失败');
+    await job;
+    assert.equal(card.href,'other');
+    assert.equal(card.title,'other');
+    assert.deepEqual(messages,[]);
+});
+
+function bindHomeSearch(app,document,nodes,search){
+    nodes['#searchInput']=search;
+    for(const name of ['bindLocalNavigation','bindSyncDialog','syncEditEntries','bindPointerEffects','bindKeyboardViewport','bindBookmarkPress','bindGridEdit','syncFooterEntries','togglePasteMode','autoGrowPasteInput'])app[name]=()=>{};
+    app.bind();
+    document.querySelector('#engineDropdown').hidden=document.querySelector('#modal').hidden=true;
+}
+
+for(const code of ['123456','123 456','12345','cat-123','https://home.test/f/cat-123','https://home.test/p/'+'a'.repeat(26)+'#123456']){
+    test('H04 输入粘贴和 Esc 共享取件状态 '+code,()=>{
+        const {app,document,nodes,window}=home(),{rail,tools,search,events,grid}=directory(10);
+        bindHomeSearch(app,document,nodes,search);
+        app.nextSearchEngine='b';
+        tools.querySelector('.liquid-layout').click();
+        grid.children[2].querySelector('h2').children[0].click();
+        rail.children[3].click();
+        const selected=()=>rail.children[3].getAttribute('aria-pressed');
+        const type=value=>{search.value=value;search.oninput({target:search});events.input();};
+        type(code);
+        assert.equal(nodes['.search-btn'].textContent,'取件');
+        assert.equal(selected(),'true');
+        const esc={key:'Escape',target:search,preventDefault(){this.defaultPrevented=true;}};
+        document.onkeydown(esc);
+        events.keydown(esc);
+        assert.equal(search.value,code);
+        assert.equal(nodes['.search-btn'].textContent,'搜索');
+        assert.equal(selected(),'false');
+        type('item1');
+        events.paste({clipboardData:{getData:()=>code},preventDefault(){}});
+        assert.equal(selected(),'true');
+        assert.equal(grid.children[2].querySelector('.bookmarks').hidden,true);
+        type('item1');
+        search.value='> item1';app.handleSearchInput(search);
+        app.exitPasteMode();
+        assert.equal(selected(),'true');
+        assert.equal(app.nextSearchEngine,'b');
+
+        const searches=[],pickups=[];
+        window.open=target=>searches.push(target);
+        app.renderEngines=()=>{};
+        app.openPickup=pickup=>pickups.push(pickup);
+        app.openShareWorkspace=(tab,pickup)=>pickups.push(pickup);
+        const enter=()=>events.keydown({key:'Enter',target:search,preventDefault(){}});
+        type(code);
+        document.onkeydown({key:'Escape',target:search,preventDefault(){}});
+        enter();
+        assert.equal(searches.length,1);
+        assert.equal(search.value,'');
+        assert.equal(app.nextSearchEngine,null);
+        app.nextSearchEngine='b';
+        for(let i=1;i<=code.length;i++)type(code.slice(0,i));
+        assert.equal(nodes['.search-btn'].textContent,'取件');
+        assert.equal(selected(),'true');
+        assert.equal(grid.children[2].querySelector('.bookmarks').hidden,true);
+        enter();
+        assert.equal(searches.length,1);
+        assert.equal(pickups.length,1);
+        assert.equal(pickups[0].key,app.parsePickup(code).key);
+        assert.equal(app.nextSearchEngine,'b');
+    });
+}
+
+test('H05 连续移动后焦点跟随原分类，末位回到编辑按钮',()=>{
+    const {app}=home(),listeners={},focused=[];
+    app.config.categories.push({id:'three',bookmarks:[]});
+    const host={
+        addEventListener(name,fn){(listeners[name]??=[]).push(fn);},
+        querySelector(selector){
+            const index=Number(selector.match(/"(\d+)"/)[1]);
+            return {querySelector:key=>key.includes(':enabled')&&index===2?null:{
+                focus:()=>focused.push([app.config.categories[index].id,key])}};
+        }
+    };
+    app.bindTouchGridDrag=()=>{};
+    app.bindGridEdit({host,getConfig:()=>app.config,isEditing:()=>true,changed(){}});
+    for(const index of [0,1]){
+        const button={dataset:{moveCat:'1'},closest:q=>q==='.category'?{dataset:{cat:String(index)}}:q==='[data-move-cat]'?button:null};
+        for(const fn of listeners.click)fn({target:button});
+    }
+    assert.deepEqual(app.config.categories.map(c=>c.id),['two','three','one']);
+    assert.deepEqual(focused,[['one','[data-move-cat="1"]:enabled'],['one','.category-edit']]);
+});
+
+test('H02 正式网格重绘只中止所属页面的手动刷新',()=>{
+    const {app,document}=home(),first=new AbortController(),second=new AbortController();
+    const host={querySelectorAll:()=>[],replaceChildren(){}};
+    const surface={host,isEditing:()=>false,getConfig:()=>app.config};
+    document.createDocumentFragment=()=>({});
+    app.config.categories=[];
+    delete app.renderGrid;
+    app.cancelManualBookmarkIcons=require('../public/bookmark-icons').cancelManualBookmarkIcons;
+    app.manualBookmarkIcons=new Map([[first,surface],[second,{}]]);
+    app.config.showBookmarkIcons=true;
+    app.renderGrid(surface);
+    assert.equal(first.signal.aborted,false);
+    app.config.showBookmarkIcons=false;
+    app.renderGrid(surface);
+    assert.equal(first.signal.aborted,true);
+    assert.equal(second.signal.aborted,false);
+});
+
+for(const [show,local,visible] of [[false,null,false],[false,'0',true],[true,'1',false],[true,null,true]]){
+    test('站点行为 时钟优先设备选择 '+show+' '+local,()=>{
+        const {tools,writes}=directory(1,show,local);
+        const toggle=tools.querySelector('.liquid-time-toggle');
+        assert.equal(toggle.textContent,visible?'隐藏时钟':'显示时钟');
+        assert.deepEqual(writes,[]);
+        toggle.onclick();
+        assert.deepEqual(writes,[['pabu.view.hideClock',visible?'1':'0']]);
+    });
+}
+test('站点行为 访客关闭编辑入口保留已有内容、同步用户及正在编辑的草稿',async()=>{
+    const {app,nodes}=home();
+    app.guestEditing=false;
+    app.renderHomeThemeSwitcher=app.renderLocalSettings=app.syncEditLayoutUI=()=>{};
+    const before=structuredClone(app.config);
+    app.syncEditEntries();
+    assert.equal(nodes['#layoutBtn'].hidden,true);
+    await app.toggleEditLayout();
+    assert.ok(!app.editLayout);
+    assert.deepEqual(app.config,before);
+    app.syncConnection={spaceId:'synthetic'};
+    app.syncEditEntries();
+    assert.equal(nodes['#layoutBtn'].hidden,false);
+    await app.toggleEditLayout();
+    assert.equal(app.editLayout,true);
+    app.syncConnection=null;
+    app.syncEditEntries();
+    assert.equal(nodes['#localDoneBtn'].hidden,false);
+    assert.equal(nodes['#localCancelBtn'].hidden,false);
+    assert.deepEqual(app.config,before);
+});
+test('站点行为 首页样式读取开关，旧版缺件和超时回退，后台跳过',async()=>{
+    const script=read('index.html').match(/<script id="site-defaults">([\s\S]*?)<\/script>/);
+    assert.ok(script);
+    for(const mode of ['load','missing','late','admin']){
+        let timeout,link;
+        const window={},document={documentElement:{dataset:{}},head:{append:n=>link=n},createElement:()=>({})};
+        vm.runInNewContext(script[1],{window,document,isAdminPage:mode==='admin',
+            getComputedStyle:()=>({getPropertyValue:()=> '0'}),setTimeout:fn=>{timeout=fn;},clearTimeout(){}});
+        if(mode==='admin'){assert.equal(link,undefined);continue;}
+        assert.equal(link.href,'/site-defaults.css');
+        if(mode==='load')link.onload();
+        if(mode==='missing')link.onerror();
+        if(mode==='late'){timeout();link.onload();}
+        assert.deepEqual(structuredClone(await window.__pabuSiteDefaults),{guestEditing:mode!=='load',showClock:mode!=='load'});
+    }
+});
+
+for(const action of ['reorder','removed','replace','unchanged']){
+    test('H60 删除确认期间保持原书签归属 '+action,async()=>{
+        const {app}=home();
+        let confirm,writes=0;
+        app.confirmAction=()=>new Promise(resolve=>confirm=resolve);
+        const surface={host:{},getConfig:()=>app.config,changed(){writes++;}};
+        const request=app.deleteHomeBookmark(0,0,surface);
+        const list=app.config.categories[0].bookmarks;
+        if(action==='reorder')list.reverse();
+        if(action==='removed')list.shift();
+        if(action==='replace')app.config=structuredClone(app.config);
+        const expected=structuredClone(app.config);
+        if(action==='unchanged')expected.categories[0].bookmarks.shift();
+        confirm(true);
+        await request;
+        assert.deepEqual(app.config,expected);
+        assert.equal(writes,Number(action==='unchanged'));
+    });
+}
+
+test('H60 常规入口按主题和开关加载同批模块',async()=>{
+    const requests=[],window={NavigationSchema:require('../public/navigation-schema'),LocalNavigation:{version:2},ShareCode:{},addEventListener(){}};
+    const document={currentScript:{hasAttribute:()=>false,src:'https://pabu.test/app.js?v=54-compat'},readyState:'loading',
+        documentElement:{dataset:{},setAttribute(){}},querySelectorAll:()=>[],querySelector:()=>null,
+        addEventListener(){},createElement:()=>({}),head:{appendChild:n=>{requests.push(n.src);n.onload();}}};
+    vm.runInNewContext(read('app.js').replaceAll('import(','mockImport(').replace('    let app;','    window.App=App; let app;'),
+        {window,document,URL,TextEncoder,crypto,Event,setInterval(){},mockImport:async path=>{requests.push(path);return {updateGlass(){}};}});
+    const app=Object.assign(Object.create(window.App.prototype),{config:{themeStyle:'classic'},resolveTheme:()=> 'dark',renderHomeThemeSwitcher(){}});
+    app.applyTheme();
+    app.config.themeStyle='prism';
+    app.applyTheme();
+    assert.deepEqual(requests,[]);
+    await app.ensureBookmarkIcons();
+    assert.deepEqual(requests,['bookmark-icons.js?v=54-compat']);
+    app.config.themeStyle='liquid';
+    app.applyTheme();
+    assert.deepEqual(requests,['bookmark-icons.js?v=54-compat','/liquid-glass.js?v=54-compat']);
+});
+
+for (const mode of ['无修改','放弃设置','继续编辑']) for (const code of ['123456','https://home.test/f/cat-123']) {
+    test('H73-01 编辑 Esc 只处理一层 '+mode+' '+code,async()=>{
+        const {app,document,nodes,window}=home(), {search,events}=directory(2);
+        const keys=[], searches=[], pickups=[];
+        const query=document.querySelector;
+        document.querySelector=s=>s==='.ui-dialog-overlay'?null:query(s);
+        document.addEventListener=(type,fn)=>{if(type==='keydown')keys.push(fn);};
+        nodes['#grid']={querySelectorAll:()=>[]};
+        for(const name of ['syncEditLayoutUI','setLocalStatus','refreshLocalNavigation','renderEngines']) app[name]=()=>{};
+        window.open=url=>searches.push(url);
+        app.openPickup=p=>pickups.push(p);
+        app.openShareWorkspace=(tab,p)=>pickups.push(p);
+        bindHomeSearch(app,document,nodes,search);
+        app.nextSearchEngine='b';
+        search.value=code;
+        search.oninput({target:search});
+        app.editLayout=true;
+        app.localSettingsDraft=mode==='无修改'?null:{name:'合成草稿'};
+        app.localSettingsChanged=()=>!!app.localSettingsDraft;
+        let confirms=0;
+        app.confirmAction=async()=>{confirms++;return mode==='放弃设置';};
+        const esc={key:'Escape',target:search,preventDefault(){this.defaultPrevented=true;}};
+        let cancelling;
+        const cancel=app.cancelEditSession.bind(app);
+        app.cancelEditSession=()=>cancelling=cancel();
+        for(const fn of [...keys,document.onkeydown])fn(esc);
+        await cancelling;
+        assert.equal(esc.defaultPrevented,true);
+        assert.equal(confirms,Number(mode!=='无修改'));
+        assert.equal(app.editLayout,mode==='继续编辑');
+        assert.equal(!!app.localSettingsDraft,mode==='继续编辑');
+        events.keydown({key:'Enter',target:search,preventDefault(){}});
+        assert.deepEqual(searches,[]);
+        assert.equal(pickups.length,1);
+        assert.equal(pickups[0].key,app.parsePickup(code).key);
+        assert.equal(app.nextSearchEngine,'b');
+    });
+}
+
+for(const action of ['换位','替换','已删除','只剩目标','原位']){
+    test('H73 分类删除确认归属 '+action,async()=>{
+        const {app}=home(), gate=Promise.withResolvers();
+        let saves=0;
+        app.confirmAction=()=>gate.promise;
+        const surface={getConfig:()=>app.config,changed:()=>saves++};
+        const job=app.deleteHomeCategory(0,surface);
+        if(action==='换位')app.config.categories.reverse();
+        if(action==='替换')app.config=structuredClone(app.config);
+        if(action==='已删除')app.config.categories.shift();
+        if(action==='只剩目标')app.config.categories.pop();
+        const expected=structuredClone(app.config);
+        if(action==='原位')expected.categories.shift();
+        gate.resolve(true);
+        await job;
+        assert.deepEqual(app.config,expected);
+        assert.equal(saves,Number(action==='原位'));
+    });
+}
+
+for(const basic of [true,false])test('H73 基础模式图标清缓存入口 basic='+basic,async()=>{
+    const {app,nodes,window}=home();
+    window.__pabuBasicHome=basic;
+    app.setLocalDrawerOpen=()=>{};
+    let loads=0,clears=0;
+    app.ensureBookmarkIcons=async()=>{loads++;};
+    app.clearBookmarkIconCache=()=>{clears++;};
+    app.config.showBookmarkIcons=true;
+    app.renderLocalSettings();
+    const control=nodes['#localClearIconCacheBtn'];
+    assert.equal(!!control.hidden,basic);
+    await control.onclick?.();
+    assert.deepEqual([loads,clears],basic?[0,0]:[1,1]);
+    assert.equal(app.localSettingsDraft.showBookmarkIcons,true);
+    assert.equal(app.config.showBookmarkIcons,true);
+});
+
+test('PAB05 目录和折叠只写布局偏好，独立于普通配置',()=>{
+    const {tools,writes}=directory(3);
+    for(const selector of ['.liquid-layout','.liquid-fold','.liquid-fold','.liquid-layout'])
+        tools.querySelector(selector).click();
+    assert.deepEqual(writes,[['pabu.view.directory','1'],['pabu.view.directory','0']]);
+});
+
+test('PAB37P3 静态玻璃保留目录和原表单，构建不挂载动态折射',()=>{
+    const bundle=read('liquid-glass.js');
+    assert.ok(bundle.includes('liquid-directory-tools'));
+    assert.ok(bundle.includes('captionShareFile'));
+    assert.equal(/webgl2|WebGL2RenderingContext|liquid-submit/.test(bundle),false);
+    assert.match(index,/<button[^>]*type="submit"[^>]*class="search-btn"/);
+    assert.match(read('themes.css'),/backdrop-filter: blur/);
+});

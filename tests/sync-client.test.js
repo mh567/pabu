@@ -132,6 +132,10 @@ test('凭据保存失败不能显示连接成功（真实 finishSyncConnection�
             syncBackoffMs: 0,
             config: { theme: 'auto' },
             localModulePayload: () => ({ enabled: [], widgets: [], settings: {} }),
+            ...buildMethod(methodBodyOf(cleanApp, 'hasOrphanPending'), {}),
+            ...buildMethod(methodBodyOf(cleanApp, 'syncContentEqual'), {
+                window: { NavigationSchema: require('../public/navigation-schema') }
+            }),
             syncPayloadKey: () => 'key-1',
             setSyncState: (state, message) => states.push({ state, message: message || '' }),
             setSyncStatus: status => { app.syncStatus = status; statuses.push(status); },
@@ -424,7 +428,11 @@ test('停止同步：清凭据与递增代次在**同一次**落盘里，随后�
     const stop = methodBodyOf(cleanApp, 'stopSyncLocal');
     assert.ok(stop.indexOf('await this.clearSyncConnection()') < stop.indexOf('/api/sync/device/revoke'),
         '先本地断开、后尽力撤销——顺序反了会出现「撤销了但本地还有凭据」的中间态');
-    assert.match(stop, /\.catch\(\(\) => \{\}\)/, '撤销是尽力而为，失败不能变成用户可见的错误');
+    assert.match(stop, /try\s*\{[^}]*await API\.post\('\/api\/sync\/device\/revoke'[\s\S]*?catch\s*\{\s*\}/, '远端失败由本机断开流程收口');
+    assert.match(stop, /revoked = result\?\.success === true/, '只接受明确成功回执');
+    const confirm = methodBodyOf(cleanApp, 'confirmStopSync');
+    assert.match(confirm, /离线[\s\S]*撤销结果未确认/, '离线和未获回执须提示');
+    assert.match(confirm, /revoked \? 'success' : 'error'/, '远端结果未知不能报全部成功');
 });
 
 test('停用有自己的对话框状态与重试入口（不能落到「重新输口令」的表单上）', () => {
@@ -575,11 +583,11 @@ test('同步冲突保护：轮询不清除待裁决内容，替换旧恢复副�
     assert.match(pull, /this\.syncStatus === 'conflict' && this\.syncConflict/, '冲突待裁决时轮询立即停止');
 
     const resolve = methodBodyOf(cleanApp, 'resolveSyncConflict');
-    assert.match(resolve, /if \(this\.syncRecovery\)/, '已存在恢复副本时单独提示');
-    assert.match(resolve, /await this\.confirmAction\(/, '覆盖恢复副本前必须明确确认');
+    assert.match(resolve, /point\.direction !== direction/, '已存在恢复副本时单独提示');
+    assert.match(resolve, /await this\.showUiDialog\(/, '覆盖恢复副本前必须明确确认');
     assert.match(resolve, /先在冲突页导出/, '确认提示说明如何保留旧副本');
     const render = methodBodyOf(cleanApp, 'renderSyncDialog');
-    assert.match(render, /id="syncRecoveryExport">先导出/, '冲突页提供旧恢复副本导出入口');
+    assert.match(render, /syncOtherRecoveryExport.*syncRecoveryExport/, '冲突页提供旧恢复副本导出入口');
     assert.match(render, /id="syncConflictCloud">采用云端并覆盖本机/);
     assert.match(render, /id="syncConflictLocal">保留本机并覆盖云端/);
     assert.match(render, /class="btn" id="syncConflictCloud"/);
@@ -602,4 +610,21 @@ test('同步比较按稳定 ID 识别共有项排序差异', () => {
     assert.deepEqual(syncDiffSummary(base, cloud), ['分类：新增 0，移除 0，内容不同 0，共有项顺序不同']);
     const same = structuredClone(base);
     assert.deepEqual(syncDiffSummary(base, same), ['两侧数据没有内容差异']);
+});
+
+test('恢复包下载使用所选来源的原始时间和配置，不带连接信息', () => {
+    const { exportSyncRecovery } = buildMethod(methodBodyOf(cleanApp, 'exportSyncRecovery'), {
+        window: { NavigationSchema: require('../public/navigation-schema') }
+    });
+    const downloads = [];
+    const app = { downloadNavigation: (text, type, file) => downloads.push({ data: JSON.parse(text), file }) };
+    exportSyncRecovery.call(app);
+    assert.equal(downloads.length, 0);
+    for (const [direction, savedAt, theme] of [['local', 100, 'light'], ['cloud', 200, 'dark']]) {
+        const config = { theme, deviceToken: 'excluded', categories: [] };
+        exportSyncRecovery.call(app, { direction, savedAt, config, deviceToken: 'excluded' });
+        const { data, file } = downloads.at(-1);
+        assert.deepEqual(data, { schemaVersion: 1, direction, savedAt, config: { theme, categories: [] } });
+        assert.equal(file, 'pabu-sync-' + direction + '-recovery.json');
+    }
 });

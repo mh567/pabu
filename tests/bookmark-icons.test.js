@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v52'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v96'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -627,4 +627,101 @@ test('bookmark icons: manually refreshing a public direct image reports success'
     app.loadAutomaticBookmarkIcon = async (_task, options) => { assert.equal(options.refresh, true); return { src: 'https://example.com/favicon.ico' }; };
     app.markBookmarkIconFailure = async () => { throw new Error('must not mark successful loading as failure'); };
     assert.equal(await app.refreshBookmarkIcon({ url: 'https://example.com' }), '');
+});
+
+for(const mode of ['public','local','custom'])test('H02 手动探测关闭后停止 '+mode,async()=>{
+    const app=Object.create(iconModule()),surface={},requests=[];
+    const gate=Promise.withResolvers();
+    app.readBookmarkIcon=async()=>null;
+    app.markBookmarkIconFailure=async()=>{};
+    app.discoverLocalBookmarkIcons=async()=>[];
+    app.fetchBookmarkIcon=async()=>requests.push('server');
+    let signal;
+    app.loadBookmarkImage=async(url,ms,s)=>{
+        signal=s;requests.push(url);await gate.promise;
+        if(mode!=='custom')throw Error('miss');
+        return url;
+    };
+    await withGlobals({location:{origin:'https://home.test'},navigator:{onLine:true}},async()=>{
+        const wait=app.refreshBookmarkIcon({url:mode==='local'?'http://192.168.0.1':'https://example.com',
+            iconUrl:mode==='custom'?'https://icons.test/a.png':''},surface);
+        await new Promise(setImmediate);
+        assert.equal(requests.length,1);
+        app.cancelManualBookmarkIcons?.(surface);
+        gate.resolve();
+        const response=await wait;
+        assert.equal(requests.length,1);
+        assert.equal(signal.aborted,true);
+        assert.equal(response,null);
+    });
+});
+
+for (const mode of ['auto','local']) for (const shared of [false,true,'依次离开']) {
+    test('H02旧图 最后消费者离开时停止验证 '+mode+' shared='+shared, async()=>{
+        const app = Object.create(iconModule()), requests = [], gate = Promise.withResolvers();
+        const image = () => ({isConnected:true,style:{},removeAttribute(){},
+            dataset:{iconMode:mode,bookmarkUrl:mode==='auto'?'https://example.test/':'http://192.168.0.1/'},
+            set src(value){this.onload?.();}});
+        const first=image(), second=image(), listen={addEventListener(){}};
+        await withGlobals({window:listen,document:listen,navigator:{onLine:true},location:{origin:'https://home.test'},
+            fetch:async url=>{requests.push(String(url));return new Response('',{status:404});}},async()=>{
+            app.initBookmarkIcons();
+            const stale={blob:new Blob(['old']),nextCheckAt:1};
+            app.readBookmarkIcon=async()=>stale;
+            app.fillBookmarkIconQueue=()=>{};
+            app.markBookmarkIconFailure=async()=>{};
+            app.bookmarkIconHash=async()=> 'hash';
+            app.withBookmarkIconLock=async(hash,signal,work)=>{await gate.promise;return work();};
+            app.discoverLocalBookmarkIcons=async()=>{await gate.promise;return [];};
+            app.loadBookmarkImage=async url=>{requests.push(url);throw Error('miss');};
+            app.queueBookmarkIcon(first);
+            if(shared)app.queueBookmarkIcon(second);
+            await new Promise(setImmediate);
+            const task=app.bookmarkIconImageTasks.get(first);
+            assert.equal(first.dataset.iconState,'loaded');
+            if(shared)assert.equal(second.dataset.iconState,'loaded');
+            requests.length=0;
+            app.cancelBookmarkIcon(first);
+            if(shared==='依次离开'){
+                await new Promise(setImmediate);
+                assert.equal(task.controller.signal.aborted,false);
+                assert.equal(task.images.size,1);
+                assert.ok(task.images.has(second));
+                assert.equal(app.bookmarkIconImageTasks.get(second),task);
+                app.cancelBookmarkIcon(second);
+                assert.equal(task.images.size,0);
+                assert.equal(app.bookmarkIconObjectUrls.has(second),false);
+                assert.equal(app.bookmarkIconImageTasks.has(second),false);
+            }
+            gate.resolve();
+            await new Promise(setImmediate);
+            if(shared===true) {
+                assert.equal(task.controller.signal.aborted,false);
+                assert.ok(requests.length>0);
+                app.cancelBookmarkIcon(second);
+            } else {
+                assert.deepEqual(requests,[]);
+                assert.equal(task.controller.signal.aborted,true);
+            }
+            assert.equal(task.images.has(first),false);
+            assert.equal(app.bookmarkIconObjectUrls.has(first),false);
+            assert.equal(app.bookmarkIconTasks.size,0);
+        });
+    });
+}
+
+test('H02旧图 缓存展示尚未返回时取消，停止局域网探测',async()=>{
+    const app=Object.create(iconModule()),gate=Promise.withResolvers(),requests=[];
+    const task={mode:'local',url:new URL('https://device.test/'),controller:new AbortController()};
+    app.readBookmarkIcon=async()=>({blob:new Blob(['stale']),nextCheckAt:1});
+    app.showBookmarkIconRecord=()=>gate.promise;
+    await withGlobals({navigator:{onLine:true},location:{origin:'https://home.test'},
+        fetch:async url=>{requests.push(String(url));throw Error('offline');}},async()=>{
+        const result=app.loadDirectBookmarkIcon(task);
+        await new Promise(setImmediate);
+        task.controller.abort();
+        gate.resolve();
+        await assert.rejects(result);
+        assert.deepEqual(requests,[]);
+    });
 });

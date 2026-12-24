@@ -3,15 +3,31 @@
 
     const $ = (sel, ctx = document) => ctx.querySelector(sel);
     const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
+    const validCount = value => Number.isSafeInteger(value) && value >= 0;
+    const hasSpaceId = row => typeof row?.id === 'string' && row.id.trim().length > 0;
+    function validSpaceList(rows) {
+        if (!Array.isArray(rows)) return false;
+        const ids = new Set();
+        for (const row of rows) {
+            if (!hasSpaceId(row) || ids.has(row.id) ||
+                typeof row.deleted !== 'boolean' || typeof row.disabled !== 'boolean') return false;
+            ids.add(row.id);
+        }
+        return true;
+    }
     const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
     const html = (str) => { const t = document.createElement('template'); t.innerHTML = str.trim(); return t.content.firstChild; };
     const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
 
     // 共用一次动态导入。模块加载期间可能再次切换主题，以当前 DOM 为准。
+    // 旧控制器按无参数路径返回旧模块，常规加载沿用入口脚本的资源版本。
+    const homeScript = globalThis.document?.currentScript;
+    const homeVersion = (homeScript?.src || homeScript?.dataset?.source)?.match(/\?v=[\w-]+$/)?.[0];
     let glassModule;
     function syncGlassControls() {
+        if (window.__pabuBasicHome) return;
         if (!glassModule && document.documentElement.dataset.themeStyle !== 'liquid') return;
-        glassModule ??= import('/liquid-glass.js');
+        glassModule ??= homeVersion ? import('/liquid-glass.js' + homeVersion) : import('/liquid-glass.js');
         glassModule.then(module => module.updateGlass()).catch(error => {
             glassModule = null;
             console.warn('液态玻璃控件加载失败', error);
@@ -107,9 +123,10 @@
     // 状态的**完整**文案（对话框里用，设计文档 §5 那六个词）。
     const SYNC_STATUS_TEXT = {
         local: '仅保存在本机',
+        paused: '本机已暂停同步',
         syncing: '同步中',
         synced: '已同步',
-        pending: '离线，待同步',
+        get pending() { return navigator.onLine === false ? '离线，待同步' : '待同步'; },
         failed: '同步失败',
         conflict: '存在配置冲突'
     };
@@ -117,6 +134,7 @@
     // （点进去连接），不是状态显示——写「仅保存在本机」会让人以为点不动。
     const SYNC_STATUS_LABEL = {
         local: '同步',
+        paused: '已暂停',
         syncing: '同步中',
         synced: '已同步',
         pending: '待同步',
@@ -158,20 +176,53 @@
         // binary=true 时不碰 body，把流留给调用方用 res.blob() 读。
         // 否则一律在此解析：body stream 只能读一次，调用方再 res.json()
         // 会抛 "body stream already read"。
-        async request(url, options, binary = false) {
+        async request(url, { adminProbe, ...options } = {}, binary = false) {
+            // 新授权核对已有自己的取消信号。普通读写的截止时间覆盖响应正文。
+            if ((url === '/api/sync/config' || url === '/api/sync/device/revoke') && !options.signal) {
+                const controller = new AbortController();
+                let timer;
+                const deadline = new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        const error = new Error('同步请求超时');
+                        controller.abort(error);
+                        reject(error);
+                    }, 20000);
+                });
+                try {
+                    return await Promise.race([API.request(url, { ...options, signal: controller.signal }, binary), deadline]);
+                } finally { clearTimeout(timer); }
+            }
             const adminRequest = url.startsWith('/api/admin/') || url === '/api/session';
             if (url.startsWith('/api/admin/') && !window.app?.authenticated) throw new Error('需要管理员登录');
-            const epoch = adminRequest ? (window.app?.privateEpoch || 0) : null;
-            const res = await fetch(url, { credentials: 'same-origin', ...options, headers: { ...options?.headers, 'X-Pabu-Request': '1' } });
-            if (adminRequest && epoch !== (window.app?.privateEpoch || 0)) throw new Error('登录状态已变化');
-            if (adminRequest && res.status === 401 && window.app?.authenticated) {
+            const sessionBound = adminRequest || ['/api/verify-password', '/api/change-password', '/api/logout', '/api/trust-device'].includes(url);
+            const epoch = sessionBound ? (window.app?.privateEpoch || 0) : null;
+            const verifyIdentity = () => {
+                if (!sessionBound) return;
+                if (adminProbe && window.app?.administratorChecking !== adminProbe) throw new Error('身份探测已失效');
+                if ((adminProbe || url === '/api/session' || url === '/api/verify-password' ||
+                    url === '/api/admin/preferences' || url.startsWith('/api/admin/sync-spaces?')) &&
+                    options.signal?.aborted) throw options.signal.reason;
+                if (epoch !== (window.app?.privateEpoch || 0)) throw new Error('登录状态已变化');
+                if (window.app?.identityChangedOnDisk?.()) {
+                    window.app.checkAdministratorSync(true);
+                    throw new Error('登录状态已变化');
+                }
+            };
+            verifyIdentity();
+            let res;
+            try {
+                res = await fetch(url, { credentials: 'same-origin', ...options, headers: { ...options?.headers, 'X-Pabu-Request': '1' } });
+            } finally {
+                verifyIdentity();
+            }
+            if ((adminRequest || url === '/api/trust-device') && res.status === 401 && window.app?.authenticated) {
                 window.app.expirePrivateState();
             }
-            if (adminRequest && epoch !== (window.app?.privateEpoch || 0)) throw new Error('登录状态已变化');
+            verifyIdentity();
             if (binary) return { res, data: null };
             let data = null;
             try { data = await res.json(); } catch (e) {}
-            if (adminRequest && epoch !== (window.app?.privateEpoch || 0)) throw new Error('登录状态已变化');
+            verifyIdentity();
             // 200 的响应也可能带 env_changed（软门），所以不看状态码，只看两个信号源
             API.notifyEnvChanged(data, res.headers);
             return { res, data };
@@ -197,11 +248,19 @@
                 headers: { 'Content-Type': 'application/json', ...auth.headers },
                 body: JSON.stringify(body)
             });
-            if (!res.ok && data && data.error) {
+            if (!res.ok && ['/api/admin/sessions/revoke-all', '/api/admin/preferences'].includes(url)) {
+                throw Object.assign(new Error(data?.error || '管理操作结果未确认'), { status: res.status });
+            }
+            if (!res.ok && url === '/api/sync/device/revoke') throw new Error('设备撤销未确认');
+            const syncRequest = ['/api/sync/config', '/api/sync/space/create', '/api/sync/space/check', '/api/sync/device/reset'].includes(url);
+            if (!res.ok && (data?.error || syncRequest)) {
                 // 带业务码抛错：口令空间那几条要按 code 区分
                 // 「邀请码用过了」「云端版本变了」「连接材料失效」，
                 // 只给一句 HTTP 文案的话调用方分不出下一步该做什么。
-                throw Object.assign(new Error(data.error), { status: res.status, code: data.code });
+                throw Object.assign(new Error(data?.error || '同步请求未确认'), { status: res.status, code: data?.code });
+            }
+            if (url === '/api/sync/space/check' && (typeof data?.exists !== 'boolean' || data.error)) {
+                throw new Error('空间状态未确认，请重新输入原口令检查空间。');
             }
             return data || {};
         }
@@ -212,6 +271,7 @@
     // （那里要抢在样式表之前把它应用上，避免首屏闪一下系统色），
     // 两处必须一致——tests 里有跨文件断言钉住。
     const THEME_STORAGE_KEY = 'pabu-theme';
+    const NAVIGATION_FILE_LIMIT = 1024 * 1024;
     const LOCAL_SETTINGS_FIELDS = ['searchEngine', 'searchEngines', 'theme', 'themeStyle', 'showBookmarkIcons'];
     const APPEARANCE_ORDER = ['auto', 'light', 'dark'];
     // 下拉菜单共享的最小宽度。实际宽度取触发控件宽度与该值的较大者。
@@ -220,13 +280,12 @@
 
     class App {
         constructor() {
-            try { this.temporaryEngineMode = localStorage.getItem('pabu.engine.once') === '1'; } catch {}
             this.adminPage = location.pathname === '/admin' || location.pathname === '/admin/';
+            try { this.temporaryEngineMode = !this.adminPage && localStorage.getItem('pabu.engine.once') === '1'; } catch {}
             this.config = null;
             this.authenticated = false;
             // 当前会话是否被信任（可信=30 天，否则 24 小时）
             this.sessionTrusted = false;
-            this.dragData = null;
             this.pasteMode = false;
             this.pasteUserResized = false;
             // 文件上传在途：关闭或刷新会让已上传分片作废，beforeunload 需要拦一下。
@@ -242,7 +301,6 @@
             this.siteConfig = null;
             this.siteSurface = null;
             this.siteLoaded = false;
-            this.suspendedSiteDraft = null;
             this.toastTimer = null;
             // 性能优化
             // 版本管理
@@ -258,6 +316,7 @@
             this.syncCloud = null;
             this.syncRecovery = null;
             this.syncRecordRevision = 0;
+            this.externalSyncOwner = null;
             this.syncState = 'disconnected';
             this.syncBusy = false;
             this.syncError = '';
@@ -282,8 +341,8 @@
             // 发起时的代次已经变了就作废——「停止/切换后旧响应不许写回」靠它，
             // 与管理员侧的 privateEpoch 是同一个形状。
             this.syncConnEpoch = 0;
-            // 身份是否还在确认中：确认为真期间**不跑普通同步**（设计 §4.1）。
-            // 探测失败时保持为真——「确认不了」不能当成「是匿名」。
+            // 首次身份探测期间暂停个人同步。restoreSession 在成功或失败后均解除等待，
+            // 个人空间访问仍由设备令牌授权。
             this.identityPending = true;
             // 服务端说这台空间被停用 / 同步服务被总暂停时置上：停自动重试，等用户主动
             // 点「重试同步」或管理员恢复。不置的话会对着一个 403/503 无限退避。
@@ -291,9 +350,10 @@
             // 两种暂停的对话框文案不同，所以要记住是哪一种（见 applySyncHalt）。
             this.syncHalted = null;
             this.syncPollMs = SYNC_POLL_MS;
-            // 「撤销全部旧设备」的稳定请求 ID：**只在内存里**（见 confirmResetDevices 的注释），
-            // 一次确认里的重试复用，关掉对话框/刷新就换新的。
+            // 仅在本次确认期间保留操作归属和已签发材料。
+            this.syncResetAttempt = null;
             this.syncResetOperationId = null;
+            this.syncResetTarget = null;
             this.syncUploadInFlight = false;
             this.syncUploadAgain = false; // 在途期间又有改动 → 完成后排下一轮
             this.syncUploadSettled = false; // 本次上传已确认 → 放下在途闩后再读一次
@@ -359,6 +419,7 @@
         }
 
         async ensureBookmarkIcons() {
+            if (window.__pabuBasicHome) return;
             if (!window.BookmarkIconMethods) {
                 if (!this._bookmarkIconsPromise) {
                     this._bookmarkIconsPromise = this.loadScript('bookmark-icons.js').then(() => {
@@ -383,11 +444,12 @@
 
         // 按需加载一个 <script>。同一 src 只加载一次，失败时清除缓存以便重试。
         loadScript(src) {
+            if (src === 'bookmark-icons.js' && homeVersion) src += homeVersion;
             if (!this._scriptPromises) this._scriptPromises = new Map();
             if (this._scriptPromises.has(src)) return this._scriptPromises.get(src);
             const promise = new Promise((resolve, reject) => {
                 const script = document.createElement('script');
-                script.src = src;
+                script.src = this.shareOnly ? '/' + src : src;
                 script.onload = resolve;
                 script.onerror = () => {
                     this._scriptPromises.delete(src);
@@ -399,7 +461,12 @@
             return promise;
         }
 
+        canEditHome() {
+            return this.guestEditing !== false || !!this.syncConnection || !!this.editLayout;
+        }
+
         async toggleEditLayout() {
+            if (!this.canEditHome()) return;
             if (this.themeStyleSaving) return;
             if (this.editLayout) return this.saveEditSession();
             this.editLayout = true;
@@ -407,14 +474,21 @@
             this.syncEditLayoutUI();
         }
 
+        syncGuestEditEntry() {
+            const editing = this.editLayout;
+            const btn = $('#layoutBtn');
+            if (btn) {
+                btn.hidden = editing || !this.canEditHome();
+                btn.setAttribute('aria-pressed', String(editing));
+            }
+            const manage = $('[data-manage-engines]');
+            if (manage) manage.hidden = !this.canEditHome();
+        }
+
         syncEditEntries() {
             const editing = this.editLayout;
             this.renderHomeThemeSwitcher();
-            const btn = $('#layoutBtn');
-            if (btn) {
-                btn.hidden = editing;
-                btn.setAttribute('aria-pressed', String(editing));
-            }
+            this.syncGuestEditEntry();
             const cancel = $('#localCancelBtn');
             if (cancel) cancel.hidden = !editing;
             const save = $('#localDoneBtn');
@@ -501,10 +575,10 @@
         }
 
         exitEditLayout() {
+            this.homeSurface?.cancelGridDrag?.();
             this.editLayout = false;
             this.syncEditLayoutUI();
             $('#grid').querySelectorAll('.is-dragging, .drop-target').forEach(node => node.classList.remove('is-dragging', 'drop-target'));
-            this.dragData = null;
         }
 
         setLocalStatus(message, error = false) {
@@ -520,27 +594,81 @@
             if (tools) tools.dataset.state = error ? 'error' : '';
         }
 
+        async refreshDefaultConfig() {
+            // 已有默认副本时限制首屏等待。超时后只沿用本机记录，迟到的预取结果没有写入路径。
+            let timer;
+            try {
+                return await Promise.race([
+                    window.__navPabuConfigPromise || API.get('/api/config'),
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(new Error('站点默认配置读取超时')), 3000);
+                    })
+                ]);
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
         async loadLocalNavigation() {
-            this.localStore = new window.LocalNavigation();
+            const editing = () => this.editLayout || this.localPending || this.localError || this.localSettingsChanged() || this.syncConnection;
+            if (editing()) return;
+            this.storagePaused = true;
+            let retired = false;
+            if (window.LocalNavigation?.version !== 2) throw new Error('个人存储脚本版本不匹配');
+            this.localStore = new window.LocalNavigation({
+                version: 2,
+                onBlocked: () => {
+                    const loader = $('#loader');
+                    loader.className = 'storage-notice';
+                    loader.textContent = '正在等待旧标签页释放个人导航。请先保存或导出旧页草稿，再关闭旧页，本页将自动继续。';
+                },
+                onRetired: () => {
+                    retired = true;
+                    this.storagePaused = this.localUnavailable = true;
+                    this.syncBusy = false;
+                    this.syncResetAttempt?.posting?.abort();
+                    this.syncResetAttempt?.reader?.abort();
+                    this.stopSyncTimers();
+                    this.localError = '存储版本已变化，保存和同步已暂停，请先导出当前输入。';
+                    this.setLocalStatus(this.localError, true);
+                }
+            });
             this.localQueue = Promise.resolve();
             this.localPending = 0;
-            let record;
-            try { record = await this.localStore.read(); }
-            catch (error) {
-                this.localUnavailable = true;
-                this.localError = '未能保存到本机：' + error.message;
+            let record = await this.localStore.read();
+            if (retired) return;
+            this.storagePaused = false;
+            if (record && editing()) return;
+            if (record?.siteDefault === true) {
+                try {
+                    const latest = await this.refreshDefaultConfig();
+                    window.NavigationSchema.normalizeLegacy(latest);
+                    window.NavigationSchema.validate(latest);
+                    if (editing()) return;
+                    if (JSON.stringify(latest) !== JSON.stringify(record.config)) {
+                        record = await this.localStore.write(latest, record.revision, false, null, null, true);
+                    }
+                } catch {
+                    // 离线、配置无效或其他标签已开始编辑时沿用磁盘记录。
+                    try { record = await this.localStore.read() || record; }
+                    catch { /* 二读中止时保留首次已校验的默认副本和版本。 */ }
+                }
+                if (editing()) return;
             }
             if (!record) {
+                let siteDefault = true;
                 const config = await (window.__navPabuConfigPromise || API.get('/api/config'));
-                try { const legacy = localStorage.getItem(THEME_STORAGE_KEY); if (APPEARANCE_ORDER.includes(legacy)) config.theme = legacy; } catch (e) {}
+                try { const legacy = localStorage.getItem(THEME_STORAGE_KEY); if (APPEARANCE_ORDER.includes(legacy)) { config.theme = legacy; siteDefault = false; } } catch (e) {}
                 window.NavigationSchema.normalizeLegacy(config);
                 window.NavigationSchema.validate(config);
                 if (!this.localUnavailable) {
-                    try { record = await this.localStore.write(config, 0); }
+                    try { record = await this.localStore.write(config, 0, false, null, null, siteDefault); }
                     catch (error) {
                         // 另一个首次访问标签页可能已经建立了副本。
-                        record = await this.localStore.read();
-                        if (!record) { this.localUnavailable = true; this.localError = '未能保存到本机：' + error.message; }
+                        try { record = await this.localStore.read(); }
+                        catch { /* 保留页面草稿，重试写入时仍须核验零修订与连接。 */ }
+                        if (retired) return;
+                        if (!record) this.localError = '未能保存到本机：' + error.message + '。可导出导航，恢复空间后再次保存';
                     }
                 }
                 this.config = structuredClone(record?.config || config);
@@ -548,29 +676,75 @@
             if (record) { try { localStorage.removeItem(THEME_STORAGE_KEY); } catch (e) {} }
             this.localRevision = record?.revision || 0;
             this.localSaved = structuredClone(record?.config || this.config);
+            this.updateLocalBackup(record);
         }
 
-        saveLocalNavigation(config = this.config, undo = false) {
+        saveLocalNavigation(config = this.config, undo = false, replacement = null) {
             const candidate = window.NavigationSchema.normalizeLegacy(
                 window.NavigationSchema.publicConfig(structuredClone(config))
             );
+            const draft = (undo || replacement) && this.localDraftKey();
+            const owner = this.syncRestoring && !this.startupSyncOwner ? null : this.syncContextSnapshot();
             this.localPending++;
             this.setLocalStatus('正在保存到本机');
             const task = this.localQueue.then(async () => {
                 try {
                     if (this.localUnavailable) throw new Error('本地存储不可用，请导出导航保留副本');
-                    const record = await this.localStore.write(candidate, this.localRevision, undo);
+                    if (!owner) throw new Error(this.syncError || '本机同步归属尚未确认，请保留输入并稍后重试保存');
+                    if (replacement && replacement.revision !== this.localRevision) throw new Error('导航已变化，请重新预览');
+                    // 比较记录此前写入失败时，先恢复裁决门槛，再允许新输入落盘。
+                    if (!replacement && this.syncConflict && this.syncContextHeld(owner) && !this.syncConnection.comparison) {
+                        const { cloud, baseRevision, updatedAt } = this.syncConflict;
+                        const comparison = { ...cloud, revision: baseRevision, updatedAt, generation: owner.generation };
+                        await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison } });
+                    }
+                    const record = await this.localStore.write(candidate, this.localRevision, undo, replacement, owner);
+                    if (this.storagePaused) return false;
+                    this.updateLocalBackup(record);
                     this.localRevision = record.revision;
                     this.localSaved = structuredClone(record.config);
                     this.localError = null;
-                    if (undo) { this.config = structuredClone(record.config); this.applyTheme(); this.render(); if (this.editLayout) this.renderLocalSettings(); }
+                    if (this.orphanDiscarded) {
+                        this.orphanDiscarded = false;
+                        const recovery = this.syncDialogEl?.querySelector('#syncNavigationRecovery');
+                        if (recovery) recovery.hidden = true;
+                    }
+                    if (undo || replacement) {
+                        this.config = structuredClone(record.config);
+                        this.applyTheme();
+                        this.render();
+                        if (this.editLayout && draft === this.localDraftKey()) this.renderLocalSettings();
+                    }
                     this.localChannel?.postMessage(record.revision);
                     this.setLocalStatus('仅保存在本机');
                     // 同步的唯一触发点：**本地真的落盘之后**才排上传。
                     // 挂在编辑动作里会散成很多处，且会在没保存成功时就发出去。
-                    this.markSyncDirty();
+                    if (replacement?.cloud) {
+                        const cloud = replacement.cloud;
+                        this.syncRecordRevision = replacement.syncRevision + 1;
+                        if (replacement.equalKey) {
+                            this.syncConnection = { ...this.syncConnection, revision: cloud.revision };
+                            this.syncUploadedPayloadKey = replacement.equalKey;
+                            this.setSyncStatus('synced');
+                        } else {
+                            this.syncConnection = { ...this.syncConnection, comparison: cloud };
+                            this.syncConflict = {
+                                local: this.syncPayload(), cloud: { config: cloud.config, modules: cloud.modules },
+                                baseRevision: cloud.revision, updatedAt: cloud.updatedAt
+                            };
+                            this.setSyncStatus('conflict');
+                        }
+                        this.notifySyncPeers('replaced');
+                    } else if (!replacement) {
+                        if (this.syncConflict && this.syncContextHeld(owner)) {
+                            this.syncConflict.local = this.syncPayload(this.localSaved);
+                            this.renderSyncDialog();
+                        }
+                        this.markSyncDirty();
+                    }
                     return true;
                 } catch (error) {
+                    if (this.storagePaused) return false;
                     this.localError = '未能保存到本机：' + error.message;
                     if (error.code === 'conflict') $('#localAdoptBtn').hidden = false;
                     this.setLocalStatus(this.localError, true);
@@ -582,52 +756,152 @@
             return task;
         }
 
-        async refreshLocalNavigation(adopt = false) {
+        localDraftKey() {
+            return JSON.stringify([this.editLayout, ...LOCAL_SETTINGS_FIELDS.map(key => this.localSettingsDraft?.[key])]);
+        }
+
+        async refreshLocalNavigation(adopt = false, draft = this.localDraftKey()) {
             if (this.localPending) return;
             try {
                 const record = await this.localStore.read();
-                if (this.localPending || !record || record.revision === this.localRevision) return;
-                if (!adopt && (this.editLayout || $('.ui-dialog-overlay') || this.localError)) {
+                if (this.storagePaused || this.localPending || !record || record.revision <= this.localRevision) return;
+                if (adopt && draft !== this.localDraftKey()) {
+                    this.setLocalStatus('设置已变化，当前输入已保留，请重新确认采用。', true);
+                    return;
+                }
+                if (!adopt && (this.editLayout || this.localSettingsChanged() || $('.ui-dialog-overlay') || this.localError)) {
                     this.setLocalStatus('其他标签页已修改导航，当前输入已保留。请先导出或采用其他标签页版本。', true);
                     $('#localAdoptBtn').hidden = false;
                     return;
                 }
                 this.localRevision = record.revision;
+                this.updateLocalBackup(record);
                 this.localSaved = structuredClone(record.config);
                 this.config = structuredClone(record.config);
                 this.localError = null;
                 $('#localAdoptBtn').hidden = true;
+                if (this.syncConflict) {
+                    this.syncConflict.local = this.syncPayload(this.localSaved);
+                    this.renderSyncDialog();
+                }
                 this.applyTheme(); this.render();
+                if (adopt) {
+                    this.localSettingsDraft = null;
+                    this.exitEditLayout();
+                }
                 this.setLocalStatus('仅保存在本机');
             } catch (error) { this.setLocalStatus('无法读取本地导航：' + error.message, true); }
         }
 
-        exportLocalNavigation() {
-            const blob = new Blob([JSON.stringify({ schemaVersion: 1, config: window.NavigationSchema.publicConfig(this.localNavigationCandidate()) }, null, 2)], { type: 'application/json' });
+        downloadNavigation(text, type, filename) {
+            const blob = new Blob([text], { type });
+            if (blob.size > NAVIGATION_FILE_LIMIT) {
+                filename = filename.replace(/\.(json|html)$/, '.archive.$1');
+                this.showToast('文件超过 1 MiB，仅作存档。请保留原件，精简副本后再导入。', 'error', 10000);
+            }
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
-            link.href = url; link.download = 'pabu-navigation.json'; link.click();
+            link.href = url;
+            link.download = filename;
+            link.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        exportLocalNavigation(checkpoint = null) {
+            const config = window.NavigationSchema.publicConfig(checkpoint?.config || this.localNavigationCandidate());
+            const data = { schemaVersion: 1, config };
+            if (checkpoint) Object.assign(data, { direction: 'local', savedAt: checkpoint.savedAt });
+            this.downloadNavigation(JSON.stringify(data), 'application/json',
+                checkpoint ? 'pabu-local-recovery.json' : 'pabu-navigation.json');
+        }
+
+        navigationCounts(config) {
+            const links = config.categories.reduce((total, group) => total + group.bookmarks.length, 0);
+            return `${config.categories.length} 个分类，${links} 个书签，${config.searchEngines.length} 个引擎`;
+        }
+
+        updateLocalBackup(record) {
+            this.localCheckpoint = record?.checkpoint || null;
+            this.localPrevious = record?.previous || null;
+            $('#localUndoBtn').disabled = !this.localPrevious;
+            $('#localCheckpoint').hidden = !this.localCheckpoint;
+            $('#localCheckpointInfo').textContent = this.localCheckpoint ? this.checkpointLabel(this.localCheckpoint) : '';
+        }
+
+        checkpointLabel(point) {
+            return '本机恢复点 · ' + new Date(point.savedAt).toLocaleString('zh-CN') + ' · ' + this.navigationCounts(point.config);
+        }
+
+        async previewLocalChange(config, revision, title, detail = '', undo = false) {
+            window.NavigationSchema.normalizeLegacy(config);
+            window.NavigationSchema.validate(config);
+            if (this.localPending || revision !== this.localRevision) throw new Error('导航已变化，请重新预览');
+            if ($('.ui-dialog-overlay')) throw new Error('请先关闭当前对话框');
+            const draft = this.localDraftKey();
+            const point = undo ? null : this.localCheckpoint;
+            const connection = this.syncConnection;
+            const replacement = {
+                revision, spaceId: connection?.spaceId || null, epoch: this.syncConnEpoch || 0,
+                syncRevision: this.syncRecordRevision, cloud: null
+            };
+            const lines = [
+                detail, '当前  ' + this.navigationCounts(this.localSaved), '操作后  ' + this.navigationCounts(config),
+                this.localSettingsChanged() ? '未保存的设置将被替换，请先导出需要保留的草稿。' : '',
+                undo ? '只撤销最近一次修改，本机恢复点不变。' : '会将当前已保存的导航保留为本机恢复点，并清空普通撤销。',
+                point ? '将更新以下恢复点，可先下载旧版本。\n' + this.checkpointLabel(point) : '',
+                connection ? '完成后需在同步中重新核对云端，不会直接上传。' : ''
+            ];
+            if (!await this.showUiDialog({
+                title, message: lines.filter(Boolean).join('\n'), preview: config, previewLabel: '查看操作后的书签',
+                checkpoint: point, confirmText: undo ? '确认撤销' : '确认' + title, danger: true
+            })) return;
+            if (connection) {
+                if (!this.canRunOrdinarySync() || this.syncBusy || this.syncHalted || this.syncPending ||
+                    this.syncUploadInFlight || this.syncConflict || this.syncConnection !== connection) {
+                    throw new Error('请先完成当前同步，再重新预览');
+                }
+                const cloud = await this.fetchSyncCloud();
+                window.NavigationSchema.validate(cloud.config);
+                const modules = this.localModulePayload();
+                if (this.syncContentEqual(config, cloud.config, modules, cloud.modules)) {
+                    replacement.equalKey = this.syncPayloadKey({ config: window.NavigationSchema.publicConfig(config), modules });
+                }
+                replacement.cloud = { config: cloud.config, modules: cloud.modules || {}, revision: cloud.revision, updatedAt: cloud.updatedAt };
+            }
+            if (this.localPending || revision !== this.localRevision || this.syncConnection !== connection || draft !== this.localDraftKey()) {
+                throw new Error('导航、设置或同步状态已变化，请重新预览');
+            }
+            if (await this.saveLocalNavigation(config, undo, replacement)) {
+                this.showToast(connection && !replacement.equalKey ? '本机已更新，请在同步中核对云端' : '已更新本机导航');
+            }
         }
 
         async importLocalNavigation(file) {
             if (!file) return;
             const revision = this.localRevision;
             try {
-                if (file.size > 1024 * 1024) throw new Error('配置超过 1 MiB');
-                const data = JSON.parse(await file.text());
-                if (data.schemaVersion !== 1 || !data.config || typeof data.config !== 'object' || Array.isArray(data.config) || Object.keys(data).some(k => !['schemaVersion', 'config', 'direction', 'savedAt', 'modules'].includes(k))) {
+                if (file.size > NAVIGATION_FILE_LIMIT) throw new Error('配置超过 1 MiB');
+                const text = await file.text();
+                if (/\.html?$/i.test(file.name) || file.type === 'text/html') {
+                    await import('./bookmark-backup.js');
+                    const { config, added, invalid, duplicates } = window.BookmarkBackup.mergeHtml(text, this.localSaved);
+                    const summary = `新增 ${added}，无效 ${invalid}，重复 ${duplicates}`;
+                    if (!added) { this.showToast('没有可合并的书签。' + summary); return; }
+                    await this.previewLocalChange(config, revision, '合并书签', summary);
+                    return;
+                }
+                const data = JSON.parse(text);
+                if (data?.schemaVersion !== 1 || !data.config || typeof data.config !== 'object' || Array.isArray(data.config) || Object.keys(data).some(k => !['schemaVersion', 'config', 'direction', 'savedAt', 'modules'].includes(k))) {
                     throw new Error('配置文件版本或字段无效');
                 }
-                const config = window.NavigationSchema.normalizeLegacy(
-                    window.NavigationSchema.publicConfig(structuredClone(data.config))
-                );
-                if (Array.isArray(config?.searchEngines) && config.searchEngines.length && !config.searchEngines.some(e => e.id === config.searchEngine)) config.searchEngine = config.searchEngines[0].id;
-                window.NavigationSchema.normalizeLegacy(config);
-                window.NavigationSchema.validate(config);
-                if (!await this.confirmAction('导入将替换本机导航，可通过撤销恢复上一份配置。', '导入导航')) return;
-                if (this.localRevision !== revision) throw new Error('导航状态已变化，请重新导入');
-                if (await this.saveLocalNavigation(config)) { this.config = structuredClone(config); this.applyTheme(); this.render(); if (this.editLayout) this.renderLocalSettings(); }
+                const config = window.NavigationSchema.normalizeLegacy(window.NavigationSchema.publicConfig(data.config));
+                if (Array.isArray(config.searchEngines) && config.searchEngines.length && !config.searchEngines.some(e => e.id === config.searchEngine)) config.searchEngine = config.searchEngines[0].id;
+                let detail = '';
+                if ('direction' in data || 'savedAt' in data) {
+                    if (!['local', 'cloud'].includes(data.direction) || !Number.isSafeInteger(data.savedAt) || data.savedAt <= 0 || data.savedAt > 8640000000000000) throw new Error('恢复包来源或时间无效');
+                    detail = (data.direction === 'cloud' ? '云端' : '本机') + '副本 · ' + new Date(data.savedAt).toLocaleString('zh-CN');
+                }
+                await this.previewLocalChange(config, revision, '导入导航', detail);
             } catch (error) { this.showToast('导入失败：' + error.message, 'error'); }
         }
 
@@ -635,17 +909,18 @@
             const revision = this.localRevision;
             try {
                 const config = await API.get('/api/config');
-                window.NavigationSchema.normalizeLegacy(config);
-                window.NavigationSchema.validate(config);
-                if (!await this.confirmAction('用当前站点导航替换本机导航及未保存设置？可通过撤销恢复。', '重置导航')) return;
-                if (this.localRevision !== revision) throw new Error('导航状态已变化，请重新重置');
-                if (await this.saveLocalNavigation(config)) { this.config = structuredClone(config); this.applyTheme(); this.render(); if (this.editLayout) this.renderLocalSettings(); }
+                await this.previewLocalChange(config, revision, '恢复站点默认');
             } catch (error) { this.showToast('重置失败，原导航已保留：' + error.message, 'error'); }
         }
 
         localNavigationCandidate() {
             const candidate = window.NavigationSchema.publicConfig(structuredClone(this.config));
-            if (this.localSettingsDraft) for (const key of LOCAL_SETTINGS_FIELDS) candidate[key] = structuredClone(this.localSettingsDraft[key]);
+            if (this.localSettingsDraft) {
+                for (const key of LOCAL_SETTINGS_FIELDS) candidate[key] = structuredClone(this.localSettingsDraft[key]);
+                for (const engine of candidate.searchEngines) {
+                    if (engine.url.endsWith('{q}')) engine.url = engine.url.slice(0, -3);
+                }
+            }
             return candidate;
         }
 
@@ -714,20 +989,37 @@
          * 每切一次筛选都要多打几条管理接口，而管理桶只有 30 次/分钟（本仓库已经
          * 因为「渲染里顺手预取」撞过 429）。
          */
-        async renderSyncInvites() {
+        async renderSyncInvites(clamp = true) {
+            const epoch = this.privateEpoch;
             const list = $('#syncInviteList');
             if (!list) return;
+            const request = this.invitesRequest = { blocked: true };
+            list.innerHTML = '<p role="status">正在读取邀请码…</p>';
+            this.updateSyncInviteBulk();
             try {
                 const url = '/api/admin/sync-invites' + this.syncInvitesQuery();
                 const data = await API.get(url);
+                if (epoch !== this.privateEpoch || request !== this.invitesRequest) return;
                 this.syncInvites = data.invites || [];
                 this.syncInvitePage = data.page || { total: this.syncInvites.length, offset: 0, limit: SYNC_PAGE_SIZE };
+                const {offset,limit,total} = this.syncInvitePage;
+                if (clamp && offset > 0 && offset >= total) {
+                    this.syncInvitesFilter.offset = Math.max(0, (Math.ceil(total / limit) - 1) * limit);
+                    return this.renderSyncInvites(false);
+                }
+                const visible = new Set(this.syncInvites.filter(i => i.state === 'unused').map(i => String(i.id)));
+                for (const id of this.syncInviteSelected) if (!visible.has(id)) this.syncInviteSelected.delete(id);
                 this.syncInviteCounts = data.counts || null;
+                request.blocked = false;
                 this.syncInvitesRendered = true;
                 this.paintSyncInvites();
                 this.paintSyncInviteBatch();
+                return true;
             } catch (error) {
+                if (epoch !== this.privateEpoch || request !== this.invitesRequest) return;
                 this.syncInvitesRendered = false;
+                this.syncInviteSelected.clear();
+                this.updateSyncInviteBulk();
                 list.innerHTML = `<p class="fav-hint">邀请码读取失败：${this.esc(error.message)}</p>
                     <button type="button" class="btn btn-sm" data-action="retry-invites">重试</button>`;
             }
@@ -785,8 +1077,10 @@
 
         /** 勾选一张邀请码（复选框的 change 事件，走委托）。 */
         toggleSyncInviteSelection(id, checked) {
+            if (this.invitesRequest?.blocked) return;
             const key = String(id || '');
             if (!key) return;
+            if (checked && !this.syncInvites?.some(row => String(row.id) === key && row.state === 'unused')) return;
             if (checked) this.syncInviteSelected.add(key); else this.syncInviteSelected.delete(key);
             this.updateSyncInviteBulk();
         }
@@ -796,7 +1090,7 @@
             const button = $('#revokeSelectedInvites');
             if (!button) return;
             const count = this.syncInviteSelected.size;
-            button.disabled = count === 0;
+            button.disabled = count === 0 || !!this.invitesRequest?.blocked;
             button.textContent = count ? `撤销选中（${count}）` : '撤销选中';
         }
 
@@ -832,29 +1126,55 @@
 
         /** 批量生成。码只出现在响应里一次，所以结果区必须当场把它画出来。 */
         async createSyncInvites(single = false) {
+            const epoch = this.privateEpoch;
             const target = single ? { ok: true, count: 1 } : this.syncInviteBatchCount();
             if (!target.ok) { this.showSyncInviteError(target.reason); return; }
             const button = single ? $('#createSingleInviteBtn') : $('#createInviteBtn');
             const buttons = [$('#createSingleInviteBtn'), $('#createInviteBtn')];
             if (buttons.some(item => item && item.disabled)) return;
+            this.clearInviteDisplay();
+            const view = this.inviteView;
             buttons.forEach(item => { if (item) item.disabled = true; });
             this.showSyncInviteError('');
             if (button) { button.disabled = true; button.textContent = '生成中…'; }
             try {
                 const result = await API.post('/api/admin/sync-invites/batch', { count: target.count, note: $('#syncInviteNote').value.trim() });
+                if (epoch !== this.privateEpoch) return;
+                // 列表可能先于签发回执显示新记录。撤销开始后该批明文即停止交付。
+                if (view !== this.inviteView || view.revoking) {
+                    this.syncInvitesRendered = false;
+                    this.showToast('邀请码已签发，展示状态已变化，明文已清除。请核对列表并撤销未交付的邀请。', 'error');
+                    if (this.adminTab === 'invites') await this.renderSyncInvites();
+                    return;
+                }
                 this.syncInviteBatch = result.invites || [];
                 this.paintSyncInviteBatch();
                 // 新码排在最前：回到第一页重新拉一次。列表里的每一行只有 hint，
                 // 靠它核对不了「刚生成的这批」，所以结果区才是唯一的交付物。
                 this.syncInvitesFilter.offset = 0;
                 await this.renderSyncInvites();
+                if (epoch !== this.privateEpoch || view !== this.inviteView) return;
                 this.showToast(`已生成 ${this.syncInviteBatch.length} 张邀请码`);
             } catch (error) {
-                this.showSyncInviteError('生成失败：' + error.message);
+                if (epoch !== this.privateEpoch || view !== this.inviteView) return;
+                this.showSyncInviteError('签发结果未确认，请核对列表并撤销未交付的邀请。' + error.message);
             } finally {
                 buttons.forEach(item => { if (item) item.disabled = false; });
                 if (button) button.textContent = single ? '单个生成' : '批量生成';
             }
+        }
+
+        beginInviteRevocation(view) {
+            // 签发回执缺少记录 ID，确认撤销时整批停止交付，保留随后签发的独立批次。
+            if (view !== this.inviteView) return;
+            if (view) view.revoking = true;
+            if (this.syncInviteBatch) this.clearInviteDisplay();
+        }
+
+        clearInviteDisplay() {
+            this.inviteView = {};
+            this.syncInviteBatch = null;
+            this.paintSyncInviteBatch();
         }
 
         /** 本次生成的结果区：只显示这一次（面板重建即清空，见 renderAdminPanel）。 */
@@ -864,10 +1184,11 @@
             const batch = this.syncInviteBatch || [];
             if (!batch.length) { host.hidden = true; host.innerHTML = ''; return; }
             host.hidden = false;
-            host.innerHTML = `<p class="sync-banner">本次生成 <strong>${batch.length}</strong> 张。现在复制或下载，关闭这一页后无法再查看。</p>
+            host.innerHTML = `<p class="sync-banner">本次生成 <strong>${batch.length}</strong> 张。现在复制或下载，离开分区或再次生成后无法再查看。</p>
                 <div class="sync-toolbar">
                     <button type="button" class="btn btn-sm" data-action="copy-invite-batch">复制全部</button>
                     <button type="button" class="btn btn-sm" data-action="download-invite-batch">下载 .txt</button>
+                    <button type="button" class="btn btn-sm" data-action="clear-invite-batch">清除明文</button>
                 </div>
                 <div class="sync-codes">${batch.map(invite => `<div class="sync-code"><code>${this.esc(invite.code)}</code><small>${this.esc(new Date(invite.expiresAt).toLocaleString())} 到期</small></div>`).join('')}</div>`;
         }
@@ -875,23 +1196,28 @@
         /** 纯文本形状（复制与下载共用一份）：每行「码 + 到期时间」。 */
         syncInviteBatchText() {
             const batch = this.syncInviteBatch || [];
+            if (!batch.length) return '';
             const head = `Pabu 同步空间邀请码（${batch.length} 张，48 小时内有效，每张只能创建一个空间）`;
             return [head, ...batch.map(invite => `${invite.code}\t${new Date(invite.expiresAt).toLocaleString()} 到期`)].join('\n');
         }
 
         async copySyncInviteBatch() {
+            const batch = this.syncInviteBatch;
             const text = this.syncInviteBatchText();
+            if (!text) return;
             try {
                 if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('当前浏览器不允许写入剪贴板');
                 await navigator.clipboard.writeText(text);
-                this.showToast('已复制全部邀请码');
+                if (batch === this.syncInviteBatch) this.showToast('已复制全部邀请码');
             } catch (error) {
-                this.showToast('复制失败，请手动选中文本：' + error.message, 'error');
+                if (batch === this.syncInviteBatch) this.showToast('复制失败，请手动选中文本：' + error.message, 'error');
             }
         }
 
         downloadSyncInviteBatch() {
-            const blob = new Blob([this.syncInviteBatchText()], { type: 'text/plain;charset=utf-8' });
+            const text = this.syncInviteBatchText();
+            if (!text) return;
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -901,7 +1227,7 @@
             link.remove();
             // 立刻 revoke 会让部分浏览器在下载开始前就丢掉 blob，下一拍再回收。
             setTimeout(() => URL.revokeObjectURL(url), 0);
-            this.showToast('已下载邀请码文件');
+            this.showToast('已发起邀请码文件下载');
         }
 
         /**
@@ -912,35 +1238,57 @@
          * 并把服务端回的**实际改动行数**说出来，而不是「选了几张就说撤了几张」。
          */
         async revokeSelectedInvites() {
+            const query = this.invitesRequest;
+            if (query?.blocked) return;
+            const epoch = this.privateEpoch;
+            const view = this.inviteView;
             const ids = [...this.syncInviteSelected];
             if (!ids.length) return;
-            if (!await this.confirmAction(`撤销选中的 ${ids.length} 张邀请码？只有尚未使用、尚未过期的会被撤销。`, '撤销邀请码', true)) return;
+            if (!await this.confirmAction(`撤销选中的 ${ids.length} 张邀请码？只有尚未使用、尚未过期的会被撤销。`, '撤销邀请码', true, '确认撤销')) return;
+            if (query !== this.invitesRequest || epoch !== this.privateEpoch || ids.some(id => !this.syncInviteSelected.has(id))) return;
+            this.beginInviteRevocation(view);
             const button = $('#revokeSelectedInvites');
             if (button) button.disabled = true;
             try {
                 const result = await API.post('/api/admin/sync-invites/revoke', { ids });
-                this.syncInviteSelected.clear();
+                if (epoch !== this.privateEpoch) return;
+                if (query === this.invitesRequest) this.syncInviteSelected.clear();
                 await this.renderSyncInvites();
+                if (epoch !== this.privateEpoch) return;
                 const revoked = Number(result && result.revoked) || 0;
                 this.showToast(revoked === ids.length
                     ? `已撤销 ${revoked} 张邀请码`
-                    : `已撤销 ${revoked} 张（其余 ${ids.length - revoked} 张已被使用或过期）`);
+                    : `已撤销 ${revoked} 张（其余 ${ids.length - revoked} 张状态已变化）`);
             } catch (error) {
-                this.showToast('批量撤销失败：' + error.message, 'error');
+                if (epoch === this.privateEpoch) this.showToast('批量撤销结果未确认，请重新读取列表核对。' + error.message, 'error');
             } finally {
-                this.updateSyncInviteBulk();
+                if (epoch === this.privateEpoch) this.updateSyncInviteBulk();
             }
         }
 
         /** 单张撤销（既有能力保留）：列表每行那个「撤销」。 */
         async revokeSyncInvite(id) {
+            const query = this.invitesRequest;
+            if (query?.blocked) return;
+            const epoch = this.privateEpoch;
+            const view = this.inviteView;
+            const invite = this.syncInvites?.find(item => String(item.id) === id && item.state === 'unused');
+            if (!invite || !await this.confirmAction(`撤销邀请码 ${invite.hint}？此操作无法撤销。`, '撤销邀请码', true, '确认撤销')) return;
+            if (query !== this.invitesRequest || epoch !== this.privateEpoch || !this.syncInvites.includes(invite)) return;
+            this.beginInviteRevocation(view);
             try {
                 await API.post(`/api/admin/sync-invites/${encodeURIComponent(id)}/revoke`, {});
-                this.syncInviteSelected.delete(String(id));
-                await this.renderSyncInvites();
-                this.showToast('邀请码已撤销');
+                if (epoch !== this.privateEpoch) return;
+                if (query === this.invitesRequest) this.syncInviteSelected.delete(String(id));
+                const refreshed = await this.renderSyncInvites();
+                if (epoch !== this.privateEpoch) return;
+                const state = refreshed && this.syncInvites.find(row => String(row.id) === id)?.state;
+                if (state === 'used') this.showToast('邀请码已使用，请核对已创建的同步空间', 'error');
+                else if (state === 'revoked') this.showToast('邀请码已撤销');
+                else this.showToast('撤销请求已处理，请在全部邀请码中核对最终状态');
             } catch (error) {
-                this.showToast('撤销失败：' + error.message, 'error');
+                if (epoch !== this.privateEpoch) return;
+                this.showToast('撤销结果未确认，请重新读取列表核对。' + error.message, 'error');
             }
         }
 
@@ -969,45 +1317,74 @@
             return `?${params.join('&')}`;
         }
 
+        beginSpaceQuery() {
+            const request = this.spacesRequest = { blocked: true };
+            $('#syncSpacesList').innerHTML = '<p role="status">正在读取空间…</p>';
+            this.paintSyncSpacesBulk();
+            return request;
+        }
+
         async renderSyncSpaces() {
+            const epoch = this.privateEpoch;
             const list = $('#syncSpacesList');
             if (!list) return;
+            const request = this.beginSpaceQuery();
+            const version = this.policyVersion;
             try {
                 // 列表、策略、用量都在**同一个响应**里（服务端一次查全）：面板每打开一次
                 // 就会重画这三块，分成几条 GET 等于每次打开多打几条管理接口，而管理桶
                 // 只有 30 次/分钟——本仓库已经因为「渲染里顺手预取」撞过 429。
                 const url = '/api/admin/sync-spaces' + this.syncSpacesQuery();
                 const data = await API.get(url);
-                this.syncSpaces = data.spaces || [];
+                if (epoch !== this.privateEpoch || request !== this.spacesRequest) return;
+                this.syncUsage = data.usage;
+                if (version === this.policyVersion) this.acceptSyncPolicy(data.settings);
+                if (!validSpaceList(data.spaces)) {
+                    return this.showSpaceReadError(list, '空间列表未确认');
+                }
+                this.syncSpaces = data.spaces;
                 this.syncSpacesPage = data.page || { total: this.syncSpaces.length, offset: 0, limit: SYNC_PAGE_SIZE };
-                this.syncUsage = data.usage || { spaces: 0, bytes: 0, devices: 0 };
-                this.syncPolicy = data.settings || { creatingPaused: false, syncPaused: false, inviteRequired: true };
                 this.syncSpacesRendered = true;
                 // 页码越界（删掉/筛掉最后一页的唯一一行之后）回退一页再拉一次。
                 // 只重试一次：再错就是服务端的事，不能在这里转圈。
                 const page = this.syncSpacesPage;
-                if (!this.syncSpacesClamping && page.total > 0 && page.offset >= page.total) {
+                if (!this.syncSpacesClamping && page.offset > 0 && page.offset >= page.total) {
                     const perPage = page.limit || SYNC_PAGE_SIZE;
                     this.syncSpacesFilter.offset = Math.max(0, (Math.ceil(page.total / perPage) - 1) * perPage);
                     this.syncSpacesClamping = true;
-                    try { await this.renderSyncSpaces(); } finally { this.syncSpacesClamping = false; }
+                    try { return await this.renderSyncSpaces(); } finally { if (epoch === this.privateEpoch) this.syncSpacesClamping = false; }
                     return;
                 }
                 // 勾选集只保留本页还在的行：翻页/筛选后残留的 id 会让「批量停用」
                 // 对着看不见的行下手。
-                const visible = new Set(this.syncSpaces.map(space => String(space.id)));
+                const visible = new Set(this.syncSpaces.filter(space => !space.deleted && !space.disabled).map(space => String(space.id)));
                 for (const id of [...this.syncSpacesSelected]) if (!visible.has(id)) this.syncSpacesSelected.delete(id);
                 // ⚠️ 开关必须**在这之后**重画：面板渲染那一刻 `renderSyncSpaces()` 还在
                 // 飞，`syncPolicy` 还是空的，`paintSyncPolicy()` 会直接返回——只画列表
                 // 不画开关，症状是「上次开过总暂停，这次打开面板却看着是关的」。
+                request.blocked = false;
                 this.paintSyncPolicy();
                 this.paintSyncOverview();
                 this.paintSyncSpaces();
+                return true;
             } catch (error) {
-                this.syncSpacesRendered = false;
-                list.innerHTML = `<p class="fav-hint">同步空间读取失败：${this.esc(error.message)}</p>
-                    <button type="button" class="btn btn-sm" data-action="retry-spaces">重试</button>`;
+                if (epoch !== this.privateEpoch || request !== this.spacesRequest) return;
+                request.usageStale = !!this.syncUsage;
+                if (version === this.policyVersion) this.policyReadFailed = true;
+                this.showSpaceReadError(list, error.message);
             }
+        }
+
+        showSpaceReadError(list, message) {
+            this.syncSpacesRendered = false;
+            this.syncSpaces = this.syncSpacesPage = null;
+            this.paintSpacePagination(null);
+            this.syncSpacesSelected.clear();
+            this.paintSyncSpacesBulk();
+            this.paintSyncPolicy();
+            this.paintSyncOverview();
+            list.innerHTML = `<p class="fav-hint">同步空间读取失败：${this.esc(message)}</p>
+                <button type="button" class="btn btn-sm" data-action="retry-spaces">重试</button>`;
         }
 
         /** 体积按 KiB/MiB 说——管理员关心的是「谁占了大头」，不是精确到字节。 */
@@ -1022,14 +1399,79 @@
         paintSyncOverview() {
             const host = $('#syncOverview');
             if (!host) return;
-            const usage = this.syncUsage || { spaces: 0, bytes: 0, devices: 0 };
-            const policy = this.syncPolicy || { creatingPaused: false, syncPaused: false, inviteRequired: true };
-            // 三种状态分开说：只暂停新建与总暂停看起来都是「没在新建」。
-            const status = policy.syncPaused ? '已暂停' : policy.creatingPaused ? '暂停新建' : '正常';
-            host.innerHTML = `
-                <div class="sync-stat"><b>${Number(usage.spaces) || 0}</b><span>用户数（上限 1000）</span></div>
-                <div class="sync-stat"><b>${this.syncBytes(usage.bytes)}</b><span>全实例存储占用</span></div>
-                <div class="sync-stat"><b>${Number(usage.devices) || 0}</b><span>活跃设备数</span></div>
+            const usage = this.syncUsage;
+            const policy = this.policyReadFailed || this.policyUnconfirmed ? null : this.overviewPolicy(this.syncPolicy);
+            const hint = this.spacesRequest?.usageStale ? '<p>用量为上次读取结果，请刷新核对。</p>' : '';
+            host.innerHTML = this.syncStats(usage, policy) + hint;
+        }
+
+        refreshSpaceViews() {
+            this.overviewRequest = null;
+            if (this.adminTab === 'overview') this.renderAdminOverview();
+            return this.renderSyncSpaces();
+        }
+
+        async renderAdminOverview() {
+            const host = $('#adminOverview');
+            if (!host) return;
+            const epoch = this.privateEpoch;
+            const request = this.overviewRequest = {};
+            host.textContent = '正在读取概览…';
+            try {
+                // 三项读取独立确认，任一失败时保留其余两项的结果。
+                const results = {};
+                const read = async (key, url, timeout, options) => {
+                    results[key] = await this.boundedAdminRequest(signal => API.get(url, { ...options, signal }), timeout).catch(() => null);
+                    this.paintAdminOverview(host, epoch, request, results);
+                };
+                await Promise.all([
+                    read('latest', '/api/admin/sync-spaces?sort=updated&limit=5'),
+                    read('disabled', '/api/admin/sync-spaces?state=disabled&limit=1'),
+                    read('health', '/api/health', 5000, { cache: 'no-store' })
+                ]);
+            } catch (error) {
+                if (epoch === this.privateEpoch && request === this.overviewRequest) host.textContent = '概览读取失败，请刷新重试。';
+            }
+        }
+
+        paintAdminOverview(host, epoch, request, { latest, disabled, health }) {
+            if (epoch !== this.privateEpoch || request !== this.overviewRequest) return;
+            const service = health?.status === 'ok' ? 'HTTP 服务可达' : '服务状态未确认';
+            const count = disabled?.page?.total;
+            const summary = service + ' · ' + (validCount(count) ? '已停用 ' + count : '停用数量未确认');
+            const policy = this.overviewPolicy(latest?.settings);
+            const invite = !policy ? '邀请码策略未确认' : policy.inviteRequired ? '需要邀请码' : '无需邀请码';
+            const revision = validCount(this.navigationRevision) ? this.navigationRevision : '未确认';
+            host.innerHTML = `<div class="sync-overview">${this.syncStats(latest?.usage, policy)}</div>
+                <p>${summary} · ${invite} · 站点版本 ${revision}</p>
+                <h3>最近更新的空间</h3>${this.overviewSpaces(latest?.spaces)}`;
+        }
+
+        overviewSpaces(value) {
+            const spaces = Array.isArray(value) ? value : null;
+            const rows = (spaces || []).filter(hasSpaceId).map(row => {
+                const note = typeof row.note === 'string' ? row.note || '未备注' : '备注未确认';
+                const state = row.deleted === true ? '已删除' :
+                    row.deleted !== false || typeof row.disabled !== 'boolean' ? '状态未确认' :
+                    row.disabled ? '已停用' : '正常';
+                const time = validCount(row.updatedAt) ? this.syncRelTime(row.updatedAt) : '时间未确认';
+                return `<li>${this.esc(note)} <code>${this.esc(row.id)}</code> · ${state} · ${this.esc(time)}</li>`;
+            });
+            const warning = rows.length !== spaces?.length ? '空间列表未确认，请刷新重试。' : '';
+            if (!rows.length) return warning || '暂无记录';
+            return warning + '<ul>' + rows.join('') + '</ul>';
+        }
+
+        overviewPolicy(settings) {
+            return this.completeSyncPolicy(settings) ? settings : null;
+        }
+
+        syncStats(usage, policy) {
+            const status = !policy ? '策略未确认' : policy.syncPaused ? '已暂停' : policy.creatingPaused ? '暂停新建' : '正常';
+            return `
+                <div class="sync-stat"><b>${validCount(usage?.spaces) ? usage.spaces : '未确认'}</b><span>空间总数（含停用）</span></div>
+                <div class="sync-stat"><b>${validCount(usage?.bytes) ? this.syncBytes(usage.bytes) : '未确认'}</b><span>全实例有效配置字节</span></div>
+                <div class="sync-stat"><b>${validCount(usage?.devices) ? usage.devices : '未确认'}</b><span>活跃设备数（未撤销，含离线）</span></div>
                 <div class="sync-stat"><b>${this.esc(status)}</b><span>同步服务状态</span></div>`;
         }
 
@@ -1040,22 +1482,19 @@
             const spaces = this.syncSpaces || [];
             const page = this.syncSpacesPage || { total: spaces.length, offset: 0, limit: SYNC_PAGE_SIZE };
             const filter = this.syncSpacesFilter || {};
-            const perPage = page.limit || SYNC_PAGE_SIZE;
-            const from = page.total === 0 ? 0 : page.offset + 1;
-            const to = Math.min(page.offset + spaces.length, page.total);
             const selected = this.syncSpacesSelected;
             if (!spaces.length) {
                 // 空态分两种：搜出来是空的，与一个空间都还没有——后者要告诉用户下一步。
                 const empty = filter.q
                     ? `没有匹配「${this.esc(filter.q)}」的空间`
-                    : '还没有任何用户空间。管理员发放邀请码后，访客创建的空间会出现在这里。';
+                    : filter.state && filter.state !== 'all' ? '该状态下暂无空间' : '还没有任何用户空间。管理员发放邀请码后，访客创建的空间会出现在这里。';
                 list.innerHTML = `<div class="sync-empty">${empty}</div>`;
             } else {
-                const label = space => String(space.id).slice(0, 8);
+                const label = space => String(space.id);
                 list.innerHTML = `<table class="sync-table">
                     <thead><tr>
                         <th><input type="checkbox" id="syncSpacesSelectAll" aria-label="全选本页"></th>
-                        <th>备注 / 标识</th><th>状态</th><th>体积</th><th>版本</th><th>代次</th><th>设备</th><th>创建</th><th>最近更新</th><th>操作</th>
+                        <th>备注 / 标识</th><th>状态</th><th>体积</th><th>设备</th><th>最近更新</th><th>详情与操作</th>
                     </tr></thead>
                     <tbody>${spaces.map(space => {
                         const id = String(space.id);
@@ -1065,33 +1504,48 @@
                         const mark = space.deleted ? 'is-gone' : space.disabled ? 'is-stale' : '';
                         // 已删除的墓碑只留作记录（还能看出它曾经存在），不再给操作按钮。
                         const actions = space.deleted ? ''
-                            : `<button type="button" class="btn btn-sm" data-action="edit-note" data-id="${this.esc(id)}">备注</button>
-                               <button type="button" class="btn btn-sm" data-action="toggle-space" data-id="${this.esc(id)}" data-disabled="${space.disabled ? '0' : '1'}">${space.disabled ? '重新启用' : '停用'}</button>
+                            : `<div class="space-actions"><button type="button" class="btn btn-sm" data-action="edit-note" data-id="${this.esc(id)}">备注</button>
+                               <button type="button" class="btn btn-sm" data-action="toggle-space" data-id="${this.esc(id)}" data-disabled="${space.disabled ? '0' : '1'}">${space.disabled ? '重新启用' : '停用'}</button></div>
+                               <div class="sync-danger-zone"><strong>危险操作</strong>
+                               <p>重置会撤销全部设备授权并保留云端内容。删除还会清空此空间的云端数据。</p>
+                               <div class="space-actions">
                                <button type="button" class="btn btn-sm" data-action="reset-devices" data-id="${this.esc(id)}">重置设备</button>
-                               <button type="button" class="btn btn-sm btn-danger" data-action="delete-space" data-id="${this.esc(id)}">删除</button>`;
+                               <button type="button" class="btn btn-sm btn-danger" data-action="delete-space" data-id="${this.esc(id)}">删除</button></div></div>`;
                         return `<tr class="sync-space-row ${mark}">
-                            <td><input type="checkbox" data-select-space="${this.esc(id)}" aria-label="选择空间 ${this.esc(label(space))}" ${space.deleted ? 'disabled' : ''} ${selected.has(id) ? 'checked' : ''}></td>
+                            <td><input type="checkbox" data-select-space="${this.esc(id)}" aria-label="选择空间 ${this.esc(label(space))}" ${space.deleted || space.disabled ? 'disabled' : ''} ${selected.has(id) ? 'checked' : ''}></td>
                             <td>${this.esc(space.note || "未备注")}<br><code>${this.esc(label(space))}</code></td>
                             <td><span class="sync-space-state">${state}</span></td>
-                            <td class="num">${space.contentBytes ? this.syncBytes(space.contentBytes) : '—'}</td>
-                            <td class="num">${space.revision}</td>
-                            <td class="num">${space.generation}</td>
-                            <td class="num">${space.activeDevices}</td>
-                            <td>${this.esc(this.syncRelTime(space.createdAt))}</td>
-                            <td><span class="sync-space-time">${this.esc(this.syncRelTime(space.updatedAt))}</span></td>
-                            <td>${actions}</td>
+                            <td class="num" data-label="用量">${this.syncBytes(space.contentBytes)}</td>
+                            <td class="num" data-label="设备">${space.activeDevices}</td>
+                            <td data-label="更新"><span class="sync-space-time">${this.esc(this.syncRelTime(space.updatedAt))}</span></td>
+                            <td><details class="space-detail"><summary aria-label="查看空间 ${this.esc(id)} 详情">详情</summary>
+                                <p>版本 ${Number(space.revision)} · 代次 ${Number(space.generation)}</p>
+                                <p>创建时间 ${this.esc(new Date(space.createdAt).toLocaleString('zh-CN'))}</p>
+                                <p>${space.deleted ? '已删除，仅保留记录。' : '停用仅暂停本空间同步，保留内容和本机副本。'}</p>
+                                ${actions}</details></td>
                         </tr>`;
                     }).join('')}</tbody>
                 </table>`;
             }
-            // 计数行一直说「第 X–Y 条，共 N 条」；上一页/下一页只在真的分页时才出现
-            // （只有几个空间时那一行是噪音）。
+            this.paintSpacePagination(page, spaces.length);
+            this.paintSyncSpacesBulk();
+        }
+
+        paintSpacePagination(page, count) {
             const summary = $('#syncSpacesSummary');
-            if (summary) summary.textContent = page.total ? `第 ${from}–${to} 条，共 ${page.total} 条` : '共 0 条';
-            // 窄屏（折叠屏外屏 / 手机）里表格会在容器内横向滚动，提示只在真溢出时出现。
-            const host = $('#syncSpacesList');
-            if (host) host.classList.toggle('is-scrollable', host.scrollWidth > host.clientWidth + 1);
             const pager = $('#syncSpacesPager');
+            if (!page) {
+                if (summary) summary.textContent = '空间数量未确认';
+                if (pager) {
+                    pager.hidden = true;
+                    pager.innerHTML = '';
+                }
+                return;
+            }
+            const perPage = page.limit || SYNC_PAGE_SIZE;
+            const from = page.total === 0 ? 0 : page.offset + 1;
+            const to = Math.min(page.offset + count, page.total);
+            if (summary) summary.textContent = page.total ? `第 ${from} 至 ${to} 条，共 ${page.total} 条` : '共 0 条';
             if (pager) {
                 const pages = Math.max(1, Math.ceil(page.total / perPage));
                 pager.hidden = page.total <= perPage;
@@ -1099,20 +1553,27 @@
                     <span class="sync-pager-page">第 ${Math.floor(page.offset / perPage) + 1} / ${pages} 页</span>
                     <button type="button" class="btn btn-sm" data-action="spaces-next" ${to >= page.total ? 'disabled' : ''}>下一页</button>`;
             }
-            this.paintSyncSpacesBulk();
         }
 
         /** 批量停用的按钮态与「全选本页」的勾选态（不发请求）。 */
         paintSyncSpacesBulk() {
+            const retry = $('#retryFailedSpaces');
+            if (retry) {
+                retry.hidden = !this.syncFailedSpaces?.size;
+                retry.disabled = !!this.syncBulkBusy;
+                retry.textContent = '重新核对本页失败项（共 ' + (this.syncFailedSpaces?.size || 0) + ' 项）';
+            }
             const button = $('#disableSelectedSpaces');
             const count = this.syncSpacesSelected.size;
             if (button) {
-                button.disabled = count === 0;
+                button.disabled = count === 0 || !!this.syncBulkBusy || !!this.spacesRequest?.blocked;
                 button.textContent = count ? `批量停用（${count}）` : '批量停用';
             }
             const all = $('#syncSpacesSelectAll');
             if (all) {
-                const selectable = (this.syncSpaces || []).filter(space => !space.deleted);
+                const selectable = (this.syncSpaces || []).filter(space => !space.deleted && !space.disabled);
+                all.disabled = !selectable.length || !!this.spacesRequest?.blocked;
+                all.indeterminate = count > 0 && count < selectable.length;
                 all.checked = selectable.length > 0 && selectable.every(space => this.syncSpacesSelected.has(String(space.id)));
             }
             const hint = $('#syncSpacesSelection');
@@ -1120,18 +1581,21 @@
         }
 
         toggleSyncSpaceSelection(id, checked) {
+            if (this.spacesRequest?.blocked) return;
             const key = String(id || '');
             if (!key) return;
+            if (checked && !this.syncSpaces?.some(row => String(row.id) === key && !row.disabled && !row.deleted)) return;
             if (checked) this.syncSpacesSelected.add(key); else this.syncSpacesSelected.delete(key);
             this.paintSyncSpacesBulk();
         }
 
         /** 「全选本页」：只勾得上本页里**没被删除**的那些（墓碑没有可批量做的动作）。 */
         toggleAllSyncSpaces(checked) {
+            if (this.spacesRequest?.blocked) return;
             this.syncSpacesSelected.clear();
             if (checked) {
                 for (const space of this.syncSpaces || []) {
-                    if (!space.deleted) this.syncSpacesSelected.add(String(space.id));
+                    if (!space.deleted && !space.disabled) this.syncSpacesSelected.add(String(space.id));
                 }
             }
             this.paintSyncSpaces();
@@ -1144,36 +1608,83 @@
          * 一条失败不该让其余几条静默作罢——每一条各自报错、各自计数，最后说清成功了几个。
          * **不提供批量删除**：删除不可撤销，逐个确认是这一组的底线。
          */
-        async disableSelectedSyncSpaces() {
-            const ids = [...this.syncSpacesSelected];
-            if (!ids.length) return;
-            if (!await this.confirmAction(`停用选中的 ${ids.length} 个空间？它们上面的设备会立刻进入停用态，随时可以重新启用。`, '批量停用')) return;
-            const button = $('#disableSelectedSpaces');
-            if (button) button.disabled = true;
-            let done = 0;
-            for (const id of ids) {
-                try {
-                    await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/disable`, { disabled: true });
-                    done++;
-                } catch (error) {
-                    this.showToast('停用失败：' + error.message, 'error');
+        async retryFailedSpaces() {
+            if (this.syncBulkBusy || !this.syncFailedSpaces?.size) return;
+            const epoch = this.privateEpoch;
+            if (!await this.renderSyncSpaces() || epoch !== this.privateEpoch) return;
+            const ids = [];
+            for (const space of this.syncSpaces) {
+                if (!this.syncFailedSpaces.has(space.id)) continue;
+                if (space.deleted || space.disabled) this.syncFailedSpaces.delete(space.id);
+                else ids.push(space.id);
+            }
+            this.paintSyncSpacesBulk();
+            if (!ids.length) return this.showToast('本页没有仍需停用的失败项，请核对其他分页或筛选条件');
+            return this.disableSelectedSyncSpaces(ids);
+        }
+
+        async disableSelectedSyncSpaces(retryIds = null) {
+            const query = this.spacesRequest;
+            if (query?.blocked) return;
+            const epoch = this.privateEpoch;
+            const ids = retryIds || [...this.syncSpacesSelected];
+            const targets = retryIds ? this.syncFailedSpaces : this.syncSpacesSelected;
+            if (!ids.length || this.syncBulkBusy) return;
+            this.syncBulkBusy = true;
+            this.paintSyncSpacesBulk();
+            try {
+                if (!await this.confirmAction(`停用选中的 ${ids.length} 个空间？设备将暂停同步，可重新启用。\n${ids.join('、')}`, '批量停用', true, '确认停用')) return;
+                if (query !== this.spacesRequest || epoch !== this.privateEpoch || ids.some(id => !targets.has(id))) return;
+                this.syncFailedSpaces ??= new Set();
+                const host = $('#syncBulkResults');
+                const results = [];
+                let done = 0;
+                for (const id of ids) {
+                    let status;
+                    try {
+                        const result = await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/disable`, { disabled: true });
+                        if (epoch !== this.privateEpoch) return;
+                        if (!result?.success || result.id !== id || !result.disabled) throw new Error('结果待核对');
+                        this.syncSpacesSelected.delete(id);
+                        this.syncFailedSpaces.delete(id);
+                        status = '已停用';
+                        done++;
+                    } catch (error) {
+                        if (epoch !== this.privateEpoch) return;
+                        this.syncFailedSpaces.add(id);
+                        status = '停用未确认，' + error.message;
+                    }
+                    results.push(`<li><code>${this.esc(id)}</code> · ${this.esc(status)}</li>`);
+                    if (host) host.innerHTML = `已处理 ${results.length} / ${ids.length}<ul>${results.join('')}</ul>`;
+                }
+                await this.refreshSpaceViews();
+                if (epoch === this.privateEpoch) this.showToast(`已停用 ${done} 个空间，未确认 ${ids.length - done} 个`);
+            } finally {
+                if (epoch === this.privateEpoch) {
+                    this.syncBulkBusy = false;
+                    this.paintSyncSpacesBulk();
                 }
             }
-            this.syncSpacesSelected.clear();
-            await this.renderSyncSpaces();
-            if (done) this.showToast(`已停用 ${done} 个空间`);
         }
 
         /** 总开关的勾选态与说明行。**三个开关各自独立**（邀请码只管创建，暂停新建只挡新空间）。 */
         paintSyncPolicy() {
             const policy = this.syncPolicy;
+            const draft = this.syncPolicyDraft;
+            const busy = !!this.policySaving;
+            const status = $('#syncPolicyStatus');
+            if (status) status.textContent = busy ? '正在确认保存' : this.policyUnconfirmed ? '保存未确认，请重新读取核对' : this.policyReadFailed ? (draft ? '策略读取失败，草稿待保存' : '策略读取失败') : draft ? '待保存' : policy ? '已保存' : '等待读取策略';
+            const retry = $('#retrySyncPolicy');
+            if (retry) retry.hidden = !this.policyUnconfirmed && !this.policyReadFailed;
+            const save = $('#saveSyncPolicy'), discard = $('#discardSyncPolicy');
+            if (save) save.disabled = busy || !draft;
+            if (discard) discard.disabled = busy || !draft;
+            for (const [key, box] of this.syncPolicyControls()) {
+                if (!box) continue;
+                box.disabled = busy || !policy;
+                box.checked = draft?.[key] ?? policy?.[key] ?? false;
+            }
             if (!policy) return;
-            const invite = $('#syncInviteRequired');
-            const creating = $('#syncCreatingPaused');
-            const total = $('#syncTotalPaused');
-            if (invite) invite.checked = policy.inviteRequired !== false;
-            if (creating) creating.checked = !!policy.creatingPaused;
-            if (total) total.checked = !!policy.syncPaused;
             const inviteHint = $('#syncInviteHint');
             if (inviteHint) {
                 inviteHint.textContent = policy.inviteRequired === false
@@ -1195,64 +1706,131 @@
             hint.classList.toggle('is-warn', !!policy.syncPaused);
         }
 
-        /**
-         * 保存总开关。
-         *
-         * ⚠️ 三个勾选框的值一起提交，但各自的语义独立
-         * （服务端按 `!== undefined` 判，所以传 `false` 是真的会打开）。
-         * 失败要把勾选态**回滚成服务端的确认值**，不能留着一个「看着已勾上、
-         * 实际没生效」的界面。
-         */
+        acceptSyncPolicy(settings) {
+            this.policyReadFailed = !this.completeSyncPolicy(settings);
+            if (this.policyReadFailed) return;
+            this.syncPolicy = settings;
+            this.policyUnconfirmed = false;
+            const draft = this.syncPolicyDraft;
+            if (!draft) return;
+            // 差异变化时替换草稿，让仍在等待的旧确认失效。
+            const remaining = Object.entries(draft).filter(([key, value]) => settings[key] !== value);
+            if (remaining.length !== Object.keys(draft).length) {
+                this.syncPolicyDraft = remaining.length ? Object.fromEntries(remaining) : null;
+            }
+        }
+
+        completeSyncPolicy(settings) {
+            return ['inviteRequired', 'creatingPaused', 'syncPaused']
+                .every(key => typeof settings?.[key] === 'boolean');
+        }
+
+        syncPolicyControls() {
+            return [['inviteRequired', $('#syncInviteRequired')], ['creatingPaused', $('#syncCreatingPaused')], ['syncPaused', $('#syncTotalPaused')]];
+        }
+
+        editSyncPolicy() {
+            if (!this.syncPolicy || this.policySaving) return;
+            const patch = {};
+            for (const [key, box] of this.syncPolicyControls()) {
+                if (box && box.checked !== this.syncPolicy[key]) patch[key] = box.checked;
+            }
+            this.syncPolicyDraft = Object.keys(patch).length ? patch : null;
+            this.paintSyncPolicy();
+        }
+
+        discardSyncPolicy() {
+            if (this.policySaving) return;
+            this.syncPolicyDraft = null;
+            this.paintSyncPolicy();
+        }
+
         async saveSyncPolicy() {
-            const invite = $('#syncInviteRequired');
-            const creating = $('#syncCreatingPaused');
-            const total = $('#syncTotalPaused');
-            const body = {
-                inviteRequired: !!(invite && invite.checked),
-                creatingPaused: !!(creating && creating.checked),
-                syncPaused: !!(total && total.checked)
-            };
-            [invite, creating, total].forEach(box => { if (box) box.disabled = true; });
+            const epoch = this.privateEpoch;
+            const patch = this.syncPolicyDraft;
+            if (!patch || this.policySaving || this.loggingOut) return;
+            this.policySaving = true;
+            this.paintSyncPolicy();
             try {
-                const result = await API.post('/api/admin/sync-settings', body);
+                const labels = { inviteRequired:'要求邀请码', creatingPaused:'暂停新建', syncPaused:'暂停全站同步' };
+                const changes = Object.entries(patch).map(([key,on]) => labels[key] + (on ? '开启' : '关闭'));
+                if (!await this.confirmAction(changes.join('，') + '。影响全站，保留已有邀请码及单用户停用状态。', '保存全站同步策略', true, '保存策略')) return;
+                if (epoch !== this.privateEpoch || patch !== this.syncPolicyDraft) return;
+                const result = await API.post('/api/admin/sync-settings', patch);
+                if (epoch !== this.privateEpoch) return;
+                if (result?.success !== true || !this.completeSyncPolicy(result.settings) ||
+                    Object.entries(patch).some(([key, value]) => result.settings[key] !== value)) {
+                    throw new Error('请核对服务端策略');
+                }
+                this.policyVersion = {};
+                this.policyUnconfirmed = false;
+                this.policyReadFailed = false;
                 this.syncPolicy = result.settings;
-                this.paintSyncPolicy();
-                this.paintSyncOverview();   // 概览里的「同步服务状态」跟着变
+                this.syncPolicyDraft = null;
+                this.paintSyncOverview();
+                if (this.adminTab === 'overview') this.renderAdminOverview();
                 this.showToast('同步策略已保存');
             } catch (error) {
-                this.paintSyncPolicy();   // 回滚成内存里的（服务端确认过的）值
-                this.showToast('保存失败：' + error.message, 'error');
+                if (epoch !== this.privateEpoch) return;
+                this.policyVersion = {};
+                this.policyUnconfirmed = true;
+                this.paintSyncOverview();
+                this.showToast('保存未确认，草稿已保留。' + error.message, 'error');
             } finally {
-                [invite, creating, total].forEach(box => { if (box) box.disabled = false; });
+                if (epoch === this.privateEpoch) {
+                    this.policySaving = false;
+                    this.paintSyncPolicy();
+                }
             }
         }
 
         async toggleSyncSpace(id, disabled) {
+            const query = this.spacesRequest;
+            if (query?.blocked) return;
+            if (query && !this.syncSpaces?.some(row => row.id === id && !row.deleted)) return;
+            const epoch = this.privateEpoch;
+            const action = disabled ? '停用' : '重新启用';
+            if (!await this.confirmAction(`${action}空间 ${id}？仅影响这个空间的同步，保留云端内容。`, action + '空间', disabled, '确认' + action)) return;
+            if (query !== this.spacesRequest || epoch !== this.privateEpoch) return;
             try {
                 await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/disable`, { disabled });
-                await this.renderSyncSpaces();
+                if (epoch !== this.privateEpoch) return;
+                await this.refreshSpaceViews();
+                if (epoch !== this.privateEpoch) return;
                 this.showToast(disabled ? '已停用该空间' : '已重新启用该空间');
             } catch (error) {
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('操作失败：' + error.message, 'error');
             }
         }
 
         async deleteSyncSpace(id) {
-            // 删除**不可撤销**（墓碑只是留痕，内容已经清掉），所以先确认一次。
-            // ⚠️ 用仓库自己的 `confirmAction`（危险样式、与删除收藏/引擎同一个对话框），
-            // 不要用原生 `window.confirm`：它会阻塞脚本线程、样式与本项目不一致，
-            // 而且自动化里默认被丢掉（等于这个按钮永远点不成）。
-            if (!await this.confirmAction('删除这个云端空间？它上面的所有设备会立刻失效，内容会被清空，此操作无法撤销。', '删除云端空间', true)) return;
+            const query = this.spacesRequest;
+            if (query?.blocked) return;
+            if (query && !this.syncSpaces?.some(row => row.id === id && !row.deleted)) return;
+            const epoch = this.privateEpoch;
+            const space = this.syncSpaces?.find(row => row.id === id);
+            if (!space || space.deleted) return;
+            const message = `${space.note || '未备注'}（${id}），云端用量 ${this.syncBytes(space.contentBytes)}，未撤销设备 ${space.activeDevices} 台。删除会清空此空间的云端内容并撤销全部设备授权，仅保留只读记录，内容不可恢复。其他用户数据及此用户各设备的本地副本均保留。`;
+            if (!await this.confirmAction(message, '删除云端空间', true)) return;
+            if (query !== this.spacesRequest || epoch !== this.privateEpoch || !this.syncSpaces?.includes(space)) return;
             try {
                 await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/delete`, {});
-                await this.renderSyncSpaces();
+                if (epoch !== this.privateEpoch) return;
+                await this.refreshSpaceViews();
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('空间已删除');
             } catch (error) {
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('删除失败：' + error.message, 'error');
             }
         }
 
         async editSyncSpaceNote(id) {
+            const query = this.spacesRequest;
+            if (query?.blocked) return;
+            if (query && !this.syncSpaces?.some(row => row.id === id && !row.deleted)) return;
+            const epoch = this.privateEpoch;
             const space = (this.syncSpaces || []).find(item => String(item.id) === String(id));
             const value = await this.promptValue('编辑用户备注', '备注', {
                 value: space?.note || '',
@@ -1260,47 +1838,101 @@
                 validate: values => values[0].trim().length > 100 ? '备注不能超过 100 个字符' : ''
             });
             if (value === null) return;
+            if (query !== this.spacesRequest || epoch !== this.privateEpoch) return;
             try {
                 await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/note`, { note: value.trim() });
-                await this.renderSyncSpaces();
+                if (epoch !== this.privateEpoch) return;
+                await this.refreshSpaceViews();
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('备注已保存');
             } catch (error) {
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('保存备注失败：' + error.message, 'error');
             }
         }
 
         async resetSyncSpaceDevices(id) {
-            if (!await this.confirmAction('重置这个空间的所有设备？设备会立刻失效，用户需要重新输入口令连接。空间内容和版本不会改变。', '重置设备', true)) return;
+            const pending = this.resettingSpaces ??= new Set();
+            if (pending.has(id)) return;
+            pending.add(id);
+            try { await this.confirmSpaceReset(id); }
+            finally { pending.delete(id); }
+        }
+
+        async confirmSpaceReset(id) {
+            const query = this.spacesRequest;
+            if (query?.blocked) return;
+            if (query && !this.syncSpaces?.some(row => row.id === id && !row.deleted)) return;
+            const epoch = this.privateEpoch;
+            if (!await this.confirmAction(`重置空间 ${id} 的所有设备？设备会立刻失效，用户需要重新输入口令连接。空间内容和版本不会改变。`, '重置设备', true, '确认重置')) return;
+            if (query !== this.spacesRequest || epoch !== this.privateEpoch) return;
             try {
                 const result = await API.post(`/api/admin/sync-spaces/${encodeURIComponent(id)}/reset-devices`, {});
-                await this.renderSyncSpaces();
+                if (epoch !== this.privateEpoch) return;
+                await this.refreshSpaceViews();
+                if (epoch !== this.privateEpoch) return;
                 this.showToast(result.revoked ? `已撤销 ${result.revoked} 台设备` : '没有需要撤销的设备');
             } catch (error) {
+                if (epoch !== this.privateEpoch) return;
                 this.showToast('重置设备失败：' + error.message, 'error');
             }
         }
 
-        /** 读本机连接记录；有连接就立刻检查一次，并把盘上的待上传内容重放出去。 */
-        async loadSyncState() {
-            // 设计 §4.1：确认身份前不启动普通同步。探测失败时 `identityPending`
-            // 保持为真（= 同步暂停），直到 checkAdministratorSync 成功确认身份。
-            await this.waitForSession();
-            if (!this.localStore) return;
-            this.bindSyncChannel();
+        /** 恢复连接和待比较记录。明确超额的原正文保持暂停，其他任务按回执期限核对。 */
+        async loadSyncState(localOnly = false) {
+            if (!localOnly) await this.waitForSession();
+            if (!this.localStore || this.storagePaused) return;
             let record;
             try { record = await this.localStore.readSync(); }
-            catch (error) { this.setSyncState('error', '未能读取本机同步状态：' + error.message); return; }
+            catch (error) {
+                if (localOnly) this.unownedStartupPayload = JSON.stringify(this.syncPayload());
+                this.retrySyncRestore = !localOnly && this.syncRestoring;
+                this.setSyncState('error', '未能读取本机同步状态：' + error.message + (this.retrySyncRestore ? '，点击同步重新核对' : ''));
+                return;
+            }
+            if (this.storagePaused) return;
+            if (!localOnly) {
+                const owner = this.startupSyncOwner;
+                this.retrySyncRestore = false;
+                // 首读缺失时，后来取得的令牌无法证明此前输入的归属。
+                if (this.unownedStartupPayload && (this.localError || this.hasLocalDraft() ||
+                    this.unownedStartupPayload !== JSON.stringify(this.syncPayload()))) {
+                    this.localError = '无法确认输入所属的同步空间，请先导出导航，核对空间后再导入';
+                    this.setLocalStatus(this.localError, true);
+                    return this.setSyncState('error', this.localError);
+                }
+                this.unownedStartupPayload = null;
+                if (owner && (owner.conn !== (record?.connEpoch || 0) ||
+                    owner.spaceId !== record?.connection?.spaceId || owner.generation !== record?.connection?.generation ||
+                    owner.deviceToken !== record?.connection?.deviceToken)) {
+                    this.startupSyncOwner = this.syncConnection = this.syncPending = this.syncClaim = null;
+                    this.syncRecovery = this.syncOtherRecovery = null;
+                    return this.setSyncState('error', '其他标签页已更换同步连接，请保留本机修改并刷新页面');
+                }
+                this.startupSyncOwner = null;
+                this.syncRestoring = false;
+                this.bindSyncChannel();
+            }
             this.syncRecordRevision = record?.revision || 0;
             this.syncConnEpoch = record?.connEpoch || 0;
             this.syncConnection = record?.connection || null;
             this.syncRecovery = record?.recovery || null;
+            this.syncOtherRecovery = record?.otherRecovery || null;
             this.syncPending = record?.pending || null;
             this.syncClaim = record?.claim || null;
             this.syncLastSuccessAt = record?.lastSuccessAt || null;
             this.syncUploadedPayloadKey = record?.uploadedPayloadKey ?? null;
+            if (localOnly) {
+                this.startupSyncOwner = this.syncContextSnapshot();
+                return;
+            }
             this.markSyncEntry();
             if (!this.syncConnection) { this.setSyncStatus('local'); this.setSyncState('disconnected'); return; }
             this.setSyncState('connected');
+            if (this.syncConnection.personalPaused) {
+                this.watchPersonalPause();
+                return this.setSyncStatus('paused');
+            }
             // 首次连接的裁决必须跨刷新保留，用户选择前不能产生同步基线。
             if (this.syncConnection.comparison) {
                 const cloud = this.syncConnection.comparison;
@@ -1314,14 +1946,19 @@
             }
             this.setSyncStatus(this.syncPending ? 'pending' : 'synced');
             // 打开即检查一次（设计 §5 的四个触发点之一），并起 30 秒轮询。
+            const startup = this.syncContextSnapshot();
+            if (this.syncConnection.resumeReview) this.syncResumeCheck = startup;
             await this.syncPullCheck();
+            // 治理响应和新授权各自管理轮询，旧启动流程到此结束。
+            if (this.syncHalted || !this.syncContextHeld(startup) || !this.canRunOrdinarySync()) return;
             this.startSyncPolling();
             // 两种情况都要在这里接着同步（设计 §5「页面关闭前已保存本地的修改，
             // 下次打开继续同步」）：
-            //   · 盘上有待上传内容 → 立刻重放（同一个 operationId，不重复写入）；
+            //   · 有待上传任务时先检查冲突与超额，结果未知且在回执期内才沿用原操作重放。
             //   · 本地修订还没有被确认上传过 → 上一次是在防抖窗口里关掉的页面、
             //     或者当时离线，那次改动只落在本机。**漏掉这一条，那次改动就
             //     永远传不上去**：重启后没有任何东西会再排一次上传。
+            if (this.pendingNeedsReview()) return;
             if (this.syncPending) this.startSyncUpload();
             else if (this.syncUploadedPayloadKey !== this.syncPayloadKey()) this.scheduleSyncUpload();
         }
@@ -1336,6 +1973,7 @@
 
         /** 页脚入口的文案/状态由这一处决定，别在别处再写一遍。 */
         markSyncEntry() {
+            if (this.guestEditing === false) this.syncGuestEditEntry();
             const button = $('#syncBtn');
             if (!button) return;
             const status = this.syncConnection ? this.syncStatus : 'local';
@@ -1345,7 +1983,7 @@
         }
 
         /**
-         * 本地断开——**唯一的**断开路径：停止同步、删除空间、服务端判为终态都走它。
+         * 普通停止同步和服务端终态走这里。重置确认页关闭按原归属单独断开。
          *
          * ⚠️ 三件事必须在**同一个** IndexedDB 写事务里完成：
          *   ① 连接代次 +1；② 清掉凭据与待上传任务；③ 清掉跨标签页的 claim。
@@ -1354,6 +1992,17 @@
          * 本地导航与「替换前的副本」**不动**——停止只断开同步，不碰用户的导航。
          */
         async clearSyncConnection(message) {
+            if (this.storagePaused) return;
+            const owner = this.syncStopRetry || this.syncContextSnapshot();
+            this.syncResetEpoch = (this.syncResetEpoch || 0) + 1;
+            this.syncDisconnectFailed = false;
+            this.syncDisconnectNotice = message || '';
+            // 立即冻结旧请求。退役中断本机事务时，原授权和任务仍供当前页核对。
+            const previous = {
+                syncConnection: this.syncConnection, syncPending: this.syncPending,
+                syncConflict: this.syncConflict, syncClaim: this.syncClaim,
+                syncCloud: this.syncCloud, syncUploadedPayloadKey: this.syncUploadedPayloadKey
+            };
             const token = this.syncConnection?.deviceToken || null;
             this.syncConnection = null;
             this.syncProof = null;
@@ -1371,26 +2020,34 @@
             this.stopSyncTimers();
             this.setSyncState(message ? 'error' : 'disconnected', message);
             try {
-                await this.writeSyncWithEpochRetry({ connection: null, pending: null, claim: null, uploadedPayloadKey: null }, { bumpEpoch: true });
+                await this.writeSyncWithEpochRetry({ connection: null, pending: null, claim: null, uploadedPayloadKey: null }, { bumpEpoch: true, owner });
+                this.syncStopRetry = null;
             } catch (error) {
-                // 落盘失败必须**在这里**收口：调用点有 4 处（停止、删除、终态、上传/拉取内部），
-                // 漏掉的 promise 会变成未处理的 rejection，而界面已经显示「未连接」了。
-                // 说白了：内存已断开、记录里的凭据还在，刷新会「又连上」——告诉用户，
-                // 让他再点一次，而不是假装断开成功。
+                // 主动停止失败时冻结原连接供重试。服务端已确认失效时继续清除页面授权。
+                this.syncDisconnectFailed = true;
+                if (this.storagePaused) {
+                    Object.assign(this, previous);
+                    return token;
+                }
+                if (!message && token) {
+                    Object.assign(this, previous);
+                    this.syncStopRetry = owner;
+                    this.syncDisconnectNotice = '本机断开未保存：' + error.message + '。同步已冻结，请核对后重试。';
+                    this.setSyncStatus('failed');
+                    this.setSyncState('confirm_stop', this.syncDisconnectNotice);
+                    return token;
+                }
                 this.setSyncState('error', '本机断开未保存：' + error.message + '（刷新后可能仍显示已连接，请再试一次）');
                 return token;
             }
             // 通知其它标签页取消调度（设计：「随后通知全部标签页取消调度」）。
             // 正确性不靠它：上面那次事务提交才算断开完成。
-            this.notifySyncPeers('stopped');
+            if (!this.storagePaused) this.notifySyncPeers('stopped');
             return token;
         }
 
         /**
-         * 带一次重读重试的落盘。两种失败都值得重试一次：
-         *   · `epoch`——别的标签页刚断开/重连（停止是幂等的，重读后再写）；
-         *   · `conflict`——别的标签页刚写了记录（修订号推进了一格）。
-         * 重试仍失败就**报错退出，绝不硬写**：硬写等于把别人的状态覆盖掉。
+         * 断开时仅允许相同空间、设备和代次的修订冲突重试一次。
          */
         async writeSyncWithEpochRetry(patch, options = {}) {
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -1406,7 +2063,15 @@
                         this.setSyncState('error', '未能保存到本机：' + error.message);
                         throw error;
                     }
-                    await this.refreshSyncRecord();
+                    if (options.owner) {
+                        const current = await this.localStore.readSync();
+                        const { conn, spaceId, generation, deviceToken } = options.owner;
+                        if (!current?.connection || current.connEpoch !== conn || current.connection.spaceId !== spaceId ||
+                            current.connection.generation !== generation || current.connection.deviceToken !== deviceToken) {
+                            throw new Error('同步连接已变化，请保留输入并刷新核对');
+                        }
+                        this.syncRecordRevision = current.revision;
+                    } else await this.refreshSyncRecord();
                 }
             }
             this.setSyncState('error', '本机同步状态被其它标签页改动，未能保存');
@@ -1414,23 +2079,96 @@
         }
 
         /** 重新读一遍本机记录并同步到内存（别的标签页改了状态后用）。 */
-        async refreshSyncRecord() {
-            let record = null;
+        async refreshSyncRecord({ checkPause = false, sameOwnerOnly = false, pauseTimer, visibleOnly = false } = {}) {
+            // 双向漏收广播时可能没有暂停计时器，普通轮询和恢复可见的读取也要核对可见周期。
+            const visibility = this.syncVisibilityEpoch;
+            const currentCreation = () => this.syncJoinAttempt?.reviewingCreation ? this.syncJoinAttempt : null;
+            const creationAtRead = currentCreation();
+            const expired = () => this.storagePaused || this.syncStopRetry || creationAtRead?.cancelled ||
+                (creationAtRead && this.syncJoinAttempt !== creationAtRead) ||
+                (visibleOnly && (document.hidden || visibility !== this.syncVisibilityEpoch)) ||
+                (pauseTimer && pauseTimer !== this.syncPauseTimer);
+            if (expired()) return null;
+            const context = this.syncContextSnapshot();
+            const read = this.syncRecordRead = { revision: this.syncRecordRevision };
+            let record;
             try { record = await this.localStore.readSync(); }
-            catch (error) { this.setSyncState('error', '未能读取本机同步状态：' + error.message); return null; }
+            catch (error) {
+                if (expired() || read !== this.syncRecordRead || read.revision !== this.syncRecordRevision) return null;
+                const message = '未能读取本机同步状态：' + error.message;
+                if (this.syncDialogEl?.querySelector('input')) this.reportLocalSyncError(message);
+                else this.setSyncState('error', message);
+                return null;
+            }
+            if (expired()) return null;
+            // 多条广播的读取可能逆序完成，旧快照不能恢复已经处置的任务。
+            if (record?.revision < this.syncRecordRevision) return null;
+            const external = this.externalSyncOwner;
+            if (!this.syncConnection && external && record?.revision <= external.revision) return null;
+            if (checkPause && !this.syncContextHeld(context)) return null;
+            if (sameOwnerOnly && (!record || !this.syncContextHeld(context, record))) return null;
+            // 读取期间也可能启动创建，按返回时的操作判断授权是否已失效。
+            const creation = currentCreation();
+            const resetReleased = this.syncResetOperationId && this.releaseSupersededReset(record?.connEpoch);
+            // 广播可能迟到。旧页保留输入，不能把另一个连接的凭据交给旧页上传。
+            if (record?.connection && !this.syncContextHeld(this.syncContextSnapshot(), record)) {
+                // 接入新授权会推进连接代次。外部修订仅供去重，保留本页写入修订。
+                const { spaceId, generation } = record.connection;
+                this.externalSyncOwner = { spaceId, generation, connEpoch: record.connEpoch, revision: record.revision };
+                if (!this.syncConnection && external && external.connEpoch === record.connEpoch &&
+                    external.spaceId === spaceId && external.generation === generation) return null;
+                this.stopSyncTimers();
+                // 换空间时释放当前创建操作，避免迟到响应重绘新口令框。
+                if (creation) this.releaseSyncCreation(creation);
+                this.syncConnEpoch = record.connEpoch;
+                this.syncConnection = this.syncPending = this.syncClaim = this.syncConflict = null;
+                this.syncRecovery = this.syncOtherRecovery = this.syncCloud = null;
+                this.setSyncStatus('local');
+                this.setSyncState('error', '其他标签页已更换同步连接，请保留本机修改并刷新页面');
+                return null;
+            }
+            this.externalSyncOwner = null;
+            // 暂停和恢复通知都漏收时，两侧暂停开关相同，仍需识别新的恢复核对。
+            const next = record?.connection;
+            const pauseChanged = !!next?.personalPaused !== !!this.syncConnection?.personalPaused ||
+                (next?.resumeReview && next.resumeReview !== this.syncConnection?.resumeReview);
+            if (checkPause && next && !pauseChanged) return record;
+            const orphanCleared = this.hasOrphanPending() && record?.revision > this.syncRecordRevision &&
+                record.connEpoch === this.syncConnEpoch && !record.connection && !record.pending;
             this.syncRecordRevision = record?.revision || 0;
             this.syncConnEpoch = record?.connEpoch || 0;
             const had = !!this.syncConnection;
             this.syncConnection = record?.connection || null;
             this.syncRecovery = record?.recovery || null;
+            this.syncOtherRecovery = record?.otherRecovery || null;
             this.syncPending = record?.pending || null;
             this.syncClaim = record?.claim || null;
             this.syncLastSuccessAt = record?.lastSuccessAt || null;
             this.syncUploadedPayloadKey = record?.uploadedPayloadKey ?? null;
+            if (had && this.syncConnection && pauseChanged) {
+                await this.applyPersonalPause();
+                if (this.storagePaused) return null;
+            }
+            const comparison = this.syncConnection?.comparison;
+            if (comparison) {
+                this.cancelSyncUploads();
+                this.syncConflict = {
+                    local: this.syncPayload(), cloud: { config: comparison.config, modules: comparison.modules || {} },
+                    baseRevision: comparison.revision, updatedAt: comparison.updatedAt
+                };
+                this.setSyncStatus('conflict');
+            }
             if (!this.syncConnection) {
+                this.syncConflict = null;
                 this.stopSyncTimers();
                 this.setSyncStatus('local');
-                if (had) this.setSyncState('disconnected');
+                // 另一页接入后又停止，空记录的连接代次仍可使创建失效。
+                if (creation && record?.connEpoch > creation.owner.conn && this.releaseSyncCreation(creation)) {
+                    this.setSyncState('disconnected', '其他标签页已停止同步，请重新输入原口令检查空间。');
+                } else if (had || resetReleased) this.setSyncState('disconnected');
+                else if (orphanCleared && this.syncDialogEl?.querySelector('#syncDiscardPending')) {
+                    this.setSyncState('disconnected', '其他标签页已放弃历史任务，可重新连接。');
+                }
             }
             return record;
         }
@@ -1438,15 +2176,23 @@
         /**
          * 停止同步（用户主动）。
          *
-         * 顺序是刻意的：**先本地断开、再尽力撤销服务端令牌**。离线时撤销失败不影响
-         * 断开——设计明确要求「离线断开允许完成，在线尽力撤销令牌」，所以这里不
-         * await 那个请求，也不把它做成用户可见的错误。
+         * 先落实本机断开，再独立核对服务端撤销回执。离线或超时均保留断开结果。
          */
         async stopSyncLocal() {
+            if (this.storagePaused) return;
             const token = await this.clearSyncConnection();
-            if (token && navigator.onLine !== false) {
-                API.post('/api/sync/device/revoke', {}, { token }).catch(() => {});
+            if (this.storagePaused || this.syncDisconnectFailed) return token;
+            const epoch = this.syncConnEpoch;
+            const offline = navigator.onLine === false;
+            let revoked = false;
+            if (token && !offline) {
+                try {
+                    const result = await API.post('/api/sync/device/revoke', {}, { token });
+                    revoked = result?.success === true;
+                } catch { /* 没有收到确认，原请求可能已在服务端生效。 */ }
             }
+            if (this.storagePaused || this.syncConnection || epoch !== this.syncConnEpoch) return token;
+            this.syncStopResult = { revoked, offline };
             this.setSyncStatus('local');
             this.markSyncEntry();
             this.renderSyncDialog();
@@ -1458,8 +2204,8 @@
          * 失败一律停在 error 态并把原因说出来——这是验收里
          * 「凭据保存失败不显示连接成功」那一条的落点。
          */
-        async persistSyncConnection(snapshot) {
-            const record = await this.persistSyncRecord(snapshot);
+        async persistSyncConnection(snapshot, options) {
+            const record = await this.persistSyncRecord(snapshot, options);
             return record;
         }
 
@@ -1472,6 +2218,11 @@
          * 这正是 `showUiDialog` 自己也临建临删的原因。
          */
         async openSyncDialog() {
+            if (this.syncRestoring && this.retrySyncRestore && !this.identityPending) {
+                this.retrySyncRestore = false;
+                return this.loadSyncState();
+            }
+            if (this.syncRestoring) return this.showToast(this.syncError || '正在核对本机同步连接，请稍后再试');
             if (this.syncDialogEl) return;
             const overlay = html(`
                 <div class="ui-dialog-overlay" id="syncDialog" data-action="close">
@@ -1480,31 +2231,50 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                         </button>
                         <h3 id="syncDialogTitle">云端空间</h3>
+                        <p class="sync-hint">同步口令在本机派生证明，服务端可读取同步的导航正文。</p>
+                        <p class="sync-error" id="syncLocalNotice" role="alert" hidden></p>
+                        <div id="syncNavigationRecovery" hidden>
+                            <p class="sync-hint">历史任务已放弃。请先保存当前本机导航，再连接云端空间。</p>
+                            <button type="button" class="btn" id="syncExportNavigation">导出当前导航</button>
+                            <button type="button" class="btn" id="syncSaveNavigation">重试保存本机导航</button>
+                        </div>
                         <div class="sync-dialog-body" id="syncDialogBody"></div>
                     </div>
                 </div>
             `);
+            this.syncReturnFocus = document.activeElement;
             document.body.appendChild(overlay);
             this.syncDialogEl = overlay;
             this.syncProof = null;
             this.syncSpaceInfo = null;
-            this.syncError = '';
-            this.syncState = this.syncConnection ? 'connected' : 'disconnected';
+            this.syncError = this.syncConnection && !this.syncStopRetry ? '' : this.syncDisconnectNotice || '';
+            this.syncState = this.syncStopRetry ? 'confirm_stop' :
+                this.syncConnection ? (this.syncHalted ? 'halted' : 'connected') : 'disconnected';
+            // 新授权到达后，所有用户关闭入口都按对话框说明转为仅本机。
+            const dismiss = () => this.closeSyncDialog({ localOnly: true });
             overlay.addEventListener('click', event => {
                 // 只认「点在遮罩或关闭叉上」：内部控件的事件会冒泡到这里，
                 // 但那时 event.target 是控件自己。
-                if (event.target === overlay || event.target.closest('.sync-dialog-close')) return this.closeSyncDialog();
+                if (event.target === overlay || event.target.closest('.sync-dialog-close')) return dismiss();
                 const id = event.target.id;
-                if (id === 'syncBack') { this.syncProof = null; this.syncBusy = false; return this.setSyncState(this.syncConnection ? 'connected' : 'disconnected'); }
+                if (id === 'syncBack') {
+                    if (this.syncJoinAttempt?.saving) return;
+                    this.syncJoinAttempt = this.syncProof = null;
+                    this.syncBusy = false;
+                    return this.setSyncState(this.syncConnection ? 'connected' : 'disconnected');
+                }
                 // 停止同步：先问一句再断（本地断开不可逆的是「要重新输口令」这一步，
                 // 云端与其他设备不受影响，所以文案要说清这两点）。
                 if (id === 'syncRetry') return this.retrySyncAfterHalt();
+                if (id === 'syncPause' || id === 'syncResume') return this.setPersonalPause(id === 'syncPause');
                 if (id === 'syncStop') return this.setSyncState('confirm_stop');
-                if (id === 'syncStopBack') return this.setSyncState('connected');
+                if (id === 'syncStopBack') return this.setSyncState(this.syncHalted ? 'halted' : 'connected');
                 if (id === 'syncStopConfirm') return this.confirmStopSync();
                 // 撤销全部旧设备并重新连接：也是危险操作（会踢掉其他设备），
                 // 但从**次级链接**进入，且确认态要求重新输入口令。
                 if (id === 'syncResetDevices') return this.requestResetDevices();
+                if (id === 'syncResetLocal') return dismiss();
+                if (id === 'syncResetBack' && this.syncBusy) return dismiss();
                 if (id === 'syncResetBack') return this.setSyncState(this.syncConnection ? 'connected' : 'exists');
                 if (id === 'syncResetConfirm') return this.confirmResetDevices();
                 if (id === 'syncCheck') return this.submitSyncPassphrase();
@@ -1512,22 +2282,35 @@
                 if (id === 'syncCompare') return this.connectSyncSpace('compare');
                 if (id === 'syncPull') return this.connectSyncSpace('cloud');
                 if (id === 'syncPush') return this.connectSyncSpace('local');
+                if (id === 'syncDiscardPending') return this.discardOrphanPending();
+                if (id === 'syncExportNavigation' && this.needsNavigationRecovery()) return this.exportLocalNavigation();
+                if (id === 'syncSaveNavigation' && this.needsNavigationRecovery()) return this.retryNavigationRecovery();
                 if (id === 'syncRecoveryExport') return this.exportSyncRecovery();
+                if (id === 'syncOtherRecoveryExport') return this.exportSyncRecovery(this.syncOtherRecovery);
+                if (event.target.dataset?.syncSide) return this.exportSyncSide(event.target.dataset.syncSide, event.target.dataset.copy === 'true');
                 // 立即同步：先看云端有没有新内容，再把本地待上传的排出去。
                 // 手动同步必须有自己的忙碌态：云端没有变化时状态不变，
                 // 若只靠 setSyncStatus 重绘，点下去会毫无反馈。
                 if (id === 'syncNow') return this.runManualSync();
                 if (id === 'syncConflictExport') return this.exportSyncConflict();
-                if (id === 'syncConflictCloud') return this.resolveSyncConflict('cloud');
-                if (id === 'syncConflictLocal') return this.resolveSyncConflict('local');
+                if (id === 'syncConflictCloud' || id === 'syncConflictLocal') {
+                    return this.resolveSyncConflict(id === 'syncConflictCloud' ? 'cloud' : 'local').catch(error => {
+                        this.syncError = '未能完成同步，请重新核对。' + error.message;
+                        this.renderSyncDialog();
+                    });
+                }
             });
             overlay.addEventListener('keydown', event => {
-                if (event.key === 'Escape') { event.preventDefault(); return this.closeSyncDialog(); }
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return dismiss();
+                }
                 // 口令框里按回车 = 点「检查并连接」；撤销设备的确认框里回车 = 确认撤销。
                 if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
                     event.preventDefault();
                     if (event.target.id === 'syncResetPassphrase') return this.confirmResetDevices();
-                    this.submitSyncPassphrase();
+                    if (event.target.id === 'syncPassphrase' || event.target.id === 'syncPassphraseConfirm') return this.submitSyncPassphrase();
                 }
             });
             this.renderSyncDialog();
@@ -1535,9 +2318,73 @@
             if (first) first.focus();
         }
 
-        closeSyncDialog() {
-            if (this.syncDialogEl) { this.syncDialogEl.remove(); this.syncDialogEl = null; }
+        async closeSyncDialog({ localOnly = false } = {}) {
+            const join = this.syncJoinAttempt;
+            const attempt = join || this.syncResetAttempt;
+            const owns = () => (join ? this.syncJoinAttempt : this.syncResetAttempt) === attempt;
+            if (join) {
+                join.cancelled = true;
+                this.syncBusy = false;
+            }
+            const owner = attempt?.owner;
+            attempt?.reader?.abort(new Error('确认流程已关闭'));
+            if (attempt?.posting) {
+                attempt.posting.abort(new Error('确认流程已关闭'));
+                this.showToast('撤销结果未确认，请先核对设备状态，再决定是否重新撤销。', 'error');
+            }
+            if (attempt?.reader || attempt?.posting || (!attempt && this.syncResetOperationId)) this.syncBusy = false;
+            const revoked = attempt?.material && owner.spaceId && (localOnly || !this.syncConnection) &&
+                attempt.material.spaceId === owner.spaceId && attempt.material.generation > owner.generation;
+            if (attempt?.saving || revoked) {
+                if (attempt.disconnecting) return;
+                attempt.disconnecting = attempt.cancelled = true;
+                this.syncBusy = true;
+                try {
+                    // 事务提交后才关闭时，只允许补偿断开此次写入的确切记录。
+                    const saved = attempt.saving && await attempt.saving.catch(() => null);
+                    if (!owns()) return;
+                    // 普通连接未提交时原记录仍有效，无需推进断开代次。
+                    if (!join || saved) {
+                        if (owner.conn !== this.syncConnEpoch || (this.syncConnection && !this.syncContextHeld(owner))) throw new Error('连接已变化');
+                        this.syncConnection = null;
+                        const target = saved?.connection || owner;
+                        const epoch = saved?.connEpoch ?? owner.conn ?? 0;
+                        const current = () => owns() && !this.syncConnection && owner.conn === this.syncConnEpoch;
+                        const detached = await this.persistSyncRecord({
+                            guard: { ...target, localRevision: this.localRevision, isCurrent: current },
+                            connection: null, connEpoch: epoch + 1, pending: null, claim: null
+                        }, { compensate: saved, accept: current });
+                        if (!owns()) return;
+                        if (!this.syncConnection && this.syncConnEpoch === detached.connEpoch &&
+                            this.syncRecordRevision === detached.revision) {
+                            this.syncConflict = this.syncCloud = this.syncUploadedPayloadKey = null;
+                            this.setSyncStatus('local');
+                            this.setSyncState('disconnected');
+                            this.notifySyncPeers('stopped');
+                        }
+                    }
+                } catch (error) {
+                    if (!owns()) return;
+                    this.syncError = '本机断开未保存，请重试或导出当前输入后刷新。' + error.message;
+                    return;
+                } finally {
+                    attempt.disconnecting = false;
+                    if (owns()) {
+                        this.syncBusy = false;
+                        this.renderSyncDialog();
+                    }
+                }
+            }
+            if (this.syncDialogEl) {
+                const trigger = this.syncReturnFocus;
+                const restore = this.syncDialogEl.contains?.(document.activeElement);
+                this.syncDialogEl.remove();
+                this.syncDialogEl = this.syncReturnFocus = null;
+                if (restore && trigger?.isConnected && !trigger.disabled) trigger.focus();
+            }
+            this.syncJoinAttempt = null;
             // 口令与证明只服务于这次流程，关掉即弃。
+            this.syncResetAttempt = this.syncResetTarget = this.syncResetOperationId = null;
             this.syncProof = null;
             this.syncSpaceInfo = null;
         }
@@ -1549,7 +2396,7 @@
             this.setSyncState('connected');
             try {
                 await this.syncPullCheck();
-                if (this.syncPending) this.scheduleSyncUpload();
+                if (this.syncPending && !this.syncConflict && !this.syncConnection?.comparison) this.scheduleSyncUpload();
             } finally {
                 this.syncBusy = false;
                 // 同步过程中可能被服务端判成暂停/停用，此时也必须重绘，
@@ -1562,25 +2409,68 @@
             const dialog = this.syncDialogEl;
             const body = dialog && dialog.querySelector('#syncDialogBody');
             if (!body) return;
-            const recovery = this.syncRecovery
-                ? `<p class="sync-note">已保留替换前的副本（${this.esc(this.syncRecovery.direction === 'cloud' ? '云端' : '本机')}，${this.esc(this.syncRelTime(this.syncRecovery.savedAt))}） <button type="button" class="sync-link" id="syncRecoveryExport">导出</button></p>`
-                : '';
+            const recoveryPanel = dialog.querySelector('#syncNavigationRecovery');
+            if (recoveryPanel) recoveryPanel.hidden = !this.needsNavigationRecovery();
+            const notice = dialog.querySelector('#syncLocalNotice');
+            if (notice) notice.hidden = true;
+            // 重绘会移除原焦点节点。先移到常驻关闭按钮，其他弹层的焦点保持原位。
+            const replacingFocus = body.contains?.(document.activeElement);
+            if (replacingFocus) dialog.querySelector('#syncClose')?.focus();
+            const review = this.syncConnection && this.pendingNeedsReview() ? `<p class="sync-error">历史任务的空间或设备归属无法确认，已暂停上传。请先导出历史任务，再核对本机与云端。裁决后将替换原任务。
+                <button type="button" class="sync-link" data-sync-side="pending">导出历史任务</button></p>` : '';
+            const recovery = [this.syncRecovery, this.syncOtherRecovery].map((point, index) => {
+                if (!point) return '';
+                const label = point.direction === 'cloud' ? '云端' : '本机';
+                return `<p class="sync-note">${label}恢复副本 · ${this.esc(new Date(point.savedAt).toLocaleString('zh-CN'))}<br>
+                    ${this.esc(this.navigationCounts(point.config))}
+                    <button type="button" class="sync-link" id="${index ? 'syncOtherRecoveryExport' : 'syncRecoveryExport'}">导出${label}副本</button></p>`;
+            }).join('');
+            if (this.syncStopRetry) {
+                body.innerHTML = `<p class="sync-error" role="alert">${this.esc(this.syncDisconnectNotice)}</p>
+                    ${review}${recovery}
+                    <button type="button" class="btn btn-primary" id="syncStopConfirm" ${this.syncBusy ? 'disabled' : ''}>重试停止本机同步</button>`;
+                return;
+            }
+            if (this.hasOrphanPending()) {
+                body.innerHTML = `<p class="sync-error">本机存在无法确认归属的历史任务，可能含有唯一的导航正文。请先导出保存。保留任务期间暂停连接和上传。</p>
+                    <button type="button" class="btn" data-sync-side="pending">导出历史任务</button>
+                    ${recovery}
+                    <button type="button" class="btn btn-danger" id="syncDiscardPending" ${this.storagePaused || this.syncBusy ? 'disabled' : ''}>放弃历史任务</button>`;
+                return;
+            }
+            if (this.syncState === 'connected' && this.syncConnection?.personalPaused) {
+                body.innerHTML = `
+                    <p class="sync-state">本机已暂停同步</p>
+                    <p class="sync-note">本机保留授权和待传内容，修改只保存在本机。恢复时先核对云端。其他设备可继续同步。</p>
+                    ${review}${recovery}
+                    ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
+                    <div class="ui-dialog-actions sync-actions">
+                        <button type="button" class="btn" id="syncStop" ${this.syncBusy ? 'disabled' : ''}>停止同步</button>
+                        <button type="button" class="btn btn-primary" id="syncResume" ${this.syncBusy ? 'disabled' : ''}>恢复同步</button>
+                    </div>`;
+                return;
+            }
             if (this.syncState === 'connected' && this.syncStatus === 'conflict' && this.syncConflict) {
                 // 冲突态：两个候选都还在，选之前可以先导出。
                 const conflict = this.syncConflict;
-                const oldRecovery = this.syncRecovery
-                    ? `<p class="sync-note">现有恢复副本：${this.syncRecovery.direction === 'cloud' ? '云端' : '本机'} · ${this.esc(this.syncRelTime(this.syncRecovery.savedAt))} <button type="button" class="sync-link" id="syncRecoveryExport">先导出</button></p>`
-                    : '';
+                const sides = ['local', 'cloud'].map(side => {
+                    const label = side === 'local' ? '本机' : '云端';
+                    return `<p class="sync-note">${label} · ${this.esc(this.navigationCounts(conflict[side].config))}<br>
+                        <button class="sync-link" type="button" data-sync-side="${side}">导出${label}配置</button>
+                        <button class="sync-link" type="button" data-sync-side="${side}" data-copy="true">复制${label}配置</button></p>`;
+                }).join('');
                 const differences = this.syncDiffSummary(conflict.local.config, conflict.cloud.config);
                 body.innerHTML = `
                     <p class="sync-state">${this.esc(SYNC_STATUS_TEXT.conflict)}</p>
-                    <p class="sync-note">本机与云端不一致 · 最近更新 ${this.esc(conflict.updatedAt ? this.syncRelTime(conflict.updatedAt) : '—')} · 本机有一份未上传的修改</p>
+                    <p class="sync-note">${review ? '请核对本机与云端配置' : '本机与云端不一致'} · 最近更新 ${this.esc(conflict.updatedAt ? this.syncRelTime(conflict.updatedAt) : '—')} · 本机有一份未上传的修改</p>
                     <p class="sync-hint">两份都完整保留，选择其中一份覆盖另一份。选之前可以先导出。</p>
                     <ul class="sync-diff-list">${differences.map(item => `<li>${this.esc(item)}</li>`).join('')}</ul>
-                    ${oldRecovery}
+                    ${sides}
+                    ${review}${recovery}
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
-                        <button type="button" class="btn" id="syncConflictExport">导出两边</button>
+                        <button type="button" class="btn" id="syncConflictExport">导出两端核对文件（仅供比较）</button>
+                        <button type="button" class="btn" id="syncStop">停止同步</button>
                         <button type="button" class="btn" id="syncConflictCloud">采用云端并覆盖本机</button>
                         <button type="button" class="btn" id="syncConflictLocal">保留本机并覆盖云端</button>
                     </div>`;
@@ -1592,11 +2482,12 @@
                 body.innerHTML = `
                     <p class="sync-state">${this.esc(SYNC_STATUS_TEXT[this.syncConnection ? this.syncStatus : 'local'] || '已连接')}</p>
                     <p class="sync-note">云端空间 <code>${this.esc(String(space.spaceId || '').slice(0, 8))}</code> · 最近更新 ${this.esc(cloud.updatedAt ? this.syncRelTime(cloud.updatedAt) : '—')}</p>
-                    ${recovery}
+                    ${review}${recovery}
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
-                    <p class="sync-hint">其他设备用同一口令连接，本机修改自动同步。</p>
+                    ${review ? '' : '<p class="sync-hint">其他设备用同一口令连接，本机修改自动同步。</p>'}
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncStop" ${this.syncBusy ? 'disabled' : ''}>停止同步</button>
+                        <button type="button" class="btn" id="syncPause" ${this.syncBusy ? 'disabled' : ''}>暂停本机同步</button>
                         <button type="button" class="btn" id="syncNow" ${this.syncBusy ? 'disabled' : ''} aria-busy="${this.syncBusy ? 'true' : 'false'}">${this.syncBusy ? '<span class="sync-spinner" aria-hidden="true"></span>同步中…' : '立即同步'}</button>
                     </div>
                     <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices">撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；本机导航与云端内容都不动。</p>`;
@@ -1625,7 +2516,7 @@
             if (this.syncState === 'confirm_stop') {
                 body.innerHTML = `
                     <p class="sync-state">停止同步？</p>
-                    <p class="sync-note">本机导航会原样保留，只是不再与云端空间同步。云端空间与其他设备不受影响。</p>
+                    <p class="sync-note">本机导航会原样保留。停止将移除本机连接，重新连接需要口令。离线时无法确认服务端撤销结果。云端空间与其他设备不受影响。</p>
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncStopBack">返回</button>
                         <button type="button" class="btn btn-primary" id="syncStopConfirm" ${this.syncBusy ? 'disabled' : ''}>${this.syncBusy ? '停止中…' : '确认停止同步'}</button>
@@ -1660,22 +2551,33 @@
                         <button type="button" class="btn" id="syncBack">返回</button>
                         <button type="button" class="btn" id="syncCompare" ${this.syncBusy ? 'disabled' : ''}>比较并连接</button>
                     </div>
-                    <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices">撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；云端内容不动。</p>`;
+                    <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices" ${this.syncBusy ? 'disabled' : ''}>撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；云端内容不动。</p>`;
                 return;
             }
-            if (this.syncState === 'confirm_reset') {
+            if (this.syncResetAttempt?.cancelled) {
+                body.innerHTML = `<p class="sync-state">仅保存在本机</p>
+                    <p class="sync-error" role="alert">${this.esc(this.syncError || '正在断开本机授权')}</p>
+                    <button type="button" class="btn" id="syncResetLocal" ${this.syncBusy ? 'disabled' : ''}>重试本机断开</button>`;
+                return;
+            }
+            if (this.syncState === 'confirm_reset' || (this.syncState === 'error' && this.syncResetOperationId)) {
                 // 撤销入口的确认态。**必须有自己的文案**：这里重新输入口令是**有用的**
                 // （它定位空间、证明你是持有人），与「停止同步」「空间已停用」那两屏
                 // 的告知正好相反——所以绝不能让这一屏落到别的确认态上。
                 body.innerHTML = `
-                    <p class="sync-state">撤销全部旧设备？</p>
-                    <p class="sync-note">其他设备会立刻停止同步，需要重新输入口令才能再连。本机导航与云端内容都不动。</p>
+                    <p class="sync-state">${this.syncResetAttempt?.material ? '核对新设备授权' : '撤销全部旧设备？'}</p>
+                    <p class="sync-note">${this.syncResetAttempt?.material
+                        ? '重试仅核对新授权并保存到本机。关闭后放弃本次授权，仅保留本机导航。'
+                        : '其他设备会立刻停止同步，需要重新输入口令才能再连。本机导航与云端内容都不动。'}</p>
                     <label class="ui-dialog-field"><span>重新输入口令</span><input id="syncResetPassphrase" type="password" autocomplete="current-password" spellcheck="false" placeholder="用于确认这是你的空间"></label>
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
-                        <button type="button" class="btn" id="syncResetBack">返回</button>
-                        <button type="button" class="btn btn-danger" id="syncResetConfirm" ${this.syncBusy ? 'disabled' : ''}>${this.syncBusy ? '撤销中…' : '确认撤销全部旧设备'}</button>
+                        ${this.syncResetAttempt?.material
+                            ? '<button type="button" class="btn" id="syncResetLocal">仅保存在本机</button>'
+                            : '<button type="button" class="btn" id="syncResetBack">返回</button>'}
+                        <button type="button" class="btn btn-danger" id="syncResetConfirm" ${this.syncBusy ? 'disabled' : ''}>${this.syncResetAttempt?.material ? '核对并保存新授权' : this.syncBusy ? '撤销中…' : '确认撤销全部旧设备'}</button>
                     </div>`;
+                if (replacingFocus && !this.syncBusy) dialog.querySelector('#syncResetPassphrase')?.focus();
                 return;
             }
             // disconnected / checking：口令与确认输入。
@@ -1691,18 +2593,78 @@
                 </div>`;
         }
 
+        hasOrphanPending() {
+            // 已签发重置授权时内存可能暂时断开，旧记录仍由原连接的重置流程持有。
+            return !this.syncConnection && !!this.syncPending && !this.syncResetAttempt?.owner?.spaceId;
+        }
+
+        needsNavigationRecovery() {
+            return this.orphanDiscarded === true && this.localRevision === 0 && !this.syncConnection && !this.syncPending;
+        }
+
+        async retryNavigationRecovery() {
+            if (this.storagePaused || this.localPending) return;
+            const dialog = this.syncDialogEl;
+            const saved = await this.saveLocalNavigation();
+            if (this.storagePaused || this.syncDialogEl !== dialog) return;
+            if (!saved) return this.reportLocalSyncError(this.localError || '本机导航保存失败，请导出后重试。');
+            const notice = dialog.querySelector('#syncLocalNotice');
+            if (notice) notice.hidden = true;
+            this.showToast('本机导航已保存，可继续连接。');
+        }
+
+        async discardOrphanPending() {
+            if (!this.syncDialogEl || this.storagePaused || this.syncBusy || !this.hasOrphanPending()) return;
+            const pending = this.syncPending, dialog = this.syncDialogEl;
+            const current = () => !this.storagePaused && dialog === this.syncDialogEl &&
+                !this.syncConnection && pending === this.syncPending;
+            if (!await this.confirmAction('历史任务可能是唯一副本，请先导出。放弃后无法找回，本机导航与云端保持原样。',
+                '放弃历史任务？', true, '确认放弃') || !current()) return;
+            try {
+                await this.persistSyncRecord({
+                    guard: { localRevision: this.localRevision, discardPendingId: pending.operationId, isCurrent: current },
+                    pending: null, claim: null
+                });
+                if (this.storagePaused) return;
+                this.orphanDiscarded = this.localRevision === 0;
+                this.syncProof = null;
+                this.setSyncState('disconnected');
+                this.notifySyncPeers('stopped');
+            } catch (error) {
+                if (current()) this.showToast('历史任务未能移除，请重新核对。' + error.message, 'error');
+            }
+        }
+
+        releaseSyncCreation(join) {
+            if (join.cancelled || this.syncJoinAttempt !== join) return false;
+            this.syncJoinAttempt = this.syncProof = null;
+            this.syncBusy = false;
+            return true;
+        }
+
+        beginSyncJoin() {
+            const join = this.syncJoinAttempt = { owner: this.syncContextSnapshot() };
+            const current = () => !this.storagePaused && this.syncJoinAttempt === join && !join.cancelled;
+            this.syncBusy = true;
+            return { join, current };
+        }
+
         /** 「检查并连接」：先本地校验，再问服务端这个口令有没有空间。 */
         async submitSyncPassphrase() {
+            if (this.storagePaused || this.hasOrphanPending()) return;
             const passphrase = $('#syncPassphrase') ? $('#syncPassphrase').value : '';
             const confirm = $('#syncPassphraseConfirm') ? $('#syncPassphraseConfirm').value : '';
             const verdict = this.validateSyncPassphrase(passphrase);
             if (!verdict.ok) { this.setSyncState('disconnected', verdict.reason); return; }
             if (passphrase !== confirm) { this.setSyncState('disconnected', '两次输入的口令不一致'); return; }
-            this.syncBusy = true;
+            if (this.syncBusy) return;
+            const { join, current } = this.beginSyncJoin();
             this.setSyncState('checking');
             try {
                 const proof = await this.deriveSyncProof(passphrase);
-                const result = await API.post('/api/sync/space/check', { proof });
+                if (!current()) return;
+                const result = await API.post('/api/sync/space/check', { proof, includeResetTarget: true });
+                if (!current()) return;
                 // 服务端随检查一起回邀请策略：旧服务端没有这个字段，按「需要邀请码」处理。
                 this.syncInviteRequired = result.inviteRequired !== false;
                 if (result.exists) {
@@ -1716,17 +2678,42 @@
                     this.setSyncState('not_found');
                 }
             } catch (error) {
+                if (!current()) return;
                 this.syncBusy = false;
                 this.setSyncState('disconnected', '检查失败：' + error.message);
+            } finally {
+                if (this.syncJoinAttempt === join && !join.cancelled) this.syncJoinAttempt = null;
             }
         }
 
+        reportLocalSyncError(message) {
+            const notice = this.syncDialogEl?.querySelector('#syncLocalNotice');
+            if (notice) {
+                notice.textContent = message;
+                notice.hidden = false;
+            }
+            this.showToast(message, 'error', 8000);
+        }
+
+        canIssueSyncAuthorization() {
+            if (this.storagePaused) return false;
+            if (this.localRevision === 0 || this.localUnavailable || this.localPending || this.localError) {
+                this.reportLocalSyncError('请先保存本机导航，再重试同步。保存失败时可先导出导航。');
+                return false;
+            }
+            return true;
+        }
+
         async createSyncSpace() {
+            if (this.hasOrphanPending() || !this.canIssueSyncAuthorization()) return;
             const inviteCode = $('#syncInvite') ? $('#syncInvite').value.trim() : '';
             // 只有开启邀请功能时才要求邀请码；关闭后服务端忽略这个字段，
             // 这里也就不把空串发上去。
             if (this.syncInviteRequired && !inviteCode) { this.setSyncState('not_found', '请输入邀请码'); return; }
-            this.syncBusy = true;
+            if (this.syncBusy) return;
+            const { join, current } = this.beginSyncJoin();
+            // 创建请求、回执复核和授权落盘共享归属，由创建流程按实例释放。
+            join.reviewingCreation = true;
             this.setSyncState('not_found');
             try {
                 const body = {
@@ -1737,28 +2724,64 @@
                 };
                 if (inviteCode) body.inviteCode = inviteCode;
                 const result = await API.post('/api/sync/space/create', body);
-                await this.finishSyncConnection(result, 'local');
-            } catch (error) {
-                // 邀请码已被用掉 / 空间已被别人建出来：回到「已存在」让用户重新选。
-                this.syncBusy = false;
-                if (error.status === 409 || (error.status === 403 && /invite_used|space_exists/.test(error.code || ''))) {
-                    const refreshed = await this.syncCheckQuiet();
-                    if (refreshed && refreshed.exists) { this.syncSpaceInfo = refreshed; this.setSyncState('exists', '该口令已经建好空间了，请选择方向'); return; }
+                if (!current()) return;
+                // 同口令删除后重建会推进授权代次。
+                const { deviceToken, spaceId, revision, generation } = result;
+                if (result.success !== true || Object.hasOwn(result, 'error') ||
+                    typeof deviceToken !== 'string' || !deviceToken.trim() ||
+                    typeof spaceId !== 'string' || !spaceId.trim() ||
+                    !Number.isSafeInteger(revision) || revision < 1 ||
+                    !Number.isSafeInteger(generation) || generation < 1) {
+                    throw new Error('创建回执不完整');
                 }
-                // ⚠️ 额度/暂停类 503（`space_limit`/`storage_limit`/`create_paused`）：
-                // **不回查 `check`、不重发创建**。回查会让用户以为「空间也许建出来了」，
-                // 而重发只会再撞同一个 503；设计明确禁止「借拒绝创建触发错误重建」。
-                // 只把服务端那句话原样转述，用户知道是「等一会儿 / 找管理员」。
-                if (error.status === 503) {
+                // 创建正文只对应初版。重放回执携带当前修订，读取时还可能再次推进。
+                let cloud;
+                if (revision === 1) {
+                    cloud = { config: body.config, modules: body.modules, revision, generation, updatedAt: result.updatedAt };
+                } else {
+                    try {
+                        cloud = await API.get('/api/sync/config', { token: deviceToken });
+                        if (!current()) return;
+                        this.validateSyncCloud(cloud, result, revision);
+                    } catch {
+                        // 创建已获回执。导航校验的本地 400 也应回到原口令核对流程。
+                        throw new Error('创建后读取未确认');
+                    }
+                }
+                await this.finishSyncConnection({ ...result, revision: cloud.revision, cloud }, 'compare', join);
+            } catch (error) {
+                if (!current()) return;
+                // 复核期间继续占用创建操作。明确的邀请码拒绝仍可更正。
+                const conflict = error.status === 409 || (error.status === 403 && error.code === 'space_exists');
+                const inviteUsed = error.status === 403 && error.code === 'invite_used';
+                const refreshed = conflict || inviteUsed ? await this.syncCheckQuiet() : null;
+                if (!current()) return;
+                this.syncBusy = false;
+                if (refreshed?.exists) {
+                    this.syncSpaceInfo = refreshed;
+                    this.setSyncState('exists', '该口令已经建好空间了，请选择方向');
+                    return;
+                }
+                // 只有明确的容量或治理拒绝能确认本次没有创建空间。
+                const rejected = ['create_paused', 'sync_paused', 'space_limit', 'storage_limit', 'space_quota_exceeded'];
+                if (error.status === 503 && rejected.includes(error.code)) {
                     this.setSyncState('not_found', error.message);
                     return;
                 }
+                if (!error.status || error.status >= 500 || (conflict && !refreshed)) {
+                    this.syncProof = null;
+                    this.setSyncState('disconnected', '创建结果未确认，请重新输入原口令检查空间。');
+                    return;
+                }
                 this.setSyncState('not_found', '创建失败：' + error.message);
+            } finally {
+                if (this.syncJoinAttempt === join && !join.cancelled) this.syncJoinAttempt = null;
             }
         }
 
         async syncCheckQuiet() {
-            try { return await API.post('/api/sync/space/check', { proof: this.syncProof }); }
+            if (this.storagePaused) return;
+            try { return await API.post('/api/sync/space/check', { proof: this.syncProof, includeResetTarget: true }); }
             catch { return null; }
         }
 
@@ -1767,19 +2790,27 @@
          * 两个方向都先把**被替换的那份**写进 recovery，再动另一侧。
          */
         async connectSyncSpace(direction) {
-            this.syncBusy = true;
+            if (this.hasOrphanPending() || !this.canIssueSyncAuthorization()) return;
+            if (this.syncBusy) return;
+            const { join, current } = this.beginSyncJoin();
             this.setSyncState('exists');
             try {
                 const connection = await API.post('/api/sync/space/connect', { proof: this.syncProof, operationId: crypto.randomUUID() });
+                if (!current()) return;
                 const cloud = await API.get('/api/sync/config', { token: connection.deviceToken });
-                await this.finishSyncConnection({ ...connection, cloud }, direction);
+                if (!current()) return;
+                await this.finishSyncConnection({ ...connection, cloud }, direction, join);
             } catch (error) {
+                if (!current()) return;
                 this.syncBusy = false;
                 if (error.status === 409 || error.status === 404) {
                     const refreshed = await this.syncCheckQuiet();
+                    if (!current()) return;
                     if (refreshed) { this.syncSpaceInfo = refreshed; this.setSyncState(refreshed.exists ? 'exists' : 'not_found', '云端状态已变化，请重新选择'); return; }
                 }
                 this.setSyncState('exists', '连接失败：' + error.message);
+            } finally {
+                if (this.syncJoinAttempt === join && !join.cancelled) this.syncJoinAttempt = null;
             }
         }
 
@@ -1800,36 +2831,59 @@
                 const added = [...bm.keys()].filter(id => !am.has(id)).length;
                 const removed = [...am.keys()].filter(id => !bm.has(id)).length;
                 const changed = [...am.keys()].filter(id => bm.has(id) && fields.some(key => JSON.stringify(am.get(id)?.[key]) !== JSON.stringify(bm.get(id)?.[key]))).length;
-                const common = new Set([...am.keys()].filter(id => bm.has(id)));
+                const common = new Set([...am.keys()].filter(id => bm.has(id) && am.get(id).groupId === bm.get(id).groupId));
+                const moved = am.size - removed - common.size;
                 const leftOrder = a.map(item => item.id).filter(id => common.has(id));
                 const rightOrder = b.map(item => item.id).filter(id => common.has(id));
                 const orderChanged = leftOrder.some((id, index) => id !== rightOrder[index]);
-                if (added || removed || changed || orderChanged) rows.push(`${label}：新增 ${added}，移除 ${removed}，内容不同 ${changed}${orderChanged ? '，共有项顺序不同' : ''}`);
+                if (added || removed || changed || moved || orderChanged) rows.push(`${label}：新增 ${added}，移除 ${removed}，内容不同 ${changed}${moved ? '，跨类移动 ' + moved : ''}${orderChanged ? '，共有项顺序不同' : ''}`);
             };
             compare('搜索引擎', local?.searchEngines, cloud?.searchEngines, ['name', 'url']);
             compare('分类', local?.categories, cloud?.categories, ['name']);
-            const cloudCategories = new Map((cloud?.categories || []).map(category => [category.id, category]));
-            for (const category of local?.categories || []) {
-                const counterpart = cloudCategories.get(category.id);
-                if (counterpart) compare(`书签（${category.name}）`, category.bookmarks, counterpart.bookmarks, ['title', 'url', 'iconUrl']);
-            }
+            // 分类排序单独统计，书签只比较仍在同一分类的共有项顺序。
+            const bookmarks = categories => [...(categories || [])]
+                .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+                .flatMap(group => (group.bookmarks || []).map(item => ({ ...item, groupId: group.id })));
+            compare('书签', bookmarks(local?.categories), bookmarks(cloud?.categories), ['title', 'url', 'iconUrl']);
             return rows.length ? rows : ['两侧数据没有内容差异'];
         }
 
-        /**
-         * 收尾：先落盘，再采用内容，最后才说「已连接」。
-         *
-         * 顺序是有意的，三条都在验收里：
-         *   · 落盘失败 → 不显示已连接（persistSyncConnection 抛错就到此为止）；
-         *   · recovery 在改内容**之前**写，否则「替换前的副本」存的是替换后的；
-         *   · 采用云端配置时先写本机 recovery 再覆盖 this.config。
-         */
-        async finishSyncConnection(material, direction) {
+        // 连接与代次一起落盘。已有空间先比较，重置设备还需用新授权重新读取正文。
+        async finishSyncConnection(material, direction, join = null) {
+            if (this.storagePaused || this.hasOrphanPending()) return;
+            const resetting = direction === 'reset';
+            const attempt = resetting ? this.syncResetAttempt : join;
+            const context = join?.owner || (resetting && this.syncContextSnapshot());
+            const held = () => context.spaceId ? this.syncContextHeld(context)
+                : !this.syncConnection && this.syncConnEpoch === context.conn && this.canRunOrdinarySync(true);
+            const active = () => !this.storagePaused && (!attempt || (attempt === (join ? this.syncJoinAttempt : this.syncResetAttempt) && !attempt.cancelled && held()));
+            if (resetting) {
+                const reader = new AbortController();
+                if (attempt) attempt.reader = reader;
+                const signal = reader.signal;
+                const cancelled = new Promise((_, reject) => {
+                    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                });
+                const timer = setTimeout(() => reader.abort(new Error('新授权读取超时')), 20000);
+                let cloud;
+                try {
+                    cloud = await Promise.race([API.get('/api/sync/config', { token: material.deviceToken, signal }), cancelled]);
+                } finally {
+                    clearTimeout(timer);
+                    if (attempt) attempt.reader = null;
+                }
+                if (!active() || signal.aborted) throw new Error('确认流程已关闭');
+                if (attempt && !attempt.valid()) throw new Error('重试已过期，请重新确认');
+                const target = context.spaceId || this.syncResetTarget?.spaceId;
+                if (!held() || material.spaceId !== target) throw new Error('设备授权已变化，请重新核对');
+                this.validateSyncCloud(cloud, material, material.revision);
+                material = { ...material, cloud, revision: cloud.revision };
+                direction = 'compare';
+            }
             const localConfig = window.NavigationSchema.publicConfig(structuredClone(this.config));
             const cloudContent = material.cloud;
-            const alreadyEqual = !!cloudContent
-                && JSON.stringify(localConfig) === JSON.stringify(window.NavigationSchema.publicConfig(structuredClone(cloudContent.config)))
-                && JSON.stringify(this.localModulePayload()) === JSON.stringify(cloudContent.modules || {});
+            const alreadyEqual = !!cloudContent && this.syncContentEqual(localConfig, cloudContent.config,
+                this.localModulePayload(), cloudContent.modules);
             if (alreadyEqual) direction = 'same';
             else if (direction === 'compare') direction = 'conflict';
             // 只有**替换**才有「替换前的副本」。新建空间时云端本来就没有内容，
@@ -1850,16 +2904,42 @@
                 connectedAt: Date.now()
             };
             if (direction === 'conflict') connection.comparison = cloudContent;
+            const adoption = direction === 'cloud' ? {
+                guard: { ...this.syncConnection, localRevision: this.localRevision },
+                adopt: cloudContent.config, pending: null, claim: null
+            } : null;
+            const equalKey = adoption ? this.syncPayloadKey({ config: cloudContent.config, modules: cloudContent.modules })
+                : direction === 'same' ? this.syncPayloadKey() : null;
             try {
                 // ⚠️ 连接代次的递增必须和「写入连接」在**同一次**落盘里（与 clearSyncConnection
                 // 同一个规矩）。只在内存里 +1 的话，记录里的代次还是旧值，而之后每一次
                 // `persistSyncRecord` 都会拿「内存的新代次」去比「记录里的旧代次」——
                 // 于是连接明明建好了，紧接着的上传/指纹落盘全被事务拒掉，
                 // 症状是刚连上就显示「同步失败」（真实浏览器验收抓到过）。
-                await this.persistSyncConnection({ connection, recovery, connEpoch: (this.syncConnEpoch || 0) + 1 });
+                const patch = {
+                    ...adoption, connection, recovery, connEpoch: (this.syncConnEpoch || 0) + 1,
+                    ...(equalKey ? { uploadedPayloadKey: equalKey } : {}),
+                    ...(resetting ? { pending: null, claim: null, uploadedPayloadKey: equalKey, lastSuccessAt: equalKey ? Date.now() : null } : {})
+                };
+                if (attempt) {
+                    patch.guard = { ...attempt.owner, localRevision: this.localRevision, isCurrent: active };
+                    attempt.saving = Promise.resolve().then(() => this.persistSyncConnection(patch, { defer: true }));
+                }
+                const saved = await (attempt ? attempt.saving : this.persistSyncConnection(patch));
+                if (!active()) return;
+                if (attempt) {
+                    this.syncConnEpoch = saved.connEpoch;
+                    this.applySyncRecord(saved);
+                }
+                if (join) join.saving = null;
+                if (adoption) this.adoptCloudConfig(cloudContent, saved.ordinary, true);
             } catch (error) {
-                this.syncBusy = false;
+                if (!active()) return;
+                if (attempt) attempt.saving = null;
+                if (join?.reviewingCreation) this.releaseSyncCreation(join);
+                else this.syncBusy = false;
                 this.syncConnection = null;
+                if (resetting) this.setSyncStatus('failed');
                 // 代次不匹配 = 另一个标签页刚刚停止/删除/重连了：不能把这一份凭据写回去，
                 // 也不能重试（重试就是在覆盖别人的状态），只能请用户重来一次。
                 this.setSyncState('error', error.code === 'epoch'
@@ -1868,22 +2948,21 @@
                 return;
             }
             this.syncConnection = connection;
+            this.syncDisconnectNotice = '';
+            this.syncConflict = null;
+            this.syncUploadedPayloadKey = equalKey;
+            if (resetting) this.syncResetAttempt = this.syncResetTarget = this.syncResetOperationId = null;
             let cloud = material.cloud || null;
             try {
                 if (direction === 'local') {
                     const written = await this.writeCloudConfig(material.deviceToken, connection.revision);
+                if (this.storagePaused) return;
                     connection.revision = written.revision;
                     await this.persistSyncConnection({ connection, recovery });
+                if (this.storagePaused) return;
                     // 上传成功后云端就是刚写下的这一版：把版本号与时间补上，
                     // 否则状态行会一直显示上传**前**的版本（或一个空的「—」）。
                     cloud = { revision: written.revision, updatedAt: Date.now() };
-                } else if (direction === 'reset' || direction === 'same' || direction === 'conflict') {
-                    // 「撤销全部旧设备并重新连接」：只换了本机凭据，**两侧内容都没动**，
-                    // 所以既不上传、也不采用——内容协调交给随后的那次拉取（不同就摆候选）。
-                    // 这里若落进下面那个 else，会拿一个不存在的云端内容去采用。
-                    cloud = material.cloud || { revision: connection.revision, updatedAt: Date.now() };
-                } else {
-                    await this.adoptCloudConfig(material.cloud);
                 }
             } catch (error) {
                 // 凭据已经落盘（连接算建立了），失败的是这一方向的内容替换。
@@ -1898,33 +2977,43 @@
             this.syncProof = null;
             this.syncCloud = cloud;
             this.setSyncState('connected');
-            // 代次已经在上面那次事务里 +1 了（不要在这里再动内存：只动内存不落盘
-            // 就是上面注释里那个 bug）。状态按「盘上还有没有待上传」给——连接那一刻
-            // 内容已经对齐，通常是已同步。
             this.syncBackoffMs = 0;
-            // ⚠️ 指纹要在**内容定下来之后**才落盘（采用方向会替换本机内容）：
-            // 只在内存里设的话，连接后一刷新，loadSyncState 会读到「没上传过的
-            // 指纹」而把同一份内容再传一次（云端 revision 白 +1）。
-            if (direction === 'conflict') {
+            // 保存授权期间仍可能发生本机编辑。新输入须与刚读取的云端正文重新比较。
+            const editedDuringConnect = (resetting || join) && equalKey && this.syncPayloadKey() !== equalKey;
+            if (direction === 'conflict' || editedDuringConnect) {
                 this.syncConflict = {
-                    local: { config: localConfig, modules: this.localModulePayload() },
+                    local: { config: window.NavigationSchema.publicConfig(structuredClone(this.config)), modules: this.localModulePayload() },
                     cloud: { config: cloudContent.config, modules: cloudContent.modules || {} },
                     baseRevision: cloudContent.revision,
                     updatedAt: cloudContent.updatedAt
                 };
                 this.setSyncStatus('conflict');
-                this.syncError = '';
+                if (editedDuringConnect) {
+                    this.syncUploadedPayloadKey = null;
+                    try {
+                        await this.persistSyncRecord({
+                            connection: { ...connection, comparison: cloudContent },
+                            uploadedPayloadKey: null, lastSuccessAt: null
+                        });
+                    } catch (error) {
+                        this.syncError = '比较状态未保存，请保留两端副本并重新核对：' + error.message;
+                        this.renderSyncDialog();
+                    }
+                }
                 this.notifySyncPeers('changed');
                 this.startSyncPolling();
                 return;
             }
-            this.syncUploadedPayloadKey = this.syncPayloadKey();
-            await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey });
+            if (!equalKey) {
+                this.syncUploadedPayloadKey = this.syncPayloadKey();
+                await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey });
+            }
+            if (this.storagePaused) return;
             this.setSyncStatus('synced');
             this.notifySyncPeers('changed');
             this.startSyncPolling();
             this.showToast(direction === 'cloud' ? '已连接，已采用云端配置'
-                : direction === 'reset' ? '已用新凭据继续同步'
+                : resetting ? '已撤销全部旧设备，两侧内容一致，本机已重新连接'
                     : direction === 'same' ? '两侧内容一致，已连接同步'
                         : '已连接，已上传本机配置');
         }
@@ -1939,6 +3028,7 @@
         }
 
         async writeCloudConfig(token, revision) {
+            if (this.storagePaused) throw new Error('存储版本已变化，已暂停同步');
             return API.post('/api/sync/config', {
                 revision,
                 operationId: crypto.randomUUID(),
@@ -1947,28 +3037,44 @@
             }, { token });
         }
 
-        async adoptCloudConfig(cloud) {
-            if (!cloud || !cloud.config) return;
-            window.NavigationSchema.normalizeLegacy(cloud.config);
-            window.NavigationSchema.validate(cloud.config);
-            if (await this.saveLocalNavigation(cloud.config) === false) throw new Error('本机导航未保存，已取消采用云端配置');
+        protectLateLocalEdit() {
+            if (this.localPending) return;
+            this.localError ||= '本机有新输入尚未保存，请先保存或导出';
+            this.setLocalStatus(this.localError, true);
+        }
+
+        adoptCloudConfig(cloud, ordinary, unchanged) {
+            this.localRevision = ordinary.revision;
+            this.localSaved = structuredClone(ordinary.config);
+            this.updateLocalBackup(ordinary);
+            this.localChannel?.postMessage(ordinary.revision);
+            if (!unchanged) {
+                return this.protectLateLocalEdit();
+            }
             this.config = structuredClone(cloud.config);
-            // 模块偏好走与「本机模块开关」同一条写路径（队列 + 白名单 + 乐观并发），
-            // 不另开一条：两条写同一份记录必然漂移。
             this.applyTheme();
             this.render();
             if (this.editLayout) this.renderLocalSettings();
         }
 
-        exportSyncRecovery() {
-            if (!this.syncRecovery) return;
-            const payload = { schemaVersion: 1, direction: this.syncRecovery.direction, savedAt: this.syncRecovery.savedAt, config: this.syncRecovery.config, modules: this.syncRecovery.modules };
-            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = 'pabu-sync-recovery.json';
-            link.click();
-            URL.revokeObjectURL(link.href);
+        exportSyncRecovery(point = this.syncRecovery) {
+            if (!point) return;
+            const payload = { schemaVersion: 1, direction: point.direction, savedAt: point.savedAt,
+                config: window.NavigationSchema.publicConfig(point.config), modules: point.modules };
+            this.downloadNavigation(JSON.stringify(payload), 'application/json', 'pabu-sync-' + point.direction + '-recovery.json');
+        }
+
+        async exportSyncSide(side, copy) {
+            const source = side === 'pending' && this.pendingNeedsReview() ? this.syncPending.content
+                : ['local', 'cloud'].includes(side) && this.syncConflict?.[side];
+            if (!source) return;
+            const config = window.NavigationSchema.publicConfig(source.config);
+            const text = JSON.stringify({ schemaVersion: 1, config });
+            if (!copy) return this.downloadNavigation(text, 'application/json', 'pabu-' + side + '.json');
+            try {
+                await navigator.clipboard.writeText(text);
+                this.showToast('已复制' + (side === 'local' ? '本机' : '云端') + '配置');
+            } catch { this.showToast('无法访问剪贴板，请使用导出', 'error'); }
         }
 
         /** 只挂页脚入口。对话框本体是临开临建的，监听器在那时挂（见 openSyncDialog）。 */
@@ -1988,8 +3094,8 @@
         //      返回原结果，不重复写）。
         //   2. **单飞**：本标签页一次只有一个上传在途，跨标签页靠记录里的 claim。
         //      在途期间的新改动只置一个「还有下一轮」，绝不开第二条连接。
-        //   3. **迟到不覆盖**：每个在飞的读/写都记下发起时的「连接代次 + 本地修订」，
-        //      回来时任何一个变了就整份丢弃——不采用、不清 pending、不改状态。
+        //   3. 连接归属变化时丢弃旧响应。同一连接按实际上传内容确认基线，
+        //      上传期间的新编辑由下一轮补传，采用云端前再次核对本机记录和输入。
         //   4. **只有真成功才显示已同步**：服务端确认 **且** 此后没有新的本地修改。
 
         /**
@@ -2008,11 +3114,13 @@
          * （它确实在等防抖/在途），离线才是「离线，待同步」。
          */
         syncSettledStatus() {
+            if (this.localError || this.localPending || this.localSettingsChanged()) return 'pending';
             if (this.syncUploadedPayloadKey === this.syncPayloadKey()) return 'synced';
             return navigator.onLine === false ? 'pending' : 'syncing';
         }
 
         setSyncStatus(status) {
+            if (status === 'synced' && this.localSettingsChanged()) status = 'pending';
             // ⚠️ 所有的状态变更都走这里（别处直接赋值 this.syncStatus 会绕过
             // markSyncEntry，症状是页脚停在「同步中」而对话框已经显示「已同步」）。
             if (this.syncStatus === status) { this.markSyncEntry(); return; }
@@ -2023,10 +3131,8 @@
 
         /** 本地持久化成功后**唯一**的同步触发点。 */
         markSyncDirty() {
-            // 采用云端配置时也会走 saveLocalNavigation，那不是「本地新改动」——
-            // 不挡掉就会「刚采用云端 → 立刻把同一份内容再传回去」，白跑一趟
-            // 还可能跟别的设备抢 revision。判据是这次保存的**来源**。
-            if (this.syncAdopting) return;
+            // 采用云端由同步事务同时提交导航和基线。这里仅调度个人编辑。
+            if (this.syncAdopting || this.pendingNeedsReview()) return;
             if (!this.syncConnection || !this.canRunOrdinarySync() || this.localUnavailable) return;
             if (this.syncStatus === 'conflict') return;   // 冲突未决时不动，等用户选
             if (this.syncHalted) return;   // 空间已停用
@@ -2042,8 +3148,9 @@
          * 都拿不到东西；只有上限的话，每 2 秒都会发一次。
          */
         scheduleSyncUpload() {
+            if (this.syncResumeCheck && this.syncContextHeld(this.syncResumeCheck)) return;
             if (!this.syncConnection || !this.canRunOrdinarySync() || this.syncStatus === 'conflict') return;
-            if (this.syncHalted) return;
+            if (this.pendingNeedsReview() || this.syncHalted || this.syncQuotaBlocked()) return;
             clearTimeout(this.syncDebounceTimer);
             this.syncDebounceTimer = setTimeout(() => this.startSyncUpload(), SYNC_DEBOUNCE_MS);
             // ⚠️ 上限只在**本批第一次脏**时起算：已经排着就不再重置，
@@ -2075,9 +3182,9 @@
             return wait;
         }
 
-        syncPayload() {
+        syncPayload(config = this.config) {
             return {
-                config: window.NavigationSchema.publicConfig(structuredClone(this.config)),
+                config: window.NavigationSchema.publicConfig(structuredClone(config)),
                 modules: this.localModulePayload()
             };
         }
@@ -2092,8 +3199,8 @@
          * 用 FNV-1a（32 位）够用：它只决定**状态显示**，服务端的 revision 才是真相；
          * 真撞了也只是显示成「已同步」而实际还没传，而下一轮仍会传。
          */
-        syncPayloadKey() {
-            const text = JSON.stringify(this.syncPayload());
+        syncPayloadKey(payload) {
+            const text = JSON.stringify(payload || this.syncPayload());
             let hash = 0x811c9dc5;
             for (let i = 0; i < text.length; i++) {
                 hash ^= text.charCodeAt(i);
@@ -2103,9 +3210,17 @@
         }
 
         /** 内容相等：整份比较，不做逐字段合并（设计明确要求整份选择）。 */
-        syncContentEqual(a, b) {
-            return !!a && !!b
-                && JSON.stringify(window.NavigationSchema.publicConfig(structuredClone(a))) === JSON.stringify(window.NavigationSchema.publicConfig(structuredClone(b)));
+        syncContentEqual(a, b, leftModules, rightModules) {
+            if (!a || !b) return false;
+            // 对象键顺序独立于内容。数组顺序、磁盘指纹及待发请求原文保持原样。
+            const ordered = (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
+            const canonical = (source, modules) => {
+                const config = window.NavigationSchema.publicConfig(structuredClone(source));
+                window.NavigationSchema.normalizeLegacy?.(config);
+                return JSON.stringify([config, modules || {}], ordered);
+            };
+            return canonical(a, leftModules) === canonical(b, rightModules);
         }
 
         /**
@@ -2115,51 +3230,115 @@
          * 直接调 `localStore.writeSync`，只有「推进代次的那些操作」才用
          * `writeSyncWithEpochRetry`（它知道自己在换代次）。
          */
-        async persistSyncRecord(patch) {
-            if (!this.localStore) throw new Error('本地存储不可用');
-            const record = await this.localStore.writeSync(patch, this.syncRecordRevision, this.syncConnEpoch || 0);
-            this.syncRecordRevision = record.revision;
+        async persistSyncRecord(patch, options = {}) {
+            if (this.storagePaused || !this.localStore) throw new Error('本地存储不可用');
+            // 补偿断开针对已提交但尚未接入的授权，必须使用那次提交返回的修订和代次。
+            const saved = options.compensate;
+            const record = saved
+                ? await this.localStore.writeSync(patch, saved.revision, saved.connEpoch)
+                : await this.localStore.writeSync(patch, this.syncRecordRevision, this.syncConnEpoch || 0);
+            if (this.storagePaused || options.defer || (options.accept && !options.accept())) return record;
             this.syncConnEpoch = record.connEpoch;
+            this.applySyncRecord(record);
+            return record;
+        }
+
+        applySyncRecord(record) {
+            this.syncRecordRevision = record.revision;
             this.syncConnection = record.connection;
             this.syncRecovery = record.recovery;
+            this.syncOtherRecovery = record.otherRecovery || null;
             this.syncPending = record.pending;
             this.syncClaim = record.claim;
             this.syncLastSuccessAt = record.lastSuccessAt;
-            return record;
+        }
+
+        quotaRefused(pending) {
+            if (!pending) return false;
+            const refusal = this.syncQuotaRefusal;
+            return !!pending.quotaRejected || !!(refusal && refusal.operationId === pending.operationId &&
+                refusal.payloadKey === pending.payloadKey && refusal.conn === this.syncConnEpoch &&
+                refusal.spaceId === this.syncConnection?.spaceId && refusal.generation === this.syncConnection?.generation);
+        }
+
+        async saveQuotaRefusal() {
+            const pending = this.syncPending;
+            if (!this.quotaRefused(pending) || pending.quotaRejected) return;
+            const context = this.syncContextSnapshot();
+            try {
+                await this.persistSyncRecord({ pending: { ...pending, quotaRejected: true } },
+                    { accept: () => this.syncContextHeld(context) });
+            } catch (error) {
+                if (this.syncContextHeld(context)) {
+                    this.setSyncStatus('failed');
+                    this.setSyncState('error', '云端超额，请精简内容。未能保存限额状态：' + error.message);
+                }
+            }
+        }
+
+        syncQuotaBlocked() {
+            const pending = this.syncPending;
+            if (!this.quotaRefused(pending) || JSON.stringify(pending.content) !== JSON.stringify(this.syncPayload())) return false;
+            this.setSyncStatus('failed');
+            return true;
+        }
+
+        // 只在创建新操作时记录归属。旧任务缺少证据时，禁止从现有授权补填。
+        pendingNeedsReview() {
+            if (!this.syncPending) return false;
+            const owner = this.syncPending.owner;
+            const connection = this.syncConnection;
+            return !owner || !connection || owner.spaceId !== connection.spaceId ||
+                owner.generation !== connection.generation || owner.deviceToken !== connection.deviceToken ||
+                owner.connEpoch !== (this.syncConnEpoch || 0);
+        }
+
+        syncTaskOwner() {
+            const { spaceId, generation, deviceToken } = this.syncConnection;
+            return { spaceId, generation, deviceToken, connEpoch: this.syncConnEpoch || 0 };
         }
 
         /** 盘上先有 pending 再发出去——这是「响应丢了也能重放」的全部含义。 */
         async ensureSyncPending() {
-            if (this.syncPending) return this.syncPending;
+            const prior = this.syncPending;
+            if (this.pendingNeedsReview() || this.syncQuotaBlocked()) return null;
+            // 核对结果只用于恢复后的首次入队。后续回执丢失仍按原操作重放。
+            const superseded = prior && this.resumePendingId === prior.operationId && prior.payloadKey !== this.syncPayloadKey();
+            // 恢复标记与任务选择在同一事务中结算。事务中止时，新页面仍需先读云端。
+            const { resumeReview, ...connection } = this.syncConnection;
+            const patch = resumeReview ? { connection } : {};
+            // 认领后其他标签仍可保存。清除恢复标识时同时核对普通导航修订和正文。
+            const guardFor = task => ({ ...this.syncContextSnapshot(), localRevision: this.localRevision, config: task.content.config });
+            if (prior && !superseded && !this.quotaRefused(prior)) {
+                if (patch.connection) await this.persistSyncRecord({ ...patch, guard: guardFor(prior) });
+                this.resumePendingId = null;
+                return prior;
+            }
             const pending = {
+                owner: this.syncTaskOwner(),
                 operationId: crypto.randomUUID(),
                 content: this.syncPayload(),
                 payloadKey: this.syncPayloadKey(),
-                baseRevision: this.syncCloud?.revision ?? this.syncConnection.revision,
+                baseRevision: prior?.baseRevision ?? this.syncConnection.revision,
                 createdAt: Date.now()
             };
-            const record = await this.persistSyncRecord({ pending });
+            const record = await this.persistSyncRecord({ ...patch, pending, guard: guardFor(pending) });
+            if (superseded && this.resumePendingId === prior.operationId) this.resumePendingId = null;
             return record.pending;
         }
 
-        /**
-         * 多标签页单飞：在**同一个事务**里写 pending + claim。
-         *
-         * 不用 `navigator.locks`：本仓库已经有一套「乐观 revision + BroadcastChannel」，
-         * 再加一把只有部分浏览器支持的锁，就会有两套协调机制，而两套必然漂移。
-         * `writeSync` 本身就是比较并设置（revision 不匹配就 conflict），所以
-         * 这里重读一次再决定就够了——读到别人的新鲜 claim 就不动手。
-         */
-        async acquireSyncClaim() {
+        // 认领只写 claim。先核对现有任务与原连接，再以事务版本约束认领和入队。
+        async acquireSyncClaim(context) {
+            context ||= this.syncContextSnapshot();
             for (let attempt = 0; attempt < 2; attempt++) {
-                let record;
-                try { record = await this.localStore.readSync(); }
-                catch (error) { throw new Error('未能读取本机同步状态：' + error.message); }
-                this.syncRecordRevision = record?.revision || 0;
-                // 代次也要读回内存：只跟修订号的话，代次落后时这条落盘永远被拒，
-                // 上传就卡在「失败 + 无限退避」，而恢复实际上依赖 BroadcastChannel 送达
-                // ——架构文档明说正确性不靠它。
-                this.syncConnEpoch = record?.connEpoch || 0;
+                const record = await this.localStore.readSync();
+                if (!this.syncContextHeld(context)) return false;
+                if (!record || !this.syncContextHeld(context, record) || record.revision !== this.syncRecordRevision ||
+                    JSON.stringify(record.pending || null) !== JSON.stringify(this.syncPending || null) ||
+                    record.connection.comparison || record.connection.revision !== this.syncConnection.revision) {
+                    await this.refreshSyncRecord();
+                    return false;
+                }
                 const claim = record?.claim;
                 // 别人的认领还没过期 → 先**问一声**它是不是还活着，别只看时间戳。
                 // 只看时间戳的话，关掉页面再重开（新标签页、新 id）会读到上一条
@@ -2171,7 +3350,8 @@
                     if (await this.syncClaimHeldElsewhere(claim.id)) return false;
                 }
                 try {
-                    const written = await this.persistSyncRecord({ pending: this.syncPending, claim: { id: this.syncTabId, at: Date.now() } });
+                    if (!this.syncContextHeld(context) || record.revision !== this.syncRecordRevision) return false;
+                    const written = await this.persistSyncRecord({ guard: { ...context, localRevision: this.localRevision }, claim: { id: this.syncTabId, at: Date.now() } });
                     return !!written.claim;
                 } catch (error) {
                     if (error.code !== 'conflict') throw error;   // 别的标签页刚改过 → 重读一次再判
@@ -2197,9 +3377,16 @@
             });
         }
 
-        async releaseSyncClaim() {
+        async releaseSyncClaim(context) {
             if (!this.syncClaim || this.syncClaim.id !== this.syncTabId) return;
-            try { await this.persistSyncRecord({ claim: null }); }
+            const revision = this.syncRecordRevision;
+            // 事务已提交时，新授权可能已在回调前接手认领。
+            try {
+                await this.persistSyncRecord({ claim: null }, {
+                    accept: () => this.syncUploadInFlight === context && this.syncContextHeld(context) &&
+                        this.syncRecordRevision === revision
+                });
+            }
             catch (error) { console.warn('释放上传认领失败:', error.message); }
         }
 
@@ -2207,66 +3394,81 @@
          * 一次上传。所有分支都在这里，别在别处再发 `/api/sync/config`。
          */
         async uploadOnce() {
+            if (this.syncResumeCheck && this.syncContextHeld(this.syncResumeCheck)) return;
+            if (!this.canRunOrdinarySync() || this.pendingNeedsReview()) return;
+            if (this.localPending || this.localError) return;
             if (!this.syncConnection || this.syncConnection.comparison || this.syncStatus === 'conflict') return;
             // 空间停用期间绝不发上传：它是真正发请求的那一处，排程那一层的挡板
             // 挡不住「停用开始时已经排好但还没跑」的那一轮。
             if (this.syncHalted) return;
             // 单飞：本标签页已经有一个在途 → 只记「还有下一轮」，绝不并行第二条。
-            if (this.syncUploadInFlight) { this.syncUploadAgain = true; return; }
-            this.syncUploadInFlight = true;
-            this.syncUploadAgain = false;
+            if (this.syncUploadInFlight && this.syncContextHeld(this.syncUploadInFlight)) { this.syncUploadAgain = true; return; }
+            if (this.syncQuotaBlocked()) return this.saveQuotaRefusal();
             const context = this.syncContextSnapshot();
-            const epoch = context.conn;
+            this.syncUploadInFlight = context;
+            this.syncUploadAgain = this.syncUploadSettled = false;
+            let submitted;
             try {
-                if (!await this.acquireSyncClaim()) { this.setSyncStatus('syncing'); return; }
+                if (!await this.acquireSyncClaim(context)) return;
+                if (!this.syncContextHeld(context) || this.localPending || this.localError) return;
                 const pending = await this.ensureSyncPending();
+                if (!pending) return;
                 if (Date.now() - pending.createdAt > SYNC_RECEIPT_WINDOW_MS) {
                     // 回执过期：同 ID 再发会被当成**新**操作（可能把旧内容写回去），
                     // 所以先读一次核对，不盲目重提（设计 §5）。
                     if (await this.reconcileAgedPending(pending)) return;
                 }
+                const disk = await this.localStore.readSync();
+                if (!this.syncContextHeld(context) || this.localPending || this.localError) return;
+                if (!disk || !this.syncContextHeld(context, disk) || disk.revision !== this.syncRecordRevision ||
+                    disk.claim?.id !== this.syncTabId || disk.connection.comparison ||
+                    JSON.stringify(disk.pending) !== JSON.stringify(pending)) {
+                    await this.refreshSyncRecord();
+                    return;
+                }
                 this.setSyncStatus('syncing');
+                submitted = pending;
                 const result = await API.post('/api/sync/config', {
                     revision: pending.baseRevision,
                     // 带上本机的连接代次：服务端在写事务里再比一次，不一致给
                     // 明确的 409 generation_mismatch，而不是笼统的 401。
-                    generation: this.syncConnection.generation,
+                    generation: context.generation,
                     operationId: pending.operationId,
                     config: pending.content.config,
                     modules: pending.content.modules
-                }, { token: this.syncConnection.deviceToken });
+                }, { token: context.deviceToken });
                 if (!this.syncContextHeld(context)) return;   // 连接或身份上下文换过：这份结果作废
+                // 幂等重放返回原提交修订，只有该任务的下一版才能解除待发状态。
+                if (result?.success !== true || result.error || !Number.isSafeInteger(result.revision) ||
+                    result.revision !== pending.baseRevision + 1 || !Number.isSafeInteger(result.generation) ||
+                    result.generation !== context.generation) {
+                    throw new Error('同步写入未确认');
+                }
                 await this.confirmSyncUpload(pending, result);
             } catch (error) {
                 if (!this.syncContextHeld(context)) return;
-                await this.handleSyncUploadFailure(error);
+                await this.handleSyncUploadFailure(error, submitted);
             } finally {
-                this.syncUploadInFlight = false;
-                // 连接或身份上下文换过（被清掉/重新连接/登录管理员）就**不要**再碰记录了：
-                // 此刻那条记录可能已经属于新的连接或另一个身份，写进去会把旧状态带回来。
-                if (this.syncContextHeld(context)) {
-                    await this.releaseSyncClaim();
-                    if (this.syncUploadSettled) {
+                // 释放认领也会等待事务。前后都须确认占用仍属于这一请求。
+                if (this.syncUploadInFlight === context && this.syncContextHeld(context)) {
+                    await this.releaseSyncClaim(context);
+                }
+                if (this.syncUploadInFlight === context) {
+                    this.syncUploadInFlight = false;
+                    if (this.syncContextHeld(context) && this.syncUploadAgain && this.syncStatus !== 'conflict') {
+                        this.syncUploadAgain = false;
+                        this.scheduleSyncUpload();
+                    }
+                    if (this.syncContextHeld(context) && this.syncUploadSettled) {
                         this.syncUploadSettled = false;
                         await this.syncPullCheck();
                     }
                 }
-                if (this.syncUploadAgain && this.syncStatus !== 'conflict') {
-                    this.syncUploadAgain = false;
-                    this.scheduleSyncUpload();
-                }
             }
         }
 
-        /**
-         * 成功收尾。
-         *
-         * ⚠️ 两件事分清楚：**确认的是「实际发出的那一版」**，不是「现在的本机」。
-         * 上传在途时用户可能又改了——那时 pending 不能清（清了新改动就永远不上传），
-         * 只把它的基线换成刚拿到的 revision，并在下一轮再传。
-         */
+        // 清除已确认的任务，落盘后再核对当前内容。后续编辑使用新基线和新操作标识。
         async confirmSyncUpload(pending, result) {
-            const settled = pending.payloadKey === this.syncPayloadKey();
             const connection = {
                 ...this.syncConnection,
                 revision: result.revision,
@@ -2286,9 +3488,10 @@
                 lastSuccessAt: Date.now()
             });
             // 这一次确认的是 pending.payloadKey 那一版；后来的改动还没上去。
+            if (this.storagePaused) return;
             this.syncUploadedPayloadKey = pending.payloadKey;
             this.syncBackoffMs = 0;
-            if (settled) {
+            if (pending.payloadKey === this.syncPayloadKey()) {
                 this.setSyncStatus('synced');
             } else {
                 this.setSyncStatus(navigator.onLine === false ? 'pending' : 'syncing');
@@ -2303,7 +3506,13 @@
             this.syncUploadSettled = true;
         }
 
-        async handleSyncUploadFailure(error) {
+        async handleSyncUploadFailure(error, submitted) {
+            if (error.code === 'stale') {
+                this.stopSyncTimers();
+                this.setSyncStatus('failed');
+                this.setSyncState('error', error.message);
+                return;
+            }
             // 终态错误（空间被删 / 设备被撤销 / 令牌过期 / 空间停用）先拦掉：
             // 它们不该退避重试，也不该塌成同一句「连接已失效」——用户看到的
             // 下一句话完全不同（要不要重新输口令、要不要等管理员）。
@@ -2332,13 +3541,25 @@
                 await this.clearSyncConnection('设备授权已变化，请重新输入口令');
                 return;
             }
-            if (error.status === 409) return this.handleSyncConflict();
+            if (error.status === 409) return this.handleSyncConflict(submitted);
             // 额度用尽（503 `space_quota_exceeded`）：**不排退避、不丢 pending、不清连接**。
             // 退避重试在这里是错的——额度不会自己变松，退避只会对同一个 503 反复敲；
             // 而丢掉 pending 就等于把用户还没传上去的修改扔了（那是最不该丢的东西）。
             // 正确做法：保留待上传内容与连接，**明确告诉用户「写满了，先精简内容」**，
             // 由用户精简之后的下一次本地改动（`markSyncDirty` → 直接排一次）自己重试。
             if (error.status === 503 && error.code === 'space_quota_exceeded') {
+                const pending = this.syncPending;
+                if (!submitted || JSON.stringify(submitted) !== JSON.stringify(pending)) return;
+                if (pending && !pending.quotaRejected) {
+                    const connection = this.syncConnection;
+                    this.syncQuotaRefusal = {
+                        operationId: pending.operationId, payloadKey: pending.payloadKey, conn: this.syncConnEpoch,
+                        spaceId: connection.spaceId, generation: connection.generation
+                    };
+                    await this.saveQuotaRefusal();
+                    if (this.syncConnection?.deviceToken !== connection.deviceToken) return;
+                }
+                if (pending && pending.payloadKey !== this.syncPayloadKey()) this.syncUploadAgain = true;
                 this.setSyncStatus('failed');
                 this.showToast('云端空间的内容已达上限，未上传的修改仍在本机；请先精简导航或模块设置', 'error', 10000);
                 return;
@@ -2350,24 +3571,74 @@
             this.scheduleSyncRetry();
         }
 
-        /**
-         * 停止同步（确认之后）。
-         *
-         * 本地断开本身在 `clearSyncConnection` 里一次事务做完；这里只负责交互
-         * （忙态、收尾文案）与**尽力**撤销服务端那一条令牌——离线时它失败不影响
-         * 断开，所以不 await 结果，也不把它变成用户可见的错误。
-         */
+        /** 按本机已保存的暂停状态调整调度，保留设备授权。 */
+        async applyPersonalPause() {
+            // 令旧请求失去状态更新权。已经提交的上传由恢复后的版本核对处理。
+            this.syncResetEpoch = (this.syncResetEpoch || 0) + 1;
+            this.syncChecking = this.syncUploadInFlight = false;
+            this.syncUploadAgain = this.syncUploadSettled = false;
+            this.stopSyncTimers();
+            const paused = this.syncConnection.personalPaused;
+            this.setSyncStatus(paused ? 'paused' : 'pending');
+            this.syncResumeCheck = null;
+            this.resumePendingId = null;
+            if (paused) return this.watchPersonalPause();
+            if (!this.syncConnection.comparison) {
+                const context = this.syncContextSnapshot();
+                this.syncResumeCheck = context;
+                await this.syncPullCheck();
+                if (this.syncContextHeld(context) && !this.syncHalted) this.startSyncPolling();
+            }
+        }
+
+        async setPersonalPause(paused) {
+            const connection = this.syncConnection;
+            if (!connection || this.syncBusy || this.syncHalted || connection.comparison ||
+                !this.canRunOrdinarySync(true) || !!connection.personalPaused === paused) return;
+            this.syncBusy = true;
+            this.syncError = '';
+            this.renderSyncDialog();
+            try {
+                const next = { ...connection };
+                if (paused) next.personalPaused = true;
+                else {
+                    delete next.personalPaused;
+                    next.resumeReview = crypto.randomUUID();
+                }
+                const patch = { connection: next };
+                if (paused && this.syncClaim && this.syncClaim.id === this.syncTabId) patch.claim = null;
+                await this.persistSyncRecord(patch);
+                if (this.storagePaused) return;
+                this.notifySyncPeers('personal-pause');
+                await this.applyPersonalPause();
+            } catch (error) {
+                if (error.code === 'conflict' && this.syncConnection === connection) {
+                    const record = await this.refreshSyncRecord({ checkPause: true, sameOwnerOnly: true });
+                    if (record && !!record.connection.personalPaused === paused) return;
+                }
+                this.syncError = '本机同步状态更新失败，请重新核对：' + error.message;
+            } finally {
+                this.syncBusy = false;
+                this.renderSyncDialog();
+            }
+        }
+
         async confirmStopSync() {
+            if (this.storagePaused) return;
             if (this.syncBusy) return;
             this.syncBusy = true;
             this.renderSyncDialog();
             let failed = false;
+            this.syncStopResult = null;
             try { await this.stopSyncLocal(); }
             catch (error) { failed = true; this.setSyncState('error', '停止同步失败：' + error.message); }
             this.syncBusy = false;
-            if (!failed) {
-                this.setSyncState('disconnected');
-                this.showToast('已停止同步，本机导航保持不变', 'success', 5000);
+            if (!failed && !this.syncDisconnectFailed && !this.storagePaused && this.syncStopResult) {
+                const { revoked, offline } = this.syncStopResult;
+                const notice = revoked ? '服务端已撤销本设备授权。' :
+                    (offline ? '当前离线，' : '') + '服务端撤销结果未确认，原授权可能仍有效。';
+                this.setSyncState('disconnected', revoked ? '' : notice);
+                this.showToast('本机已停止同步，导航保持不变。' + notice, revoked ? 'success' : 'error', 8000);
             }
             this.renderSyncDialog();
         }
@@ -2379,53 +3650,150 @@
             this.renderSyncDialog();
             await this.syncPullCheck();
             this.syncBusy = false;
-            if (!this.syncHalted) this.setSyncState('connected');
+            if (this.syncConnection && !this.syncHalted) this.setSyncState('connected');
             else this.renderSyncDialog();
+        }
+
+        // 换代时先释放旧重置，再绘制新入口。派生期间只有确认目标，签发后沿用请求归属。
+        releaseSupersededReset(epoch) {
+            const attempt = this.syncResetAttempt;
+            const operationId = this.syncResetOperationId;
+            if (!operationId || this.syncJoinAttempt || attempt?.cancelled) return false;
+            if (attempt && attempt.operationId !== operationId) return false;
+            const owner = attempt?.owner || this.syncResetTarget;
+            if (!(epoch > owner?.conn)) return false;
+            this.syncResetAttempt = this.syncResetTarget = this.syncResetOperationId = null;
+            // 仅清除旧代次持有的证明。新代次可能已经重新检查过口令。
+            if (this.syncConnEpoch === owner.conn) this.syncProof = this.syncSpaceInfo = null;
+            this.syncBusy = false;
+            return true;
         }
 
         /** 进入「撤销全部旧设备」确认态。**在线是硬要求**（与删除同理：这个动作要在服务端发生）。 */
         requestResetDevices() {
+            if (this.syncJoinAttempt || !this.canIssueSyncAuthorization()) return;
+            this.releaseSupersededReset(this.syncConnEpoch);
+            if (this.syncResetAttempt?.posting) return;
             if (navigator.onLine === false) {
                 this.syncError = '撤销旧设备需要在线：离线时无法确认结果';
                 this.renderSyncDialog();
                 return;
             }
+            this.syncResetAttempt = this.syncResetTarget = this.syncResetOperationId = null;
             this.syncError = '';
+            const target = this.syncConnection || this.syncSpaceInfo;
+            this.syncResetTarget = { spaceId: target?.spaceId, generation: target?.generation, conn: this.syncConnEpoch };
             this.setSyncState('confirm_reset');
         }
 
-        /**
-         * 确认「撤销全部旧设备并重新连接」。
-         *
-         * 顺序与取舍（每一条都对应设计 §5 的一句）：
-         *   ① `operationId` **只放内存**（`this.syncResetOperationId`）：一次确认里
-         *      的重试复用同一个 ID，服务端按它保证「只撤一次」。刷新页面重来会生成
-         *      新的 ID、也就再撤一次——代价是多一枚 90 天内清理的孤儿令牌，
-         *      把 ID 落进 IndexedDB 会让它多出一份与连接代次重叠的状态（必然漂移）。
-         *   ② 拿到新材料后走 `finishSyncConnection(material, 'local')` —— 与首次连接
-         *      同一条收尾路径，所以凭据落盘、指纹落盘、代次递增这些规矩自动成立。
-         *      为什么要「重新连接」：服务端撤销了旧令牌并签发新的，本机必须换成新令牌。
-         *   ③ **成功后先协调版本再同步**：这里**不**直接上传。内容若与云端不同，
-         *      下一次拉取自然会摆出两份候选（`handleSyncConflict` 那条路），
-         *      用户选完才落地——绝不在撤销之后顺手把本机内容盖上去。
-         */
+        validateSyncResetReceipt(receipt, expectedSpaceId, expectedGeneration) {
+            if (receipt?.success !== true || receipt.error || receipt.spaceId !== expectedSpaceId ||
+                !Number.isSafeInteger(receipt.generation) || receipt.generation !== expectedGeneration + 1 ||
+                !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 ||
+                typeof receipt.deviceToken !== 'string' || !receipt.deviceToken.trim()) {
+                throw new Error('设备授权与确认目标不符，请重新核对空间');
+            }
+        }
+
+        // 重置回执会随代次变化被清除。收到授权后只重试读取和本地提交。
         async confirmResetDevices() {
-            if (this.syncBusy || !this.syncConnection) return;
+            if (this.storagePaused || this.hasOrphanPending()) return;
+            if (!this.syncResetAttempt?.material && !this.canIssueSyncAuthorization()) return;
+            if (this.syncBusy || this.syncResetAttempt?.cancelled || (!this.syncConnection && !this.syncProof)) return;
             const input = document.getElementById('syncResetPassphrase');
             const passphrase = input ? input.value : '';
             const verdict = this.validateSyncPassphrase(passphrase);
             if (!verdict.ok) { this.syncError = verdict.reason; return this.renderSyncDialog(); }
             this.syncBusy = true;
             this.renderSyncDialog();
-            // 一次确认内的重试复用同一个 ID（重试都从这一屏重发）。
+
             if (!this.syncResetOperationId) this.syncResetOperationId = crypto.randomUUID();
+            const operationId = this.syncResetOperationId;
+            const context = this.syncContextSnapshot();
+            const current = () => !this.storagePaused && operationId === this.syncResetOperationId &&
+                context.conn === this.syncConnEpoch && context.spaceId === this.syncConnection?.spaceId &&
+                context.deviceToken === this.syncConnection?.deviceToken && context.generation === this.syncConnection?.generation;
+            const releaseIfStale = () => {
+                if (current()) return false;
+                if (operationId === this.syncResetOperationId) this.syncBusy = false;
+                return true;
+            };
             let failure = '';
             let material = null;
             try {
                 const proof = await this.deriveSyncProof(passphrase);
-                const result = await API.post('/api/sync/device/reset', { proof, operationId: this.syncResetOperationId });
+                if (releaseIfStale()) return;
+                if (this.syncProof && this.syncProof !== proof) throw new Error('请重新输入本次确认使用的口令');
+                let attempt = this.syncResetAttempt;
+                if (attempt) {
+                    if (!attempt.material || attempt.operationId !== operationId || attempt.owner.conn !== context.conn ||
+                        (context.spaceId && !this.syncContextHeld(attempt.owner)) || !attempt.valid()) {
+                        throw new Error('原授权无法安全重试，请关闭后重新确认');
+                    }
+                } else {
+                    // 派生期间仍可能有本机写入失败。已有授权的重试只核对原回执。
+                    if (!this.canIssueSyncAuthorization()) {
+                        this.syncBusy = false;
+                        this.syncError = '请先保存本机导航，再重试同步。';
+                        this.renderSyncDialog();
+                        return;
+                    }
+                    const target = this.syncResetTarget || this.syncConnection || this.syncSpaceInfo;
+                    const expectedSpaceId = target?.spaceId;
+                    const expectedGeneration = target?.generation;
+                    if (!expectedSpaceId || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 1 ||
+                        (this.syncResetTarget && target.conn !== context.conn) ||
+                        (context.spaceId && (context.spaceId !== expectedSpaceId || context.generation !== expectedGeneration))) {
+                        throw new Error('空间授权已变化，请返回重新检查口令');
+                    }
+                    this.syncResetTarget = { spaceId: expectedSpaceId, generation: expectedGeneration, conn: context.conn };
+                    const started = Date.now();
+                    // 已发出的旧设备请求即使在确认页关闭后返回，也失去处理终态的资格。
+                    this.syncResetEpoch = context.resetEpoch = (this.syncResetEpoch || 0) + 1;
+                    // 旧请求仍可能在网络中。新授权的轮询与排程只看本代占用。
+                    this.syncChecking = this.syncUploadInFlight = false;
+                    this.syncUploadAgain = this.syncUploadSettled = false;
+                    attempt = this.syncResetAttempt = {
+                        operationId, owner: context,
+                        valid() {
+                            const age = Date.now() - started;
+                            return age >= 0 && age < SYNC_RECEIPT_WINDOW_MS;
+                        }
+                    };
+                    // 终止等待只代表客户端放弃接收回执，服务端可能已经撤销设备。
+                    const controller = attempt.posting = new AbortController();
+                    const { signal } = controller;
+                    const cancelled = new Promise((_, reject) => {
+                        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                    });
+                    const timer = setTimeout(() => controller.abort(new Error('撤销请求超时')), 20000);
+                    try {
+                        const receipt = await Promise.race([
+                            API.post('/api/sync/device/reset', { proof, operationId, expectedSpaceId, expectedGeneration }, { signal }), cancelled
+                        ]);
+                        this.validateSyncResetReceipt(receipt, expectedSpaceId, expectedGeneration);
+                        attempt.material = receipt;
+                    } catch (error) {
+                        const rejected = (error.status === 400 && error.code === 'reset_target_required') ||
+                            (error.status === 409 && error.code === 'reset_target_changed');
+                        if (rejected && current() && this.syncResetAttempt === attempt) {
+                            this.syncResetAttempt = this.syncResetOperationId = null;
+                            this.syncBusy = false;
+                            this.syncError = '本次未撤销设备。' + error.message;
+                            return this.renderSyncDialog();
+                        }
+                        throw error;
+                    } finally {
+                        clearTimeout(timer);
+                        attempt.posting = null;
+                    }
+                }
+                const result = attempt.material;
+                if (releaseIfStale()) return;
+                this.syncProof = proof;
                 material = result;
             } catch (error) {
+                if (releaseIfStale()) return;
                 const terminal = this.syncTerminalOf(error);
                 if (terminal && !terminal.disconnect) {
                     // 停用/总暂停：连接还留着，说清状态。
@@ -2436,27 +3804,32 @@
             }
             if (!material) {
                 this.syncBusy = false;
-                this.syncError = failure || '撤销失败';
+                this.syncError = this.syncResetAttempt && !this.syncResetAttempt.material
+                    ? '撤销结果未确认，请返回重新确认。' + failure : failure || '撤销失败';
                 return this.renderSyncDialog();
             }
-            // 成功：换成本机新凭据。走与首次连接**同一条**收尾路径（`finishSyncConnection`），
-            // 它会先落盘再置「已连接」，并把代次递增写进同一次事务。
-            // 方向用 `local`：本机内容与云端内容都没被替换过，这里只是「同一台设备换了凭据」，
-            // 所以不写 recovery（没有哪一份被覆盖）。
-            this.syncResetOperationId = null;
+            // 用新授权重新读取云端，先比较再建立基线。
+            this.stopSyncTimers();
+            if (this.syncStatus === 'pending') this.renderSyncDialog();
+            this.setSyncStatus('pending');
             try {
-                await this.finishSyncConnection({ spaceId: material.spaceId, deviceToken: material.deviceToken, generation: material.generation, revision: material.revision }, 'reset');
+                await this.finishSyncConnection(material, 'reset');
             } catch (error) {
+                if (!current() || this.syncResetAttempt?.cancelled) return;
                 this.syncBusy = false;
-                this.syncError = '已撤销旧设备，但本机未能保存新凭据：' + error.message;
-                return this.renderSyncDialog();
+                if (this.syncConnection?.spaceId === material.spaceId && this.syncConnection.generation < material.generation) {
+                    this.syncConnection = null;
+                }
+                this.setSyncStatus('failed');
+                this.syncError = this.syncTerminalOf(error)?.disconnect
+                    ? '新授权已失效，请关闭后重新核对空间和设备'
+                    : '已撤销旧设备，本机未能核对云端，请重试：' + error.message;
+                this.renderSyncDialog();
+            } finally {
+                if (operationId === this.syncResetOperationId && !this.syncResetAttempt?.cancelled && !current()) {
+                    this.syncBusy = false;
+                }
             }
-            this.syncBusy = false;
-            if (this.syncState === 'confirm_reset') this.setSyncState('connected');
-            this.showToast('已撤销全部旧设备，本机已用新凭据继续同步', 'success', 8000);
-            // 先协调版本：拉一次。内容不同就会摆出两份候选（不静默覆盖）。
-            await this.syncPullCheck();
-            this.renderSyncDialog();
         }
 
         /**
@@ -2481,6 +3854,11 @@
             if (code === 'space_disabled') return { halt: 'disabled', message: '该空间已被管理员停用，自动同步已暂停' };
             if (code === 'sync_paused') return { halt: 'paused', message: '同步服务已被管理员暂停，稍后会自动重试' };
             return null;
+        }
+
+        // 普通拉取和裁决重读都要识别治理暂停。历史任务待核对时保留原连接和正文。
+        canHandleSyncReadError(error) {
+            return !this.pendingNeedsReview() || !!this.syncTerminalOf(error)?.halt;
         }
 
         /** 终态错误的统一处理。返回 true 表示已经处理掉了（调用方别再做退避）。 */
@@ -2514,31 +3892,33 @@
             this.setSyncState('halted', message);
             // 总暂停是**临时**的，所以起一个 5 分钟的策略轮询（用轮询定时器的槽位，
             // 但间隔不同）；空间停用则等着（管理员恢复后用户点「重试同步」）。
-            if (this.syncHalted === 'paused') this.startSyncPolling(SYNC_PAUSED_POLL_MS);
+            this.startSyncPolling();
             this.showToast(message, 'error', 8000);
         }
 
-        /**
-         * 409 之后先**核对**再报冲突。
-         *
-         * 直接弹「存在配置冲突」会把很多「其实已经落上去」的情况也报成冲突
-         * （比如自己的上一次写成功了但响应丢了，这次带着旧基线重发）。所以先读
-         * 一次：内容一致就说明目标状态已经达到，清掉 pending 收工。
-         */
-        async handleSyncConflict() {
+        // 409 可能源于上次响应丢失。先核对实际任务，确认后继续处理本机后续编辑。
+        async handleSyncConflict(pending = this.syncPending, aged = false) {
+            const context = this.syncContextSnapshot();
+            const task = JSON.stringify(pending);
+            const current = () => this.syncContextHeld(context) && task === JSON.stringify(this.syncPending);
+            if (!current()) return;
             let cloud;
-            try { cloud = await this.fetchSyncCloud(); }
-            catch (error) { this.setSyncStatus('failed'); return; }
-            const pending = this.syncPending;
-            if (pending && this.syncContentEqual(pending.content.config, cloud.config)
-                && JSON.stringify(pending.content.modules || {}) === JSON.stringify(cloud.modules || {})) {
-                await this.persistSyncRecord({ connection: { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation }, pending: null, lastSuccessAt: Date.now() });
-                this.setSyncStatus('synced');
+            try { cloud = await this.fetchSyncCloud(current); }
+            catch (error) {
+                if (!current() || await this.handleSyncTerminal(error) || !current()) return;
+                this.setSyncStatus(aged ? 'pending' : 'failed');
+                if (aged) this.scheduleSyncRetry();
                 return;
             }
-            this.syncCloud = cloud;
+            if (!current()) return;
+            if (pending && this.syncContentEqual(pending.content.config, cloud.config, pending.content.modules, cloud.modules)) {
+                await this.confirmSyncUpload(pending, cloud);
+                return;
+            }
+            // 比较跟随已保存的导航。缺少保存快照时，只有修订明确相同的任务可作副本。
+            const sameRevision = pending && Number.isInteger(this.localRevision) && pending.localRevision === this.localRevision;
             this.syncConflict = {
-                local: pending ? pending.content : this.syncPayload(),
+                local: !this.localSaved && sameRevision ? pending.content : this.syncPayload(this.localSaved),
                 cloud: { config: cloud.config, modules: cloud.modules },
                 baseRevision: cloud.revision,
                 updatedAt: cloud.updatedAt
@@ -2547,24 +3927,29 @@
             if (!this.syncDialogEl) this.showToast('云端已有别的设备的修改，请打开「同步」选择保留哪一份', 'error', 8000);
         }
 
-        async fetchSyncCloud() {
-            const cloud = await API.get('/api/sync/config', { token: this.syncConnection.deviceToken });
+        async fetchSyncCloud(current) {
+            const context = this.syncContextSnapshot();
+            const cloud = await API.get('/api/sync/config', { token: context.deviceToken });
+            if (!this.syncContextHeld(context) || (current && !current())) throw Object.assign(new Error('同步连接已变化'), { code: 'stale' });
+            // 重读可能跨越多次提交，候选修订至少覆盖已知连接和任务基线。
+            const minimum = Math.max(1, this.syncConnection.revision ?? 1, this.syncPending?.baseRevision ?? 1);
+            this.validateSyncCloud(cloud, context, minimum);
             this.syncCloud = cloud;
             return cloud;
         }
 
+        validateSyncCloud(cloud, context, minimum = 1) {
+            if (!cloud?.config || cloud.error || !Number.isSafeInteger(cloud.revision) || !Number.isSafeInteger(minimum) || cloud.revision < minimum ||
+                !Number.isSafeInteger(cloud.generation) || cloud.generation !== context.generation) {
+                throw new Error('云端配置读取未确认');
+            }
+            window.NavigationSchema.normalizeLegacy?.(cloud.config);
+            window.NavigationSchema.validate(cloud.config);
+        }
+
         /** 回执窗口之外的 pending：先核对内容，一致就当作已生效，不同才进冲突。 */
         async reconcileAgedPending(pending) {
-            let cloud;
-            try { cloud = await this.fetchSyncCloud(); }
-            catch (error) { this.setSyncStatus('pending'); this.scheduleSyncRetry(); return true; }
-            if (this.syncContentEqual(pending.content.config, cloud.config)
-                && JSON.stringify(pending.content.modules || {}) === JSON.stringify(cloud.modules || {})) {
-                await this.persistSyncRecord({ connection: { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation }, pending: null, lastSuccessAt: Date.now() });
-                this.setSyncStatus('synced');
-                return true;
-            }
-            await this.handleSyncConflict();
+            await this.handleSyncConflict(pending, true);
             return true;
         }
 
@@ -2572,32 +3957,50 @@
          * 一次检查（读）。四个触发点共用：打开、恢复可见、网络恢复、30 秒轮询。
          */
         async syncPullCheck() {
+            if (this.localPending || this.localError) return;
             if (!this.syncConnection || !this.canRunOrdinarySync()) return;
             // 用户正在裁决的两份内容必须保持稳定，轮询不能把冲突静默变成已同步。
-            if (this.syncConnection.comparison || (this.syncStatus === 'conflict' && this.syncConflict)) return;
-            if (this.syncChecking) return;
-            this.syncChecking = true;
+            if (!this.syncHalted && (this.syncConnection.comparison || (this.syncStatus === 'conflict' && this.syncConflict))) return;
+            if (this.syncChecking && this.syncContextHeld(this.syncChecking)) return;
             const context = this.syncContextSnapshot();
+            this.syncChecking = context;
             // ⚠️ 判据是**内容指纹**而不是 `localRevision`：后者只是导航那条记录的
             // 修订号，模块开关/布局改了它不动，于是「飞行期间的模块改动」检测不到、
             // 会被云端内容覆盖（审查抓到的）。指纹对两者都敏感。
             const payloadKey = this.syncPayloadKey();
             try {
                 const cloud = await API.get('/api/sync/config', { token: this.syncConnection.deviceToken });
-                // 迟到的响应一律丢弃：连接换过、身份上下文换过（登录/退出/过期），
-                // 或者本机在飞行期间又改了。三条都要比——只比连接代次会让管理员
-                // 上下文的响应落到普通存储里。
+                // 以个人空间、设备及连接代次核对归属。管理员会话独立处理。
+                // 本机编辑和内容指纹在下方采用云端之前复核。
                 if (!this.syncContextHeld(context)) return;
+                this.validateSyncCloud(cloud, context);
+                const resuming = this.syncResumeCheck && this.syncContextHeld(this.syncResumeCheck);
+                if (resuming) {
+                    const base = this.syncPending?.baseRevision ?? this.syncConnection.revision;
+                    if (cloud.revision < base) {
+                        return this.setSyncStatus('failed');
+                    }
+                    // 仅在原基线仍有效时允许合并暂停期间的新编辑。
+                    this.resumePendingId = cloud.revision === base ? this.syncPending?.operationId : null;
+                    this.syncResumeCheck = null;
+                }
                 this.syncCloud = cloud;
                 if (this.syncHalted) {
-                    // 读得动 = 这个连接又能用了（管理员把空间恢复了 / 总暂停结束了）：
-                    // **先解除挡板**，再把停掉的调度接回来（回到正常的 30 秒档），
-                    // 并补排停用期间一次都没排过的本地改动。
-                    // 然后继续走正常流程——云端若更早就顺带采用，不必再等下一轮轮询。
+                    // 已有比较继续等待裁决。其余任务统一在下方核对版本后调度一次。
                     this.syncHalted = null;
                     this.startSyncPolling();
-                    if (this.syncPayloadKey() !== this.syncUploadedPayloadKey) this.scheduleSyncUpload();
                     if (this.syncState === 'halted') this.setSyncState('connected');
+                    if (this.syncConflict) {
+                        this.setSyncStatus('conflict');
+                        return;
+                    }
+                }
+                if (this.pendingNeedsReview()) {
+                    this.cancelSyncUploads();
+                    this.syncConflict = { local: this.syncPayload(), cloud: { config: cloud.config, modules: cloud.modules || {} },
+                        baseRevision: cloud.revision, updatedAt: cloud.updatedAt };
+                    this.setSyncStatus('conflict');
+                    return;
                 }
                 // 有本地修改时先检查版本、再提交或进入冲突（设计 §5 原文）。
                 // 只看 `pending` 不够：登录前「已落盘但还没排上传」的那一版，
@@ -2605,9 +4008,36 @@
                 const localDirty = this.syncPending || this.syncUploadInFlight
                     || this.syncUploadedPayloadKey !== this.syncPayloadKey();
                 if (localDirty) {
+                    if (this.syncUploadInFlight) return;
+                    // 轮询只观察版本。已有任务保留裁决时的基线，新编辑沿用确认过的版本。
+                    const base = this.syncPending?.baseRevision ?? this.syncConnection.revision;
+                    if (cloud.revision > base) {
+                        this.cancelSyncUploads();
+                        const local = this.syncPayload();
+                        const same = this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules);
+                        if (same) {
+                            await this.applyCloudConfig(cloud);
+                            if (this.storagePaused) return;
+                            this.setSyncStatus(this.syncSettledStatus());
+                        } else {
+                            this.syncConflict = { local, cloud: { config: cloud.config, modules: cloud.modules },
+                                baseRevision: cloud.revision, updatedAt: cloud.updatedAt };
+                            this.setSyncStatus('conflict');
+                            try {
+                                await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison: cloud } });
+                            } catch (error) {
+                                if (!this.syncContextHeld(context)) return;
+                                this.syncError = '比较状态未保存，请保留两端副本并重新核对：' + error.message;
+                                this.renderSyncDialog();
+                            }
+                        }
+                        return;
+                    }
+                    if (this.syncQuotaBlocked()) return this.saveQuotaRefusal();
+                    // 读取可发现云端推进。基线未变时沿用已有重试截止时间。
+                    if (this.syncRetryTimer) return;
                     this.setSyncStatus('syncing');
-                    if (this.syncPending) this.scheduleSyncUpload();
-                    else this.scheduleSyncUpload();
+                    this.scheduleSyncUpload();
                     return;
                 }
                 if (payloadKey !== this.syncPayloadKey()) return;
@@ -2623,62 +4053,100 @@
                     return;
                 }
                 await this.applyCloudConfig(cloud);
-                await this.persistSyncRecord({
-                    connection: { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation },
-                    // 采用之后本机 == 云端，所以「已上传的本地修订号」取**采用后**的值
-                    uploadedPayloadKey: this.syncPayloadKey(),
-                    lastSuccessAt: Date.now()
-                });
-                this.setSyncStatus('synced');
+                if (this.storagePaused) return;
+                this.setSyncStatus(this.syncSettledStatus());
             } catch (error) {
                 if (!this.syncContextHeld(context)) return;
-                if (await this.handleSyncTerminal(error)) return;
+                if (this.canHandleSyncReadError(error) && await this.handleSyncTerminal(error)) return;
                 this.setSyncStatus(navigator.onLine === false ? 'pending' : 'failed');
             } finally {
-                this.syncChecking = false;
+                if (this.syncChecking === context) this.syncChecking = false;
             }
         }
 
-        /** 采用云端内容：先留被替换的那一份，再覆盖本机。 */
+        // 同步裁决与普通导航共用一次事务。确认提交后才替换页面中的已保存内容。
         async applyCloudConfig(cloud) {
-            // ⚠️ 这一层是**最后一道**：`recovery` 取的是 `this.config`，而管理员上下文下
-            // 那就是站点导航。若不在这里拦，那份内容会被写进普通同步记录。
-            if (!this.canRunOrdinarySync()) return;
-            this.syncAdopting = true;
-            try {
+            const context = this.syncContextSnapshot();
+            const local = this.syncPayload();
+            const connection = { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation };
+            delete connection.comparison;
+            const equal = this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules);
+            const key = equal ? this.syncPayloadKey(local) : this.syncPayloadKey({ config: window.NavigationSchema.publicConfig(structuredClone(cloud.config)),
+                modules: cloud.modules || this.localModulePayload() });
+            const isCurrent = () => this.syncContextHeld(context) && !this.localError && !this.localPending && !this.localSettingsChanged() &&
+                JSON.stringify(this.syncPayload()) === JSON.stringify(local);
+            if (!isCurrent()) throw new Error('本机内容已变化，请重新比较');
+            if (equal) {
                 await this.persistSyncRecord({
-                    recovery: { direction: 'local', savedAt: Date.now(), config: window.NavigationSchema.publicConfig(structuredClone(this.config)), modules: this.localModulePayload() }
+                    guard: { ...context, localRevision: this.localRevision, config: local.config, isCurrent },
+                    connection, pending: null, claim: null, uploadedPayloadKey: key, lastSuccessAt: Date.now()
                 });
-                await this.adoptCloudConfig(cloud);
-            } finally {
-                this.syncAdopting = false;
+                if (this.storagePaused) return;
+                this.syncUploadedPayloadKey = key;
+                // 设置草稿由设置面板独立保护，只有正文变化才需要再次保存普通导航。
+                if (!isCurrent() && JSON.stringify(this.syncPayload()) !== JSON.stringify(local)) this.protectLateLocalEdit();
+                return;
             }
-            // 采用之后本机内容 == 云端内容，所以「已上传的指纹」就是当前值。
-            this.syncUploadedPayloadKey = this.syncPayloadKey();
+            const record = await this.persistSyncRecord({
+                guard: { ...context, localRevision: this.localRevision, isCurrent },
+                adopt: cloud.config, connection, pending: null, claim: null,
+                recovery: { direction: 'local', savedAt: Date.now(), ...local },
+                uploadedPayloadKey: key, lastSuccessAt: Date.now()
+            });
+            if (this.storagePaused) return;
+            this.syncUploadedPayloadKey = key;
+            this.adoptCloudConfig(cloud, record.ordinary, isCurrent());
         }
 
         /**
          * 起轮询。默认 30 秒（设计 §5）；总暂停期间用 5 分钟那一档
          * （`SYNC_PAUSED_POLL_MS`，与服务端 503 的 `Retry-After` 同值）。
          *
-         * ⚠️ 参数化而不是「两个定时器」：两个定时器会让「停轮询」只停掉其中一个，
-         * 而症状是暂停期间仍在按 30 秒打接口——正好是总暂停要避免的事。
+         * 恢复可见时先按已确认的治理状态恢复唯一计时器，读取成功后再解除暂停。
          */
         startSyncPolling(intervalMs = SYNC_POLL_MS) {
             this.stopSyncPolling();
-            if (!this.syncConnection) return;
+            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection || this.syncConnection.personalPaused) return;
+            if (this.syncHalted === 'disabled') return;
+            if (this.syncHalted === 'paused') intervalMs = SYNC_PAUSED_POLL_MS;
             this.syncPollMs = intervalMs;
-            this.syncPollTimer = setInterval(() => { if (!document.hidden) this.syncPullCheck(); }, intervalMs);
+            this.syncPollTimer = setInterval(() => {
+                if (!document.hidden) return this.onSyncOnline('poll');
+            }, intervalMs);
+        }
+
+        // 暂停期间只查同库记录。广播缺失时由记录变化触发恢复核对。
+        watchPersonalPause() {
+            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection?.personalPaused || this.syncPauseTimer) return;
+            const context = this.syncContextSnapshot();
+            const timer = this.syncPauseTimer = setTimeout(async () => {
+                if (this.syncPauseTimer !== timer) return;
+                try {
+                    if (!document.hidden && this.syncContextHeld(context)) await this.refreshSyncRecord({ checkPause: true, pauseTimer: timer, visibleOnly: true });
+                } finally {
+                    if (this.syncPauseTimer === timer) {
+                        this.syncPauseTimer = null;
+                        if (this.syncContextHeld(context)) this.watchPersonalPause();
+                    }
+                }
+            }, SYNC_POLL_MS);
+            timer?.unref?.();
         }
 
         stopSyncPolling() {
+            clearTimeout(this.syncPauseTimer);
+            this.syncPauseTimer = null;
             if (this.syncPollTimer) { clearInterval(this.syncPollTimer); this.syncPollTimer = null; }
         }
 
-        stopSyncTimers() {
+        cancelSyncUploads() {
             for (const key of ['syncDebounceTimer', 'syncMaxWaitTimer', 'syncRetryTimer']) {
                 if (this[key]) { clearTimeout(this[key]); this[key] = null; }
             }
+        }
+
+        stopSyncTimers() {
+            this.cancelSyncUploads();
             this.stopSyncPolling();
         }
 
@@ -2686,50 +4154,60 @@
          * 普通同步能不能跑：身份探测已落定即可。管理员会话不再切换首页上下文，
          * 因此本地同步与是否登录管理后台无关。
          */
-        canRunOrdinarySync() {
-            return !this.identityPending;
+        canRunOrdinarySync(allowReset = false) {
+            const attempt = this.syncResetAttempt;
+            return !this.identityPending && !this.syncRestoring && !this.storagePaused && !this.syncStopRetry &&
+                (allowReset || !(this.syncConnection?.personalPaused || attempt?.posting || attempt?.material));
         }
 
-        /** 在飞请求的上下文快照：只认连接代次。管理员登录不再切换首页上下文。 */
         syncContextSnapshot() {
-            return { conn: this.syncConnEpoch };
+            const { spaceId, deviceToken, generation } = this.syncConnection || {};
+            return { conn: this.syncConnEpoch, spaceId, deviceToken, generation, resetEpoch: this.syncResetEpoch };
         }
 
-        /** 落盘点：连接代次没变，且上下文仍然允许跑普通同步，才许写。 */
-        syncContextHeld(snap) {
-            return snap.conn === this.syncConnEpoch && this.canRunOrdinarySync();
+        syncContextHeld(snap, record = null) {
+            const connection = record ? record.connection : this.syncConnection;
+            return !!connection && snap.conn === (record ? record.connEpoch : this.syncConnEpoch)
+                && snap.spaceId === connection.spaceId && snap.deviceToken === connection.deviceToken
+                && snap.generation === connection.generation && snap.resetEpoch === this.syncResetEpoch &&
+                this.canRunOrdinarySync(true);
         }
-
-        // ---- 三个触发点的**函数体**单独抽出来（监听器只是转发）--------------
-        // 抽出来的理由是可验证：内联箭头函数没法被用例执行，于是「恢复可见会取消
-        // 退避」「隐藏会停轮询」这些事实只能靠读源码，变异也变不红（审查抓到过）。
 
         /** 页签可见性变化：恢复可见立即检查并起轮询；隐藏就停（设计 §5）。 */
         onSyncVisibilityChange() {
-            if (document.hidden) { this.stopSyncPolling(); return; }
-            // 用户回到页面就是「现在想同步」：顺手解除退避。
-            this.syncBackoffMs = 0;
-            clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
-            this.syncPullCheck();
-            this.startSyncPolling();
-            if (this.syncPending) this.scheduleSyncUpload();
+            if (document.hidden) {
+                this.syncVisibilityEpoch = (this.syncVisibilityEpoch || 0) + 1;
+                this.stopSyncPolling();
+                return;
+            }
+            this.watchPersonalPause();
+            return this.onSyncOnline('visible');
         }
 
-        /** 网络恢复：取消退避、立刻检查，再把断网期间积压的传出去。 */
-        onSyncOnline() {
-            this.syncBackoffMs = 0;
-            clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
-            this.syncPullCheck();
-            if (this.syncPending) this.scheduleSyncUpload();
+        /** 自动读取前先查同库暂停状态。定时轮询保留上传退避和原有轮询周期。 */
+        async onSyncOnline(trigger = 'online') {
+            const polling = trigger === 'poll';
+            if (!polling) {
+                this.syncBackoffMs = 0;
+                clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
+            }
+            if (!this.syncConnection || !this.canRunOrdinarySync(true)) return;
+            const context = this.syncContextSnapshot();
+            const record = await this.refreshSyncRecord({ checkPause: true, visibleOnly: polling || trigger === 'visible' });
+            if (!record || !this.syncContextHeld(context) || !this.canRunOrdinarySync()) return;
+            if (trigger === 'visible' && !document.hidden) this.startSyncPolling();
+            return this.syncPullCheck();
         }
 
         /** 断网：有没传完的就明确显示「离线，待同步」。 */
         onSyncOffline() {
+            if (this.syncConnection?.personalPaused || this.syncConflict || this.syncConnection?.comparison) return;
             if (this.syncConnection && this.syncPending) this.setSyncStatus('pending');
         }
 
         /** 「现在去看一眼」——正确性不依赖它（正确性靠 revision 与 claim）。 */
         notifySyncPeers(type) {
+            if (this.storagePaused) return;
             this.syncChannel?.postMessage({ type, revision: this.syncConnection?.revision ?? null, localRevision: this.localRevision });
         }
 
@@ -2738,7 +4216,7 @@
             if (!('BroadcastChannel' in window)) return;
             this.syncChannel = new BroadcastChannel('pabu-space-sync');
             this.syncChannel.onmessage = event => {
-                if (!event.data) return;
+                if (this.storagePaused || !event.data) return;
                 // 有人问「这个认领还是你的吗」：只要我还持有就回一声。
                 if (event.data.type === 'claim-check') {
                     if (this.syncClaim && this.syncClaim.id === event.data.id) this.syncChannel.postMessage({ type: 'claim-held', id: event.data.id });
@@ -2747,7 +4225,31 @@
                 // 别的标签页停止/删除了连接：本机重新读一遍记录（此刻已经没有
                 // 连接），于是停表、页脚回到「同步」——不需要用户刷新。
                 // 正确性不靠这条消息：记录本身与连接代次才是判据。
-                if (event.data.type === 'stopped') { this.refreshSyncRecord(); return; }
+                // 创建和授权保存期间本页尚无连接，另一页接入后先从本机核对归属。
+                const reviewChanged = event.data.type === 'changed' && this.syncJoinAttempt?.reviewingCreation;
+                if (reviewChanged || event.data.type === 'personal-pause' || event.data.type === 'stopped') {
+                    this.refreshSyncRecord();
+                    return;
+                }
+                if (event.data.type === 'replaced' || (event.data.type === 'changed' && this.syncConnection?.comparison)) {
+                    this.refreshSyncRecord().then(record => {
+                        if (this.storagePaused) return;
+                        const cloud = record?.connection?.comparison;
+                        if (!cloud) {
+                            if (record?.connection) {
+                                this.syncConflict = null;
+                                this.setSyncStatus(this.syncSettledStatus());
+                            }
+                            return;
+                        }
+                        this.syncConflict = {
+                            local: this.syncPayload(), cloud: { config: cloud.config, modules: cloud.modules },
+                            baseRevision: cloud.revision, updatedAt: cloud.updatedAt
+                        };
+                        this.setSyncStatus('conflict');
+                    });
+                    return;
+                }
                 if (event.data.type !== 'changed') return;
                 // 别的标签页刚上传过：本机若无待上传改动就去看一眼，
                 // 免得两边显示不同的内容。
@@ -2758,63 +4260,119 @@
         /** 冲突裁决。两个方向都会先保住被覆盖的那一份。 */
         async resolveSyncConflict(direction) {
             const conflict = this.syncConflict;
+            if (this.localError) {
+                this.syncError = '请先保存本机修改，再重新比较';
+                this.renderSyncDialog();
+                return;
+            }
             if (!conflict || !this.syncConnection || !this.canRunOrdinarySync()) return;
+            const context = this.syncContextSnapshot();
+            const localRevision = this.localRevision;
+            const syncRevision = this.syncRecordRevision;
+            const unchanged = () => this.syncConflict === conflict && this.syncContextHeld(context) &&
+                this.localRevision === localRevision && this.syncRecordRevision === syncRevision &&
+                !this.localError && !this.localPending && !this.localSettingsChanged() && JSON.stringify(this.syncPayload()) === JSON.stringify(conflict.local);
             const connection = { ...this.syncConnection };
             delete connection.comparison;
-            // 单槽恢复记录即将被新恢复点替代时，先给出来源和时间并要求确认。
-            // 冲突页同时提供旧副本导出入口，用户可以先下载再继续。
-            if (this.syncRecovery) {
-                const source = this.syncRecovery.direction === 'cloud' ? '云端' : '本机';
-                const target = direction === 'cloud' ? '本机' : '云端';
-                if (!await this.confirmAction(`继续后，现有${source}恢复副本（${this.syncRelTime(this.syncRecovery.savedAt)}）会被新的${target}恢复副本替换。需要保留旧副本时，请先在冲突页导出。`, '替换恢复副本')) return;
-            }
+            const target = direction === 'cloud' ? '本机' : '云端';
+            const previous = [this.syncRecovery, this.syncOtherRecovery].find(point => point && point.direction !== direction);
+            const warning = previous
+                ? '将更新' + new Date(previous.savedAt).toLocaleString('zh-CN') + '的' + target + '恢复副本。需要保留旧副本时，请先在冲突页导出。'
+                : '将先在此设备上保存' + target + '恢复副本。';
+            if (!await this.showUiDialog({
+                title: '确认覆盖' + target + '配置？', danger: true, confirmText: '覆盖' + target,
+                message: '操作后' + target + '将使用' + (direction === 'cloud' ? '云端' : '本机') + '版本。' + warning
+            })) return;
             if (this.syncConflict !== conflict || !this.syncConnection || !this.canRunOrdinarySync()) return;
             const current = this.syncPayload();
-            if (JSON.stringify(current) !== JSON.stringify(conflict.local)) {
+            if (!unchanged()) {
                 conflict.local = current;
                 this.syncError = '本机内容已更新，请重新比较后选择';
                 this.renderSyncDialog();
                 return;
             }
-            if (direction === 'cloud') {
-                let cloud;
-                try { cloud = await this.fetchSyncCloud(); }
-                catch (error) { this.setSyncStatus('conflict'); this.syncError = '读取云端失败：' + error.message; this.renderSyncDialog(); return; }
-                if (cloud.revision !== conflict.baseRevision) {
-                    // 期间云端又变了：重新摆一次候选，不改任何东西。
-                    this.syncConflict = { local: conflict.local, cloud: { config: cloud.config, modules: cloud.modules }, baseRevision: cloud.revision, updatedAt: cloud.updatedAt };
+            let cloud;
+            try { cloud = await this.fetchSyncCloud(); }
+            catch (error) {
+                if (this.syncConflict === conflict && this.syncContextHeld(context)) {
+                    if (this.canHandleSyncReadError(error) && await this.handleSyncTerminal(error)) return;
                     this.setSyncStatus('conflict');
-                    this.syncError = '云端又有了新的修改，请重新选择';
+                    this.syncError = '读取云端失败：' + error.message;
+                    this.renderSyncDialog();
+                }
+                return;
+            }
+            if (!unchanged()) {
+                if (this.syncConflict === conflict) {
+                    conflict.local = this.syncPayload();
+                    this.syncError = '本机内容已更新，请重新比较后选择';
+                    this.renderSyncDialog();
+                }
+                return;
+            }
+            if (cloud.revision !== conflict.baseRevision) {
+                // 云端再次推进，仅持久化新的比较候选，保留原基线和恢复副本。
+                this.syncConflict = { local: conflict.local, cloud: { config: cloud.config, modules: cloud.modules }, baseRevision: cloud.revision, updatedAt: cloud.updatedAt };
+                this.setSyncStatus('conflict');
+                this.syncError = '云端又有了新的修改，请重新选择';
+                try {
+                    await this.persistSyncRecord({
+                        guard: { ...context, localRevision, config: current.config },
+                        connection: { ...this.syncConnection, comparison: cloud }
+                    });
+                    if (this.storagePaused) return;
+                    this.notifySyncPeers('changed');
+                } catch (error) {
+                    this.syncError = '最新比较未保存，请保留两端副本并重新核对：' + error.message;
+                }
+                this.renderSyncDialog();
+                return;
+            }
+            if (direction === 'cloud' || (this.syncContentEqual(current.config, cloud.config, current.modules, cloud.modules))) {
+                try { await this.applyCloudConfig(cloud); }
+                catch (error) {
+                    this.syncError = '本机未保存，请重新比较：' + error.message;
                     this.renderSyncDialog();
                     return;
                 }
-                if (this.syncConflict !== conflict || !this.canRunOrdinarySync() || !this.syncConnection) return;
-                await this.persistSyncRecord({ pending: null });
-                await this.applyCloudConfig(cloud);
-                await this.persistSyncRecord({ connection: { ...connection, revision: cloud.revision, generation: cloud.generation }, uploadedPayloadKey: this.syncPayloadKey(), lastSuccessAt: Date.now() });
+                if (this.storagePaused) return;
                 this.syncConflict = null;
                 this.syncError = '';
-                this.setSyncStatus('synced');
-                this.showToast('已采用云端配置，本机被替换的那一份已保留');
+                this.setSyncStatus(this.syncSettledStatus());
+                this.notifySyncPeers('changed');
+                this.showToast(this.syncContentEqual(current.config, cloud.config)
+                    ? '两侧内容一致，已更新同步基线' : '已采用云端配置，本机被替换的那一份已保留');
                 return;
             }
             // 保留本机：以**检查时**的云端 revision 为基线重提。云端若已再变，
             // 服务端会再给一次 409，那时重新摆候选并说明原因。
             // 被覆盖的是云端那一份 → 与「采用云端」方向对称，先把它留在本机。
-            await this.persistSyncRecord({
-                connection,
-                recovery: { direction: 'cloud', savedAt: Date.now(), config: conflict.cloud.config, modules: conflict.cloud.modules || {} },
-                pending: {
-                    operationId: crypto.randomUUID(),
-                    content: conflict.local,
-                    payloadKey: this.syncPayloadKey(),
-                    baseRevision: conflict.baseRevision,
-                    createdAt: Date.now()
-                }
-            });
+            try {
+                await this.persistSyncRecord({
+                    guard: { ...context, localRevision, config: current.config, isCurrent: unchanged }, connection,
+                    recovery: { direction: 'cloud', savedAt: Date.now(), config: cloud.config, modules: cloud.modules || {} },
+                    pending: {
+                        owner: this.syncTaskOwner(),
+                        operationId: crypto.randomUUID(),
+                        content: conflict.local,
+                        payloadKey: this.syncPayloadKey(),
+                        baseRevision: conflict.baseRevision,
+                        createdAt: Date.now()
+                    }
+                });
+            } catch (error) {
+                this.syncError = '本机未保存，请重新比较：' + error.message;
+                this.renderSyncDialog();
+                return;
+            }
+            if (this.storagePaused) return;
             this.syncConflict = null;
             this.syncError = '';
             this.setSyncStatus(navigator.onLine === false ? 'pending' : 'syncing');
+            if (this.localPending || this.localError || this.localSettingsChanged() ||
+                JSON.stringify(current) !== JSON.stringify(this.syncPayload())) {
+                return this.protectLateLocalEdit();
+            }
             await this.startSyncUpload();
         }
 
@@ -3003,7 +4561,7 @@
                     const actions = [
                         ['up', '↑', '上移', i === 0],
                         ['down', '↓', '下移', i === draft.searchEngines.length - 1],
-                        ['delete', '✕', '删除', draft.searchEngines.length === 1]
+                        ['delete', '✕', '删除', e.id === draft.searchEngine || draft.searchEngines.length === 1]
                     ].map(([action, glyph, label, disabled]) =>
                         `<button type="button" class="btn btn-sm" data-action="${action}" title="${label}" aria-label="${position} ${label}"${disabled ? ' disabled' : ''}>${glyph}</button>`).join('');
                     return `<div class="local-engine-item" data-index="${i}">`
@@ -3030,7 +4588,9 @@
             const syncDefaultBadge = () => {
                 [...editor.children].forEach((row, i) => {
                     const badge = row.querySelector('.local-engine-badge');
-                    if (badge) badge.textContent = draft.searchEngines[i]?.id === draft.searchEngine ? '默认' : '';
+                    const current = draft.searchEngines[i]?.id === draft.searchEngine;
+                    if (badge) badge.textContent = current ? '默认' : '';
+                    row.querySelector('[data-action="delete"]').disabled = current || draft.searchEngines.length === 1;
                 });
             };
             select.onchange = () => { draft.searchEngine = select.value; syncDefaultBadge(); };
@@ -3046,9 +4606,9 @@
                 if (!action) return;
                 const list = draft.searchEngines;
                 const index = indexOf(event);
-                if (action === 'delete' && list.length > 1) {
-                    const [removed] = list.splice(index, 1);
-                    if (removed.id === draft.searchEngine) draft.searchEngine = list[0].id;
+                if (action === 'delete') {
+                    if (list.length <= 1 || list[index]?.id === draft.searchEngine) return;
+                    list.splice(index, 1);
                 } else {
                     const target = action === 'up' ? index - 1 : index + 1;
                     if (target < 0 || target >= list.length) return;
@@ -3062,7 +4622,9 @@
                 render();
                 editor.querySelector('.local-engine-item:last-child input').focus();
             };
-            $('#localClearIconCacheBtn').onclick = async () => {
+            const clearIcons = $('#localClearIconCacheBtn');
+            clearIcons.hidden = !!window.__pabuBasicHome;
+            clearIcons.onclick = clearIcons.hidden ? null : async () => {
                 await this.ensureBookmarkIcons();
                 if (typeof this.clearBookmarkIconCache === 'function') this.clearBookmarkIconCache();
             };
@@ -3080,35 +4642,31 @@
          */
         bindLocalNavigation() {
             this.setLocalStatus(this.localError || '仅保存在本机', !!this.localError);
-            window.addEventListener('resize', () => this.closeLocalSelects());
-            document.addEventListener('pointerdown', event => {
-                if (!event.target.closest?.('.local-select, .home-theme-switcher')) this.closeLocalSelects();
-            }, true);
-            window.addEventListener('scroll', event => {
-                if (!event.target.closest?.('.local-select-menu')) {
-                    const openMenu = document.querySelector('.local-select-menu:popover-open');
-                    // 打开菜单时的焦点/布局滚动会以 document 为目标冒泡到这里，不能把它当成用户滚动。
-                    if (openMenu && performance.now() - Number(openMenu.dataset.openedAt || 0) < 300) return;
-                    this.closeLocalSelects();
-                }
-            }, { capture: true, passive: true });
             $('#localSettingsToggle').onclick = () => this.setLocalDrawerOpen($('#localNavigationTools').dataset.open !== 'true');
             $('#localSettingsForm').addEventListener('change', () => this.syncLocalSelects());
             $('#localSettingsForm').onsubmit = event => { event.preventDefault(); this.saveEditSession(); };
             $('#localCancelBtn').onclick = () => this.cancelEditSession();
-            $('#localUndoBtn').onclick = async () => {
-                if (this.localSettingsChanged() && !await this.confirmAction('撤销将替换尚未保存的设置，是否继续？', '撤销上一操作')) return;
-                await this.saveLocalNavigation(this.config, true);
-            };
+            $('#localUndoBtn').onclick = () => this.previewLocalChange(
+                this.localPrevious, this.localRevision, '撤销上一操作', '', true
+            ).catch(error => this.showToast(error.message, 'error'));
+            $('#localCheckpointRestore').onclick = () => this.previewLocalChange(
+                this.localCheckpoint.config, this.localRevision, '恢复此版本'
+            ).catch(error => this.showToast(error.message, 'error'));
+            $('#localCheckpointExport').onclick = () => this.exportLocalNavigation(this.localCheckpoint);
             $('#localExportBtn').onclick = () => this.exportLocalNavigation();
+            $('#localHtmlBtn').onclick = async () => {
+                try {
+                    await import('./bookmark-backup.js');
+                    this.downloadNavigation(window.BookmarkBackup.toHtml(this.localSaved), 'text/html;charset=utf-8', 'pabu-bookmarks.html');
+                } catch (error) { this.showToast('导出失败：' + error.message, 'error'); }
+            };
             $('#localImportBtn').onclick = () => $('#localImportFile').click();
             $('#localImportFile').onchange = event => { this.importLocalNavigation(event.target.files[0]); event.target.value = ''; };
             $('#localResetBtn').onclick = () => this.resetLocalNavigation();
             $('#localAdoptBtn').onclick = async () => {
+                const draft = this.localDraftKey();
                 if (await this.confirmAction('放弃当前草稿并采用其他标签页已保存的版本？', '采用已保存版本')) {
-                    this.localSettingsDraft = null;
-                    this.exitEditLayout();
-                    await this.refreshLocalNavigation(true);
+                    await this.refreshLocalNavigation(true, draft);
                 }
             };
             if ('BroadcastChannel' in window) {
@@ -3116,7 +4674,7 @@
                 this.localChannel.onmessage = () => this.refreshLocalNavigation();
             }
             window.addEventListener('beforeunload', event => {
-                if (this.transferActive || this.localPending || this.localError || this.localSettingsChanged() || $('.ui-dialog-overlay input, .ui-dialog-overlay textarea')) { event.preventDefault(); event.returnValue = ''; }
+                if (this.transferActive || this.localPending || this.localError || this.localSettingsChanged() || this.hasPasteDraft() || $('.ui-dialog-overlay input, .ui-dialog-overlay textarea')) { event.preventDefault(); event.returnValue = ''; }
             });
             window.addEventListener('focus', () => this.refreshLocalNavigation());
             window.addEventListener('online', () => this.checkAdministratorSync());
@@ -3124,12 +4682,24 @@
 
         async init() {
             try {
-                this.initialSession = this.loadSession();
-                this.initialSession.catch(() => {});
-                await this.loadLocalNavigation();
-                this.migrateConfig();
-                this.applyTheme();
-                this.render();
+                if (this.adminPage) this.identityMarker = this.readIdentityMarker();
+                else {
+                    this.initialSession = this.boundedSessionProbe();
+                    this.initialSession.catch(() => {});
+                    await this.loadLocalNavigation();
+                    if (this.storagePaused) throw new Error('个人存储已暂停');
+                    this.migrateConfig();
+                    // 首页可以先编辑，云端操作等身份探测和第二次归属核对。
+                    this.syncRestoring = true;
+                    await this.loadSyncState(true);
+                    if (window.__pabuSiteDefaults) {
+                        const defaults = await window.__pabuSiteDefaults;
+                        this.guestEditing = defaults.guestEditing;
+                        document.documentElement.dataset.showClock = String(defaults.showClock);
+                    }
+                    this.applyTheme();
+                    this.render();
+                }
                 this.bind();
                 if (this.adminPage) {
                     document.title = 'Pabu 管理后台';
@@ -3139,13 +4709,29 @@
                 }
                 requestAnimationFrame(() => {
                     if (this.adminPage) this.openAdminPage();
-                    else this.restoreSession();
-                    this.loadSyncState();
+                    else {
+                        this.sessionProbe = this.restoreSession();
+                        this.loadSyncState();
+                    }
                 });
                 const register = () => navigator.serviceWorker?.register('/sw.js').catch(error => console.warn('Service worker registration failed:', error));
                 if (document.readyState === 'complete') register();
                 else window.addEventListener('load', register, { once: true });
             } catch (e) {
+                if (this.storagePaused && !this.adminPage) {
+                    const loader = $('#loader');
+                    loader.className = 'storage-notice';
+                    loader.textContent = '个人导航暂时无法打开，已暂停写入和同步。请保留站点数据，核对版本和可用空间。';
+                    const retry = document.createElement('button');
+                    retry.textContent = '重试';
+                    retry.onclick = () => {
+                        retry.disabled = true;
+                        this.init();
+                    };
+                    loader.append(retry);
+                    window.offerLocalExport?.(loader);
+                    return;
+                }
                 console.error('初始化失败:', e);
                 $('#loader').remove();
                 document.body.innerHTML = '<div style="padding:40px;text-align:center;color:#666">页面加载失败，请刷新重试</div>';
@@ -3333,7 +4919,14 @@
         }
 
         applyTheme() {
-            const appearance = window.NavigationSchema.appearance({ ...this.config, theme: this.resolveTheme() });
+            if (this.adminPage) {
+                document.documentElement.dataset.themeStyle = 'liquid';
+                document.documentElement.dataset.theme = 'light';
+                syncGlassControls();
+                return;
+            }
+            const appearance = window.NavigationSchema.appearance({ ...this.config, theme: this.resolveTheme(),
+                themeStyle: window.__pabuBasicHome ? 'classic' : this.config.themeStyle });
             const theme = appearance.mode;
             const root = document.documentElement;
             root.dataset.themeStyle = appearance.style;
@@ -3375,7 +4968,7 @@
 
         renderEngines() {
             const current = this.selectedEngine();
-            const temporary = current.id !== this.config.searchEngine;
+            const temporary = current.id === this.nextSearchEngine;
             const button = $('#engineBtn');
             $('#engineName').textContent = current.name;
             button.dataset.temporary = String(temporary);
@@ -3388,7 +4981,7 @@
                 `<button type="button" aria-pressed="${e.id === current.id}" class="engine-option${e.id === current.id ? ' active' : ''}" style="--option-index:${i}" data-id="${this.esc(e.id)}">${this.esc(e.name)}</button>`
             ).join('') + `<div class="engine-preferences">
                 <button type="button" role="switch" aria-checked="${!this.temporaryEngineMode}">记住选择<i></i></button>
-                <button type="button" data-manage-engines>管理搜索引擎<span aria-hidden="true">›</span></button>
+                <button type="button" data-manage-engines ${this.canEditHome() ? '' : 'hidden'}>管理搜索引擎<span aria-hidden="true">›</span></button>
             </div>`;
         }
 
@@ -3425,6 +5018,8 @@
         renderGrid(surface = this.homeSurface) {
             surface = this.surfaceOf(surface);
             const grid = surface.host;
+            surface.cancelGridDrag?.();
+            if (!(surface.showIcons ?? surface.getConfig().showBookmarkIcons)) this.cancelManualBookmarkIcons?.(surface);
             const fragment = document.createDocumentFragment();
             // 编辑态多生成两类节点：分类头的手柄/删除按钮，与每类末尾的
             // ＋占位卡。**不进编辑态的模板与改动前逐字相同**，
@@ -3450,6 +5045,8 @@
                         <div class="category-header"${editing ? ' draggable="true"' : ''}>
                             <h2 class="category-title">${this.esc(cat.name)}</h2>
                             ${editing ? `<button type="button" class="category-action category-drag" title="拖拽调整分类顺序" aria-label="拖拽调整分类顺序">⠿</button>
+                            <button type="button" class="category-action" data-move-cat="-1" aria-label="前移 ${this.esc(cat.name)}"${catIdx ? '' : ' disabled'}>↑</button>
+                            <button type="button" class="category-action" data-move-cat="1" aria-label="后移 ${this.esc(cat.name)}"${catIdx === surface.getConfig().categories.length - 1 ? ' disabled' : ''}>↓</button>
                             <button type="button" class="category-action category-edit" data-edit-cat="${catIdx}" title="重命名分类">✎</button>
                             <button type="button" class="category-action category-del" data-del-cat="${catIdx}" title="删除分类" aria-label="删除分类 ${this.esc(cat.name)}">✕</button>` : ''}
                         </div>
@@ -3458,6 +5055,11 @@
                 `);
                 section.dataset.groupId = cat.id;
                 const bms = $('.bookmarks', section);
+                // 普通主题桌面正文为八列。按行预留高度，书签及焦点顺序仍由完整 DOM 提供。
+                if (surface === this.homeSurface && !editing && !surface.getConfig().showBookmarkIcons && cat.bookmarks.length) {
+                    bms.style.setProperty('--text-grid-height', (Math.ceil(cat.bookmarks.length / 8) * 50 - 8) + 'px');
+                    bms.classList.add('text-grid');
+                }
                 cat.bookmarks.forEach((bm, bmIdx) => {
                     bms.appendChild(this.createBookmark(bm, catIdx, bmIdx, surface));
                 });
@@ -3480,7 +5082,7 @@
                 img.removeAttribute('src');
             }
             grid.replaceChildren(fragment);
-            if (typeof this.queueBookmarkIcon === 'function') {
+            if (!surface.preview && typeof this.queueBookmarkIcon === 'function') {
                 for (const img of grid.querySelectorAll('.bookmark-icon[data-icon-mode]')) {
                     if (this.bookmarkIconObserver) this.bookmarkIconObserver.observe(this.bookmarkIconObserverTarget(img));
                     else this.queueBookmarkIcon(img, 0);
@@ -3502,10 +5104,12 @@
             // 导航书签默认不显示图标，只有显式开启 true 时才显示。
             // 显示图标时，图标位置位于文字左侧，获取网站的真实图片并裁剪缩放为统一合适大小和形状。
             // 图片加载失败时回退到首字字母牌。
-            const showIcons = surface.getConfig().showBookmarkIcons === true;
+            const showIcons = !window.__pabuBasicHome && (surface.showIcons ?? (surface.getConfig().showBookmarkIcons === true));
             let icon = '';
-            if (showIcons) {
-                const initial = Array.from(String(bm.title || '').trim())[0] || '?';
+            const initial = showIcons ? Array.from(String(bm.title || '').trim())[0] || '?' : '';
+            if (showIcons && surface.preview) {
+                icon = `<span class="bookmark-icon bookmark-icon-fallback" aria-hidden="true">${this.esc(initial.toUpperCase())}</span>`;
+            } else if (showIcons) {
                 let iconMode = 'auto';
                 if (bm.iconUrl) {
                     iconMode = 'custom';
@@ -3524,14 +5128,56 @@
         }
 
         bind() {
+            window.addEventListener('resize', () => this.closeLocalSelects());
+            document.addEventListener('pointerdown', event => {
+                if (!event.target.closest?.('.local-select, .home-theme-switcher')) this.closeLocalSelects();
+            }, true);
+            window.addEventListener('scroll', event => {
+                if (!event.target.closest?.('.local-select-menu')) {
+                    const openMenu = document.querySelector('.local-select-menu:popover-open');
+                    // 打开菜单时的焦点/布局滚动会以 document 为目标冒泡到这里，不能把它当成用户滚动。
+                    if (openMenu && performance.now() - Number(openMenu.dataset.openedAt || 0) < 300) return;
+                    this.closeLocalSelects();
+                }
+            }, { capture: true, passive: true });
+            const identityChanged = marker => {
+                marker = this.readIdentityMarker() || marker;
+                if (marker && marker === this.identityMarker && marker !== 'changed') return;
+                this.identityMarker = marker;
+                this.checkAdministratorSync(true);
+            };
+            window.addEventListener('storage', event => { if (event.key === 'pabu-auth-reset') identityChanged(event.newValue); });
+            if ('BroadcastChannel' in window) { this.authChannel = new BroadcastChannel('pabu-auth'); this.authChannel.onmessage = event => identityChanged(event.data); }
+            setInterval(() => { if (!document.hidden) this.checkAdministratorSync(); }, 30000);
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) this.checkAdministratorSync(); if (!this.adminPage) this.onSyncVisibilityChange(); });
+            if (this.adminPage) {
+                this.bindKeyboardViewport();
+                window.addEventListener('online', () => { if (this.logoutUnknown) this.checkAdministratorSync(); });
+                window.addEventListener('beforeunload', event => {
+                    if (this.authenticated && (this.adminPreferences?.dirty || this.adminPreferences?.saving || this.syncPolicyDraft || this.policySaving || this.policyUnconfirmed || this.configDirty || this.originalSiteDraft || this.pendingNavigation)) {
+                        event.preventDefault();
+                        event.returnValue = '';
+                    }
+                });
+                document.addEventListener('keydown', event => {
+                    if (event.key === 'Escape' && !event.defaultPrevented && !$('#modal').hidden && !$('.ui-dialog-overlay')) $('#cancelBtn').click();
+                });
+                $('#modalBackdrop').onclick = () => $('#cancelBtn').click();
+                $('#cancelBtn').onclick = async () => {
+                    if ((await this.closeAdmin()) && this.adminPage) location.href = '/';
+                };
+                $('#saveBtn').onclick = () => this.save();
+                $('#modal .modal-content').addEventListener('keydown', event => {
+                    if (event.key !== 'Tab' || $('#modal').hidden || $('.ui-dialog-overlay')) return;
+                    const items = [...$('#modal .modal-content').querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]')].filter(el => el.getClientRects().length);
+                    if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
+                    if (!event.shiftKey && document.activeElement === items.at(-1)) { event.preventDefault(); items[0]?.focus(); }
+                });
+                return;
+            }
             this.bindLocalNavigation();
             this.bindSyncDialog();
             this.syncEditEntries();
-            const identityChanged = () => this.checkAdministratorSync();
-            window.addEventListener('storage', event => { if (event.key === 'pabu-auth-reset') identityChanged(); });
-            if ('BroadcastChannel' in window) { this.authChannel = new BroadcastChannel('pabu-auth'); this.authChannel.onmessage = identityChanged; }
-            setInterval(() => { if (!document.hidden) this.checkAdministratorSync(); }, 30000);
-            document.addEventListener('visibilitychange', () => { if (!document.hidden) this.checkAdministratorSync(); this.onSyncVisibilityChange(); });
             window.addEventListener('online', () => this.onSyncOnline());
             window.addEventListener('offline', () => this.onSyncOffline());
             $('#modeBtn').onclick = () => this.exitPasteMode();
@@ -3577,25 +5223,25 @@
             $('#captionShareText').onclick = () => {
                 const input = $('#searchInput');
                 const text = input.value.trim().replace(/^[>》]\s*/, '');
-                input.value = '> ' + text;
+                if (!this.pasteMode) input.value = '> ' + text;
                 input.focus();
                 input.setSelectionRange(input.value.length, input.value.length);
                 this.handleSearchInput(input);
                 this.autoGrowPasteInput();
+                this.openShareWorkspace('text');
             };
             $('#captionShareFile').onclick = () => {
                 const input = $('#searchInput');
-                input.value = '》';
-                input.focus();
-                input.setSelectionRange(1, 1);
-                this.handleSearchInput(input);
+                if (!this.pasteMode) {
+                    input.value = '》';
+                    input.focus();
+                    input.setSelectionRange(1, 1);
+                    this.handleSearchInput(input);
+                }
+                this.openShareWorkspace('file');
                 $('#transferFileInput').click();
             };
-            $('#captionPickup').onclick = () => {
-                const input = $('#searchInput');
-                input.focus();
-                input.select();
-            };
+            $('#captionPickup').onclick = () => this.openShareWorkspace('receive');
             $('#transferFileInput').onchange = async event => {
                 const file = event.target.files && event.target.files[0];
                 event.target.value = '';
@@ -3615,17 +5261,6 @@
                 event.preventDefault(); this.cancelEditSession();
             });
             window.addEventListener('resize', () => this.closeLocalSelects());
-            $('#modalBackdrop').onclick = () => this.closeAdmin();
-            $('#cancelBtn').onclick = async () => {
-                if ((await this.closeAdmin()) && this.adminPage) location.href = '/';
-            };
-            $('#saveBtn').onclick = () => this.save();
-            $('#modal .modal-content').addEventListener('keydown', event => {
-                if (event.key !== 'Tab' || $('#modal').hidden || $('.ui-dialog-overlay')) return;
-                const items = [...$('#modal .modal-content').querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]')].filter(el => el.getClientRects().length);
-                if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
-                if (!event.shiftKey && document.activeElement === items.at(-1)) { event.preventDefault(); items[0]?.focus(); }
-            });
             const engineBtn = $('#engineBtn'), dropdown = $('#engineDropdown');
             engineBtn.onclick = event => {
                 event.stopPropagation();
@@ -3695,7 +5330,16 @@
                 if (!event.target.closest('.search-wrapper')) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); }
             };
             document.onkeydown = event => {
-                if (event.key !== 'Escape') return;
+                if (event.key === '/' && !event.defaultPrevented && !event.isComposing &&
+                    !event.ctrlKey && !event.metaKey && !event.altKey && !this.editLayout && !this.pasteMode &&
+                    !event.target.closest('input, textarea, select, [contenteditable]') &&
+                    !$('.ui-dialog-overlay, .help-overlay, .fav-dialog-overlay, .share-desk, #engineDropdown:not([hidden]), [popover]:popover-open')) {
+                    event.preventDefault();
+                    input.focus();
+                    input.select();
+                    return;
+                }
+                if (event.key !== 'Escape' || event.defaultPrevented) return;
                 if (!dropdown.hidden) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); engineBtn.focus(); }
                 else if (!$('#modal').hidden) {
                     this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = '/'; });
@@ -3703,9 +5347,10 @@
                 else if (this.pasteMode) this.exitPasteMode();
                 else {
                     const pickup = this.resolvePickup(input.value);
-                    if (pickup.pickup) {
+                    if (pickup.active) {
+                        event.preventDefault?.();
                         this.pickupDismissedCode = pickup.pickup.key;
-                        this.syncSearchSubmitLabel(false, this.isFileShareTrigger((input.value || '')[0]));
+                        this.handleSearchInput(input);
                     }
                 }
             };
@@ -3804,9 +5449,12 @@
         moveBookmark(fromCat, fromBm, toCat, toBm, surface = this.homeSurface) {
             surface = this.surfaceOf(surface);
             const cats = surface.getConfig().categories;
+            // 落点按移除前的位置计算。先换算插入位置，原位落下保留上次撤销。
+            const sameCategory = fromCat === toCat;
+            const insertAt = sameCategory && fromBm < toBm ? toBm - 1 : toBm;
+            if (sameCategory && insertAt === fromBm) return;
             const [item] = cats[fromCat].bookmarks.splice(fromBm, 1);
-            if (fromCat === toCat && fromBm < toBm) toBm--;
-            cats[toCat].bookmarks.splice(toBm, 0, item);
+            cats[toCat].bookmarks.splice(insertAt, 0, item);
             this.renderGrid(surface);
             surface.changed();
         }
@@ -3834,6 +5482,7 @@
             if (!grid) return;
             let dragFrom = null;
             let dragKind = null;
+            let source = null;
             // pointerdown 落在哪个区域，比 dragstart.target 更可靠：
             // 分类的宿主是 .category-header，而书签是 section 内部的 <a>，
             // 两者在 dragstart.target 上无法区分（都解析到最近的 draggable）。
@@ -3870,6 +5519,23 @@
                 downOnCategory = !!event.target.closest('.category-header');
             });
 
+            const rememberSource = node => {
+                const config = surface.getConfig();
+                const index = catIndexOf(node);
+                const category = config.categories[index];
+                const item = dragKind === 'cat' ? category : category?.bookmarks[dragFrom.bm];
+                const tinted = dragKind === 'cat' ? node.closest('.category') : node;
+                source = { node, config, index, category, item, tinted };
+                tinted?.classList.add('is-dragging');
+            };
+            const currentSource = () => {
+                if (!source || !surface.isEditing()) return false;
+                const { node, config, index, category, item } = source;
+                return !!item && grid.contains(node) && surface.getConfig() === config &&
+                    config.categories[index] === category && catIndexOf(node) === index &&
+                    (dragKind === 'cat' || (bmIndexOf(node) === dragFrom.bm && category.bookmarks[dragFrom.bm] === item));
+            };
+
             grid.addEventListener('dragstart', event => {
                 if (!surface.isEditing()) return;
                 if (downOnCategory) {
@@ -3879,8 +5545,7 @@
                     // 但此前没有任何代码给分类加过这个 class——空规则。
                     // 注意它挂在整个 <section> 上，所以拖一个分类会把它下面
                     // 所有书签卡一起压暗 45%，不是只压暗把手。
-                    const source = event.target.closest('.category');
-                    if (source) source.classList.add('is-dragging');
+                    rememberSource(event.target);
                     event.dataTransfer.effectAllowed = 'move';
                     event.dataTransfer.setData('text/plain', String(dragFrom));
                     return;
@@ -3897,55 +5562,73 @@
                 }
                 dragKind = 'bm';
                 dragFrom = { cat: catIndexOf(card), bm: bmIndexOf(card) };
-                card.classList.add('is-dragging');
+                rememberSource(card);
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', card.dataset.bm);
             });
 
+            let insertion;
+            const clearInsertion = () => {
+                if (!insertion) return;
+                delete insertion.dataset.insert;
+                insertion.classList.remove('drop-target');
+                insertion = null;
+            };
+            grid.addEventListener('dragleave', event => {
+                if (!grid.contains(event.relatedTarget)) clearInsertion();
+            });
             grid.addEventListener('dragover', event => {
-                if (!surface.isEditing() || !dragKind) return;
+                if (!dragKind) return;
+                if (!currentSource()) return cancelNativeDrag();
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
-                if (dragKind !== 'cat') return;
-                // 分类拖拽的落点提示：拖到谁头上，谁就压暗。
-                // 书签拖拽靠 .is-dragging 半透明表达（卡片多、逐个高亮反而吵）。
+                clearInsertion();
                 const section = event.target.closest('.category');
-                $$('.category.drop-target', grid).forEach(n => n.classList.remove('drop-target'));
-                if (section && +section.dataset.cat !== dragFrom) {
+                if (!section) return;
+                if (dragKind === 'bm') {
+                    const card = event.target.closest('.bookmark');
+                    insertion = card && !card.classList.contains('bookmark-add') ? card : section;
+                    insertion.dataset.insert = insertion === section ? 'end' : 'before';
+                } else if (+section.dataset.cat !== dragFrom) {
+                    insertion = section;
+                    section.dataset.insert = +section.dataset.cat > dragFrom ? 'after' : 'before';
                     section.classList.add('drop-target');
                 }
             });
 
             grid.addEventListener('drop', event => {
-                if (!surface.isEditing() || !dragKind) return;
+                clearInsertion();
+                if (!dragKind) return;
+                if (!currentSource()) return cancelNativeDrag();
                 event.preventDefault();
                 if (dragKind === 'cat') {
                     const to = catIndexOf(event.target);
                     // 落在自己身上不算移动，必须严格不同才搬
-                    if (to >= 0 && to !== dragFrom) this.moveCategory(dragFrom, to, surface);
+                    if (to >= 0 && to !== dragFrom && surface.getConfig().categories[to]) this.moveCategory(dragFrom, to, surface);
                     $$('.category.drop-target', grid).forEach(n => n.classList.remove('drop-target'));
                 } else {
                     const section = event.target.closest('.category');
                     const targetBm = event.target.closest('.bookmark');
                     const toCat = section ? +section.dataset.cat : -1;
-                    // 守卫必须在**解引用之前**。「＋ 添加分类」按钮与网格间隙
-                    // 都在任一 .category 之外，closest 返回 null → toCat = -1，
-                    // 而 categories[-1] 是 undefined。原写法把 if (toCat >= 0)
-                    // 放在求值之后，异常从监听器抛出，dragKind 的清理
-                    // （下面两行）不执行——拖拽状态就此卡住，下一次
-                    // dragover 仍认为在拖拽。
-                    if (toCat < 0) { dragKind = null; dragFrom = null; return; }
+                    // 添加分类按钮和网格间隙没有目标分类。
+                    const destination = surface.getConfig().categories[toCat];
+                    if (!destination) return cancelNativeDrag();
                     // 落在空白书签区（没有具体书签）时追加到该分类末尾
                     const toBm = targetBm && !targetBm.classList.contains('bookmark-add')
                         ? +targetBm.dataset.bm
-                        : surface.getConfig().categories[toCat].bookmarks.length;
+                        : destination.bookmarks.length;
                     if (toBm >= 0) this.moveBookmark(dragFrom.cat, dragFrom.bm, toCat, toBm, surface);
                 }
-                dragKind = null;
-                dragFrom = null;
+                cancelNativeDrag();
             });
 
-            grid.addEventListener('dragend', () => {
+            grid.addEventListener('dragend', cancelNativeDrag);
+            function cancelNativeDrag() {
+                clearInsertion();
+                downOnCategory = false;
+                if (!source) return;
+                source.tinted?.classList.remove('is-dragging');
+                source = null;
                 $$('.bookmark.is-dragging', grid).forEach(n => n.classList.remove('is-dragging'));
                 $$('.category.is-dragging', grid).forEach(n => n.classList.remove('is-dragging'));
                 // ⚠️ 落点高亮必须在这里也清一遍。drop 只在**松手点位于 #grid 内**
@@ -3956,8 +5639,8 @@
                 $$('.category.drop-target', grid).forEach(n => n.classList.remove('drop-target'));
                 dragKind = null;
                 dragFrom = null;
-                downOnCategory = false;
-            });
+            }
+            surface.cancelNativeDrag = cancelNativeDrag;
 
             grid.addEventListener('click', event => {
                 if (!surface.isEditing()) return;
@@ -3968,6 +5651,16 @@
 
                 if (target.closest('.category-add')) { event.preventDefault(); this.addHomeCategory(surface); return; }
 
+                const move = target.closest('[data-move-cat]');
+                if (move) {
+                    const from = catIndexOf(move), to = from + Number(move.dataset.moveCat);
+                    if (to < 0 || to >= surface.getConfig().categories.length) return;
+                    this.moveCategory(from, to, surface);
+                    const row = grid.querySelector('[data-cat="' + to + '"]');
+                    const next = row?.querySelector('[data-move-cat="' + move.dataset.moveCat + '"]:enabled');
+                    (next || row?.querySelector('.category-edit'))?.focus();
+                    return;
+                }
                 const delCat = target.closest('.category-del');
                 if (delCat) { event.preventDefault(); this.deleteHomeCategory(+delCat.dataset.delCat, surface); return; }
 
@@ -4053,23 +5746,23 @@
             const resolveTarget = (x, y) => {
                 const el = document.elementFromPoint(x, y);
                 if (!el) return null;
-                const add = el.closest('.bookmark-add, .category-add');
-                // ＋ 卡片是新增入口，不参与排序
-                if (add) return null;
-                const card = el.closest('.bookmark');
+                if (el.closest('.category-add')) return null;
+                // 添加卡只作为末尾落点，仍禁止从它起拖。
+                const card = el.closest('.bookmark-add') ? null : el.closest('.bookmark');
                 const section = el.closest('.category');
                 const toCat = section ? +section.dataset.cat : -1;
                 if (toCat < 0) return null;
-                const toBm = card && card.dataset.bm !== undefined
-                    ? +card.dataset.bm
-                    : surface.getConfig().categories[toCat].bookmarks.length;
-                return { card: !!card, cat: toCat, bm: toBm, section };
+                const category = surface.getConfig().categories[toCat];
+                if (!category || !grid.contains(section)) return null;
+                const toBm = card && card.dataset.bm !== undefined ? +card.dataset.bm : category.bookmarks.length;
+                return { card, cat: toCat, bm: toBm, section, category, item: category.bookmarks[toBm] };
             };
 
             grid.addEventListener('pointerdown', event => {
                 // 只接触摸。鼠标走已验证的原生 DnD，两条路径**互不重叠**：
                 // 桌面端若也进这条路径，就要额外处理「一按就拖 vs 选文字」。
                 if (event.pointerType !== 'touch' || event.button !== 0) return;
+                if (hold || drag || event.isPrimary === false) return;
                 if (!surface.isEditing()) return;
                 // ✎/✕ 上按下不拖（同 pointerdown 的排除，见 bindGridEdit）
                 if (event.target.closest('.category-action:not(.category-drag)')) return;
@@ -4086,13 +5779,21 @@
                         ? catIndexOf(header)
                         : { cat: catIndexOf(card), bm: +card.dataset.bm }
                 };
-                clearHold();
+                const config = surface.getConfig();
+                const index = catIndexOf(node);
+                const category = config.categories[index];
+                const item = header ? category : category?.bookmarks[source.from.bm];
+                if (!item) return;
+                const current = () => surface.isEditing() && grid.contains(node) && surface.getConfig() === config &&
+                    config.categories[index] === category && catIndexOf(node) === index &&
+                    (header || category.bookmarks[source.from.bm] === item);
                 hold = {
                     ...source,
                     // pointerId 必须存下来：settle 用它判断「这次松手是不是
                     // 这一根手指」。早先没存，settle 里 `hold.pointerId` 恒为
                     // undefined，与任何 pointerId 都不相等——于是那一道守卫
                     // 只能靠 `!event` 兜底，pointercancel 路径上 hold 清不掉。
+                    initialTarget: event.target,
                     pointerId: event.pointerId,
                     x: event.clientX,
                     y: event.clientY,
@@ -4101,7 +5802,7 @@
                 node.classList.add('is-arming');
 
                 function activate(pointerId) {
-                    if (!hold) return;
+                    if (!hold || hold.pointerId !== pointerId) return;
                     const { node: n, kind, from } = hold;
                     clearHold();
                     // ⚠️ 「压暗谁」必须与「复原谁」是同一个元素。分类拖拽压暗的是
@@ -4110,20 +5811,19 @@
                     // 只要这次拖拽没提交（取消、落点无效），压暗就会一直留着。
                     // 所以把承载 class 的元素记进 drag，两边都读它。
                     const tinted = kind === 'cat' ? (n.closest('.category') || n) : n;
-                    drag = { id: pointerId, node: n, tinted, kind, from, to: null };
+                    if (!current()) return;
+                    drag = { id: pointerId, node: n, tinted, kind, from, current, to: null };
                     tinted.classList.add('is-dragging');
                     // 拖拽期间接管后续手势，并阻止滚动/缩放被浏览器抢走。
                     // touch-action 在 CSS 里**不能**这么写（会把滚动永久禁掉），
                     // 只能在激活这一刻取消。
                     try { n.setPointerCapture(pointerId); } catch (e) {}
-                    // 长按激活后必须压掉随后的 click，否则松手会顺带打开编辑框。
-                    // 桌面端靠 DnD 规范自动抑制 click，触摸端没有这个保证。
-                    suppressNextClick(n);
                 }
             });
 
             const move = event => {
                 if (hold) {
+                    if (event.pointerId !== hold.pointerId) return;
                     // 长按期间的漂移超过容忍 = 用户在滚动，不是想拖
                     const dx = event.clientX - hold.x;
                     const dy = event.clientY - hold.y;
@@ -4135,6 +5835,7 @@
                 }
                 if (!drag || event.pointerId !== drag.id) return;
                 event.preventDefault();
+                if (drag.marker) delete drag.marker.dataset.insert;
                 const target = resolveTarget(event.clientX, event.clientY);
                 if (!target) {
                     $$('.category.drop-target', grid).forEach(n => n.classList.remove('drop-target'));
@@ -4142,7 +5843,13 @@
                     return;
                 }
                 drag.to = target;
-                // 分类拖拽给出落点提示；书签拖拽靠 .is-dragging 半透明表达
+                if (drag.kind === 'bm') {
+                    drag.marker = target.card || target.section;
+                    drag.marker.dataset.insert = target.card ? 'before' : 'end';
+                } else if (target.cat !== drag.from) {
+                    drag.marker = target.section;
+                    drag.marker.dataset.insert = target.cat > drag.from ? 'after' : 'before';
+                }
                 $$('.category.drop-target', grid).forEach(n => n.classList.remove('drop-target'));
                 if (drag.kind === 'cat' && target.section && target.cat !== drag.from) {
                     target.section.classList.add('drop-target');
@@ -4152,7 +5859,8 @@
             const settle = event => {
                 if (hold && (!event || event.pointerId === hold.pointerId)) clearHold();
                 if (!drag || (event && event.pointerId !== drag.id)) return;
-                const { node, tinted, kind, from, to, id } = drag;
+                if (drag.marker) delete drag.marker.dataset.insert;
+                const { node, tinted, kind, from, to, id, current } = drag;
                 drag = null;
                 try { node.releasePointerCapture(id); } catch (e) {}
                 tinted.classList.remove('is-dragging');
@@ -4161,7 +5869,10 @@
                 // 不看这一条，松手就会把元素挪到一个用户没指过的地方。
                 // （一个曾经存在的 `moved` 标志被删掉了：它与 `!to` 等价，
                 //   变异验证显示删掉它没有任何用例转红，即它是死代码。）
-                if (!to) return;
+                if (!event || event.type === 'pointercancel' || !current()) return;
+                suppressNextClick(node);
+                if (!to || !grid.contains(to.section) || surface.getConfig().categories[to.cat] !== to.category) return;
+                if (kind === 'bm' && to.category.bookmarks[to.bm] !== to.item) return;
                 if (kind === 'cat') {
                     if (to.cat !== from) this.moveCategory(from, to.cat, surface);
                 } else if (to.cat !== from.cat || to.bm !== from.bm) {
@@ -4169,6 +5880,18 @@
                 }
             };
 
+            surface.cancelGridDrag = () => {
+                surface.cancelNativeDrag?.();
+                settle();
+            };
+            window.addEventListener('lostpointercapture', event => {
+                // 子节点把隐式捕获交给拖动宿主时，原节点也会收到丢失事件。
+                if (hold && hold.pointerId === event.pointerId) {
+                    const fromSource = event.target === hold.initialTarget || event.target === hold.node;
+                    if (fromSource && !hold.node.hasPointerCapture?.(event.pointerId)) clearHold();
+                }
+                if (drag?.id === event.pointerId && event.target === drag.node) settle();
+            });
             window.addEventListener('pointermove', move);
             window.addEventListener('pointerup', settle);
             window.addEventListener('pointercancel', settle);
@@ -4228,35 +5951,52 @@
             surface = this.surfaceOf(surface);
             const bm = surface.getConfig().categories[catIdx]?.bookmarks[bmIdx];
             if (!bm) return;
+            const iconsEnabled = () => !window.__pabuBasicHome && (surface.showIcons ?? (surface.getConfig().showBookmarkIcons === true));
             const result = await this.showUiDialog({
                 title: '编辑导航',
-                message: `所属分类：${surface.getConfig().categories[catIdx].name}`,
-                fields: [{ label: '标题', value: bm.title }, { label: '网址', value: bm.url }, { label: '自定义图标地址（可选）', value: bm.iconUrl || '', placeholder: '留空时自动获取' }],
-                options: [{ kind: 'checkbox', name: 'refreshIcon', value: 'true', label: '保存并刷新图标' }],
+                message: '更换分类时移至目标分类末尾。',
+                fields: [{ label: '标题', value: bm.title }, { label: '网址', value: bm.url }, { label: '自定义图标地址（可选）', value: bm.iconUrl || '', placeholder: '留空时自动获取' },
+                    { label: '所属分类', value: surface.getConfig().categories[catIdx].id,
+                        items: surface.getConfig().categories.map(c => ({ value: c.id, label: c.name })) },
+                    { label: '原分类内顺序', value: 'stay', items: [
+                        { value: 'stay', label: '保持位置' },
+                        { value: 'previous', label: '前移一位', disabled: bmIdx === 0 },
+                        { value: 'next', label: '后移一位', disabled: bmIdx === surface.getConfig().categories[catIdx].bookmarks.length - 1 }
+                    ] }],
+                options: iconsEnabled() ? [{ kind: 'checkbox', name: 'refreshIcon', value: 'true', label: '保存并刷新图标' }] : [],
                 confirmText: '保存',
                 validate: values => this.bookmarkFieldError(values)
             });
             if (!result) return;
             const [title, url, iconUrl] = result.values;
+            const categories = surface.getConfig().categories;
+            const destination = categories.find(c => c.id === result.values[3]);
+            const origin = categories[catIdx];
+            if (origin?.bookmarks[bmIdx] !== bm || !destination) return;
+            if (destination !== origin) {
+                origin.bookmarks.splice(bmIdx, 1);
+                destination.bookmarks.push(bm);
+            } else {
+                const offset = result.values[4] === 'next' ? 1 : result.values[4] === 'previous' ? -1 : 0;
+                const list = origin.bookmarks;
+                if (offset && list[bmIdx + offset]) [list[bmIdx], list[bmIdx + offset]] = [list[bmIdx + offset], bm];
+            }
             bm.title = title.trim();
             bm.url = url.trim();
             if (iconUrl.trim()) bm.iconUrl = iconUrl.trim(); else delete bm.iconUrl;
             surface.changed();
-            if (result.choices.refreshIcon) {
+            if (result.choices.refreshIcon && iconsEnabled()) {
+                this.renderGrid(surface);
+                const { id, url: target, iconUrl: icon } = bm;
+                const position = destination.bookmarks.indexOf(bm);
+                const current = () => iconsEnabled() && bm.id === id && bm.url === target && bm.iconUrl === icon &&
+                    surface.getConfig().categories.includes(destination) && destination.bookmarks[position] === bm;
                 await this.ensureBookmarkIcons();
-                const message = await this.refreshBookmarkIcon(bm);
+                if (!current()) return;
+                const message = await this.refreshBookmarkIcon(bm, surface);
+                if (message === null || !current()) return;
                 if (message) this.showToast(message, 'error');
                 else { this.showToast('图标已刷新'); this.renderGrid(surface); }
-                if (message) {
-                    const card = [...surface.host.querySelectorAll('.bookmark[data-cat][data-bm]')].find(node => +node.dataset.cat === catIdx && +node.dataset.bm === bmIdx);
-                    if (card) {
-                        card.href = bm.url;
-                        card.title = bm.title;
-                        card.querySelector('.bookmark-title').textContent = bm.title;
-                        const remove = card.querySelector('.bookmark-del');
-                        if (remove) { remove.title = `删除导航 ${bm.title}`; remove.setAttribute('aria-label', `删除导航 ${bm.title}`); }
-                    }
-                }
             } else {
                 this.renderGrid(surface);
             }
@@ -4264,10 +6004,14 @@
 
         async deleteHomeBookmark(catIdx, bmIdx, surface = this.homeSurface) {
             surface = this.surfaceOf(surface);
-            const bm = surface.getConfig().categories[catIdx]?.bookmarks[bmIdx];
+            const config = surface.getConfig();
+            const category = config.categories[catIdx];
+            const bm = category?.bookmarks[bmIdx];
             if (!bm) return;
             if (!await this.confirmAction(`删除导航「${bm.title}」？`, '删除导航', true)) return;
-            surface.getConfig().categories[catIdx].bookmarks.splice(bmIdx, 1);
+            if (surface.getConfig() !== config || config.categories[catIdx] !== category ||
+                category.bookmarks[bmIdx] !== bm) return;
+            category.bookmarks.splice(bmIdx, 1);
             this.renderGrid(surface);
             surface.changed();
         }
@@ -4298,17 +6042,19 @@
         async deleteHomeCategory(catIdx, surface = this.homeSurface) {
             surface = this.surfaceOf(surface);
             // 至少留一个分类：首页要有一个容器，否则网格整块空掉
-            if (surface.getConfig().categories.length <= 1) {
+            const config = surface.getConfig();
+            if (config.categories.length <= 1) {
                 this.showToast('至少保留一个分类', 'error');
                 return;
             }
-            const cat = surface.getConfig().categories[catIdx];
+            const cat = config.categories[catIdx];
             if (!cat) return;
             const message = cat.bookmarks.length
                 ? `删除分类「${cat.name}」及其中的 ${cat.bookmarks.length} 个导航？`
                 : `删除分类「${cat.name}」？`;
             if (!await this.confirmAction(message, '删除分类', true)) return;
-            surface.getConfig().categories.splice(catIdx, 1);
+            if (surface.getConfig() !== config || config.categories[catIdx] !== cat || config.categories.length <= 1) return;
+            config.categories.splice(catIdx, 1);
             this.renderGrid(surface);
             surface.changed();
         }
@@ -4323,34 +6069,85 @@
                 this.renderEngines();
             }
             $('#searchInput').value = '';
+            this.pickupDismissedCode = null;
             $('#searchInput').dispatchEvent(new Event('pabu-search-change'));
         }
 
         // ========== 书签模糊检索 ==========
 
+        readIdentityMarker() {
+            try { return localStorage.getItem('pabu-auth-reset'); } catch { return null; }
+        }
+
+        identityChangedOnDisk() {
+            if (!this.adminPage) return false;
+            const marker = this.readIdentityMarker();
+            if (!marker || marker === this.identityMarker) return false;
+            this.identityMarker = marker;
+            return true;
+        }
+
         notifyIdentityChanged() {
-            this.authChannel?.postMessage('changed');
-            try { localStorage.setItem('pabu-auth-reset', String(Date.now())); } catch {}
+            this.identityMarker = uid();
+            try { localStorage.setItem('pabu-auth-reset', this.identityMarker); } catch {}
+            this.authChannel?.postMessage(this.identityMarker);
         }
 
         hasAdministratorDraft() {
-            return this.configDirty || this.navigationSaving || !!this.pendingNavigation || !!$('.ui-dialog-overlay');
+            return this.adminPreferences?.dirty || this.adminPreferences?.saving || this.configDirty || this.navigationSaving || !!this.pendingNavigation || !!$('.ui-dialog-overlay');
         }
 
-        async checkAdministratorSync() {
-            if (this.administratorChecking) return;
-            this.administratorChecking = true;
+        async checkAdministratorSync(reset = false) {
+            if (reset || this.identityChangedOnDisk()) {
+                this.clearPrivateState();
+                this.initialSession = null;
+                this.reopenAdmin = this.adminPage;
+            } else if ((this.administratorChecking && !this.administratorChecking.startup) || this.loggingOut) return;
+            if (this.adminPage && !this.openAdmin) return;
+            const probe = this.administratorChecking = {};
+            const trustVersion = this.trustVersion;
+            const epoch = this.privateEpoch;
+            const current = () => epoch === this.privateEpoch && this.administratorChecking === probe;
             try {
-                const session = await this.loadSession();
+                const session = await this.boundedSessionProbe(probe);
+                if (!current() || typeof session?.authenticated !== 'boolean') return;
+                if (this.openAdmin && (this.reopenAdmin || (this.adminPage && !this.authenticated && session.authenticated))) {
+                    if (session.authenticated) this.endLoginInteraction();
+                    this.authenticated = session.authenticated;
+                    this.sessionTrusted = !!session.trusted;
+                    if (this.authenticated && !this.siteLoaded) {
+                        // 首次导航读取也属于本次探测，超时后由下一轮重新核对身份再加载。
+                        this.reopenAdmin = true;
+                        await this.loadSiteEditor(probe);
+                        if (!current()) return;
+                    }
+                    $('#loader')?.remove();
+                    this.reopenAdmin = false;
+                    // 匿名结果已核对完毕，密码交互期间允许下一次身份探测。
+                    if (!this.authenticated) this.administratorChecking = false;
+                    await this.openAdmin();
+                    return;
+                }
                 if (!session.authenticated) {
                     if (this.authenticated) await this.expirePrivateState();
                     return;
                 }
-                if (!this.authenticated) { await this.restoreSession(); return; }
+                if (typeof session.trusted === 'boolean' && !this.trustWriting && trustVersion === this.trustVersion) {
+                    this.sessionTrusted = session.trusted;
+                    const toggle = $('#trustDeviceToggle');
+                    if (toggle) toggle.checked = session.trusted;
+                    this.updateTrustDeviceHint();
+                }
+                if (this.logoutUnknown) { this.setLogoutUnknown(false); return; }
+                if (!this.authenticated) {
+                    this.authenticated = true;
+                    this.sessionTrusted = !!session.trusted;
+                    return;
+                }
                 if (!this.siteLoaded || !this.authenticated) return;
-                const navigation = await API.get('/api/admin/navigation');
-                if (!this.authenticated) return;
-                if (navigation.revision !== this.navigationRevision) {
+                const navigation = await this.probeAdminNavigation(probe);
+                if (!this.authenticated || !current()) return;
+                if (navigation.revision > this.navigationRevision) {
                     if (this.hasAdministratorDraft()) {
                         this.showToast('站点导航已被其他管理员更新，当前草稿已保留', 'error', 8000);
                         return;
@@ -4359,71 +6156,124 @@
                     this.navigationRevision = navigation.revision;
                     this.configSnapshot = JSON.stringify(this.siteConfig);
                     this.configDirty = false;
-                    if (this.siteSurface) this.renderSiteEditor();
+                    if (this.siteSurface) { this.renderSiteEditor(); this.renderSiteControls(); }
                 }
             } catch (e) {
-                if (this.authenticated) this.showToast('暂时无法同步，联网后重试', 'error');
-            } finally { this.administratorChecking = false; }
+                if (current() && this.authenticated) this.showToast('暂时无法同步，联网后重试', 'error');
+            } finally { if (current()) this.administratorChecking = false; }
         }
 
-        resetSiteEditorState(keepDraft = null) {
+        resetSiteEditorState() {
+            this.adminPreferences = null;
+            this.invitesRequest = this.spacesRequest = null;
+            this.resettingSpaces = new Set();
+            this.syncFailedSpaces = new Set();
+            this.clearInviteDisplay();
+            this.policyUnconfirmed = false;
+            this.syncPolicyDraft = this.syncPolicy = null;
+            this.policyReadFailed = false;
+            this.policySaving = false;
             this.siteLoaded = false;
-            this.siteConfig = null;
-            this.siteSurface = null;
-            this.suspendedSiteDraft = keepDraft;
-            this.configDirty = false;
-            this.configSnapshot = null;
-            this.pendingNavigation = null;
+            this.siteConfig = this.siteSurface = this.originalSiteDraft = this.siteConflict = null;
+            this.configDirty = this.configSaving = this.navigationSaving = false;
+            this.navigationRevision = this.configSnapshot = this.pendingNavigation = null;
+            this.adminTab = 'sync';
+            this.adminReturnFocus = null;
+            try { sessionStorage.removeItem('pabu-pending-site'); } catch {}
+        }
+
+        endLoginInteraction() {
+            this.loginInteraction?.abort();
+            this.loginInteraction = null;
+        }
+
+        beginLoginInteraction() {
+            this.endLoginInteraction();
+            this.loginInteraction = new AbortController();
+            return this.loginInteraction.signal;
         }
 
         async expirePrivateState() {
             if (!this.authenticated) return;
-            this.authenticated = false;
-            this.sessionTrusted = false;
-            this.privateEpoch = (this.privateEpoch || 0) + 1;
-            this.resetSiteEditorState();
-            this.applyTheme();
-            $('#modal').hidden = true;
+            const warning = this.logoutAllPending ? '全部会话撤销结果未确认，其他设备可能仍处于登录状态。请重新登录后核对并重试。' : '';
+            this.clearPrivateState();
             if (this.adminPage) {
-                const login = await this.showUiDialog({ title: '登录已失效', message: '未发布草稿已清除，请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
+                const epoch = this.privateEpoch;
+                const loginSignal = this.beginLoginInteraction();
+                const login = await this.showUiDialog({ loginSignal, title: '登录已失效', message: warning + '未发布草稿已清除，请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
+                if (loginSignal.aborted || epoch !== this.privateEpoch || this.authenticated) return;
                 if (login) await this.openAdmin();
-                else { this.suspendedSiteDraft = null; location.href = '/'; }
-            } else {
-                this.showToast('管理员登录已失效', 'error');
-            }
+                else location.href = '/';
+            } else this.showToast(warning || '管理员登录已失效', 'error');
         }
 
         clearPrivateState() {
-            this.authenticated = false;
-            this.sessionTrusted = false;
+            this.endLoginInteraction();
+            this.logoutAllPending = false;
+            this.reopenAdmin = false;
+            this.authenticated = this.sessionTrusted = this.passwordChangeRequired = false;
             this.privateEpoch = (this.privateEpoch || 0) + 1;
+            this.trustWriting = false;
+            this.administratorChecking = this.changingPassword = this.loggingOut = this.logoutUnknown = false;
             this.resetSiteEditorState();
-            this.applyTheme();
-            this.navigationSaving = false;
-            this.configSaving = false;
-            sessionStorage.removeItem('pabu-pending-site');
+            clearTimeout(this.syncSpacesSearchTimer);
+            this.syncSpacesSearchTimer = null;
+            this.syncInviteBatch = this.syncInvites = this.syncSpaces = this.syncUsage = this.syncPolicy = null;
+            this.syncInvitePage = this.syncInviteCounts = this.syncSpacesPage = null;
+            this.syncBulkBusy = this.syncSpacesClamping = this.syncInvitesRendered = this.syncSpacesRendered = false;
+            this.syncInviteSelected = new Set();
+            this.syncSpacesSelected = new Set();
+            this.syncInvitesFilter = { state: 'all', offset: 0, limit: SYNC_PAGE_SIZE };
+            this.syncSpacesFilter = { q: '', state: 'all', sort: 'updated', offset: 0, limit: SYNC_PAGE_SIZE };
+            if (!this.adminPage) return;
             $('#modal').hidden = true;
-            $('.admin-panels')?.replaceChildren(); $$('.ui-dialog-overlay').forEach(el => el.remove());
+            $('#modalBody').inert = $('#modalBody').hidden = false;
+            $('#modalBody').replaceChildren();
+            $$('.ui-dialog-overlay').forEach(el => el.remove());
+            this.applyTheme();
         }
 
-        async loadSession() {
-            return API.get('/api/session');
+        boundedSessionProbe(adminProbe) {
+            return this.boundedAdminRequest(signal => this.loadSession(signal, adminProbe));
+        }
+
+        probeAdminNavigation(adminProbe) {
+            return this.boundedAdminRequest(signal => API.get('/api/admin/navigation', { signal, adminProbe }));
+        }
+
+        // 身份、导航、概览、管理配置及密码验证独立计时，覆盖响应正文等待。
+        async boundedAdminRequest(send, timeoutMs = 20000) {
+            const signal = AbortSignal.timeout(timeoutMs);
+            const timeout = new Promise((_, reject) => {
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+            return Promise.race([send(signal), timeout]);
+        }
+
+        async loadSession(signal, adminProbe) {
+            return API.get('/api/session', { signal, adminProbe });
         }
 
         // 管理员会话只影响 /admin 的可用性，不改变首页本地导航。
-        async restoreSession() {
+        async restoreSession(probe) {
+            const epoch = this.privateEpoch;
             this.identityPending = true;
             try {
-                const session = await (this.initialSession || this.loadSession());
+                const session = await (probe ? this.boundedSessionProbe(probe) : this.initialSession || this.loadSession());
+                if (probe && this.administratorChecking !== probe) return;
+                if (epoch !== this.privateEpoch) return false;
                 this.initialSession = null;
+                // 后台以 undefined 表示尚未核实，false 仅表示已确认匿名。
+                if (typeof session?.authenticated !== 'boolean') return probe ? undefined : false;
                 if (session.authenticated) {
                     this.authenticated = true;
                     this.sessionTrusted = !!session.trusted;
                 } else if (this.authenticated) {
                     this.clearPrivateState();
                 }
-                return !!session.authenticated;
+                return session.authenticated;
             } catch (e) {
+                if (probe) return;
                 console.error('Restore session failed:', e);
                 this.setLocalStatus('无法确认管理员登录，本地导航仍可使用，网络恢复后重新确认', true);
                 return false;
@@ -4441,22 +6291,27 @@
         /**
          * 设置当前会话是否被信任。
          * @param {boolean} trusted true=30 天免重复登录，false=降回 24 小时（不登出）
-         * @returns {Promise<boolean>} 是否设置成功
+         * @returns {Promise<boolean|null>} 已确认的信任状态，未确认时返回 null
          */
         async setDeviceTrust(trusted) {
+            if (this.trustWriting) return null;
+            this.trustWriting = true;
+            this.trustVersion = (this.trustVersion || 0) + 1;
+            const epoch = this.privateEpoch;
             try {
-                const res = await API.post('/api/trust-device', { trusted });
-                if (res.requiresLogin) {
-                    // 服务端没有会话可调整（仅可能发生在仍用明文密码的旧页面上）。
-                    // 不静默失败：那会让开关看起来生效了，实际没变。
-                    this.showToast('未能设置，请重新登录后再试', 'error');
-                    return false;
+                const res = await API.post('/api/trust-device', { trusted }, {signal: AbortSignal.timeout(20000)});
+                if (epoch !== this.privateEpoch) return null;
+                if (res.requiresLogin || res.trusted !== trusted) throw new Error('信任状态未确认');
+                this.sessionTrusted = res.trusted;
+                return res.trusted;
+            } catch {
+                if (epoch === this.privateEpoch) this.showToast('信任状态修改未确认，已显示上次确认的状态，请联网后核对。', 'error');
+                return null;
+            } finally {
+                if (epoch === this.privateEpoch) {
+                    this.trustWriting = false;
+                    this.trustVersion++;
                 }
-                if (res.trusted !== undefined) this.sessionTrusted = !!res.trusted;
-                return !!res.trusted;
-            } catch (e) {
-                console.error('Set device trust failed:', e);
-                return false;
             }
         }
 
@@ -4481,34 +6336,15 @@
         }
 
         /** 读取站点默认导航。它只服务 /admin 的一比一画布，不碰首页本地导航。 */
-        async loadSiteEditor() {
-            const retry = sessionStorage.getItem('pabu-pending-site');
-            if (retry) {
-                const request = JSON.parse(retry);
-                try {
-                    const result = await API.post('/api/admin/navigation', request.body);
-                    if (!result.success) throw new Error(result.error || '上次保存结果尚未确认');
-                } catch (error) {
-                    this.showToast('上次站点导航保存未确认：' + error.message, 'error', 8000);
-                }
-                sessionStorage.removeItem('pabu-pending-site');
-            }
-
-            if (this.suspendedSiteDraft) {
-                const draft = this.suspendedSiteDraft;
-                this.suspendedSiteDraft = null;
-                this.siteConfig = draft.config;
-                this.navigationRevision = draft.revision;
-                this.pendingNavigation = draft.pending;
-                this.siteLoaded = true;
-                this.configSnapshot = draft.snapshot;
-                this.configDirty = this.siteDirty();
-                this.showToast('站点导航草稿已恢复');
-                return;
-            }
-
-            const data = await API.get('/api/admin/navigation');
-            if (!this.authenticated) throw new Error('登录状态已变化');
+        async loadSiteEditor(adminProbe) {
+            try { sessionStorage.removeItem('pabu-pending-site'); } catch {}
+            const epoch = this.privateEpoch;
+            const data = adminProbe
+                ? await this.probeAdminNavigation(adminProbe)
+                : await API.get('/api/admin/navigation');
+            if (adminProbe && adminProbe !== this.administratorChecking) throw new Error('身份探测已失效');
+            if (!this.authenticated || this.privateEpoch !== epoch) throw new Error('登录状态已变化');
+            if (this.siteLoaded && data.revision <= this.navigationRevision) return;
             this.siteConfig = structuredClone(data.config);
             this.navigationRevision = data.revision;
             this.pendingNavigation = null;
@@ -4531,10 +6367,16 @@
             this.renderSiteEditor();
         }
 
-        renderSiteHeader() {
-            const header = $('#siteHeader');
-            if (!header || !this.siteConfig) return;
-            const engine = this.siteConfig.searchEngines.find(e => e.id === this.siteConfig.searchEngine) || this.siteConfig.searchEngines[0];
+        siteCanvasConfig() {
+            if (!this.siteConfig || !this.configSnapshot) return this.siteConfig;
+            const published = JSON.parse(this.configSnapshot);
+            published.categories = this.siteConfig.categories;
+            return published;
+        }
+
+        renderSiteHeader(header = $('#siteHeader'), config = this.siteCanvasConfig()) {
+            if (!header || !config) return;
+            const engine = config.searchEngines.find(e => e.id === config.searchEngine) || config.searchEngines[0];
             const name = header.querySelector('.engine-name');
             if (name) {
                 name.textContent = engine?.name || '';
@@ -4549,7 +6391,7 @@
 
         applySitePreviewTheme() {
             if (!this.siteConfig) return;
-            const appearance = window.NavigationSchema.appearance(this.siteConfig);
+            const appearance = window.NavigationSchema.appearance(this.adminTab === 'settings' ? this.siteConfig : this.siteCanvasConfig());
             const root = document.documentElement;
             root.dataset.themeStyle = appearance.style;
             if (appearance.mode === 'auto') root.removeAttribute('data-theme');
@@ -4561,10 +6403,12 @@
             const host = $('#siteThemeSwitcher');
             if (!host || !this.siteConfig) return;
             this.renderThemeDropdown(host, {
-                style: window.NavigationSchema.appearance(this.siteConfig).style,
+                style: window.NavigationSchema.appearance(this.adminTab === 'settings' ? this.siteConfig : this.siteCanvasConfig()).style,
                 optionAttr: 'data-site-theme',
                 onSelect: id => {
                     this.siteConfig.themeStyle = id;
+                    this.selectAdminTab('settings');
+                    $('#adminTabSettings').focus();
                     this.applySitePreviewTheme();
                     this.renderSiteThemeSwitcher();
                     this.renderSiteControls();
@@ -4580,35 +6424,69 @@
             grid.classList.add('is-editing');
             this.renderSiteHeader();
             this.renderSiteThemeSwitcher();
+            this.siteSurface.showIcons = this.siteCanvasConfig().showBookmarkIcons === true;
             this.renderGrid(this.siteSurface);
             this.updateConfigStatus();
         }
 
         async saveSiteNavigation(options = {}) {
-            if (!this.siteLoaded) throw new Error('站点导航未加载，请刷新后重试');
-            const content = JSON.stringify(this.siteConfig);
+            const epoch = this.privateEpoch;
+            if (!this.authenticated || !this.siteLoaded) throw new Error('站点导航未加载，请刷新后重试');
+            if (this.siteConflict) return { success: false, error: '请先核对冲突版本' };
+            const candidate = this.siteCandidate();
+            const content = JSON.stringify(candidate);
+            if (!this.sectionDirty(this.adminTab)) return { success: false, error: '当前分区没有变更' };
+            window.NavigationSchema.validate(candidate);
             if (this.navigationSaving) throw new Error('正在保存，请稍后重试');
-            if (!this.pendingNavigation || this.pendingNavigation.content !== content) {
-                this.pendingNavigation = { content, body: { config: JSON.parse(content), revision: this.navigationRevision, operationId: crypto.randomUUID() } };
+            if (this.pendingNavigation && this.pendingNavigation.content !== content) {
+                return { success: false, error: '上次发布结果待确认，请先重试原请求' };
+            }
+            const retry = !!this.pendingNavigation;
+            if (!retry) {
+                this.pendingNavigation = { panel: this.adminTab, content, body: { config: JSON.parse(content), revision: this.navigationRevision, operationId: crypto.randomUUID() } };
             }
             this.navigationSaving = true;
             this.updateConfigStatus('正在发布', 'pending');
             try {
-                sessionStorage.setItem('pabu-pending-site', JSON.stringify({ body: this.pendingNavigation.body }));
                 const res = await API.post('/api/admin/navigation', this.pendingNavigation.body, options);
+                if (!this.authenticated || epoch !== this.privateEpoch) throw new Error('登录状态已变化');
                 if (!res.success) {
-                    if (res.error) { sessionStorage.removeItem('pabu-pending-site'); this.pendingNavigation = null; }
+                    if (res.error) { this.pendingNavigation = null; }
                     throw new Error(res.error || '保存结果尚未确认，请刷新后重试');
                 }
-                sessionStorage.removeItem('pabu-pending-site');
                 this.navigationRevision = res.revision;
-                this.configSnapshot = JSON.stringify(this.siteConfig);
-                this.configDirty = false;
+                this.configSnapshot = content;
+                this.configDirty = this.sectionDirty('site') || this.sectionDirty('settings');
                 this.pendingNavigation = null;
+                if (retry) {
+                    // 幂等回执只代表原请求成功，之后可能已有新的发布。
+                    const latest = await API.get('/api/admin/navigation', {signal: AbortSignal.timeout(20000)}).catch(() => null);
+                    if (!this.authenticated || epoch !== this.privateEpoch) throw new Error('登录状态已变化');
+                    if (latest && latest.revision > this.navigationRevision) {
+                        window.NavigationSchema.validate(latest.config);
+                        const panels = ['site', 'settings'].filter(panel => this.sectionDirty(panel));
+                        if (panels.length) {
+                            this.siteConflict = { remote: latest, decisions: {}, panels };
+                            return { success: false, error: '原请求已发布，请核对后续版本' };
+                        }
+                        this.navigationRevision = latest.revision;
+                        this.siteConfig = structuredClone(latest.config);
+                        this.configSnapshot = JSON.stringify(latest.config);
+                        if (this.siteSurface) { this.renderSiteEditor(); this.renderSiteControls(); }
+                    }
+                }
                 this.updateConfigStatus('已发布', 'success');
                 return res;
+            } catch (error) {
+                if (epoch !== this.privateEpoch) throw error;
+                if (error.status === 409 || error.status === 400) {
+                    this.pendingNavigation = null;
+                    if (error.status === 409) await this.readSiteConflict();
+                    return { success: false, error: error.message };
+                }
+                throw error;
             } finally {
-                this.navigationSaving = false;
+                if (epoch === this.privateEpoch) this.navigationSaving = false;
             }
         }
 
@@ -4683,17 +6561,31 @@
             const input = event.target ?? event, value = input.value;
             if (!value.trim()) this.pickupDismissedCode = null;
             const paste = value.length > 0 && this.isTextShareTrigger(value[0]);
-            if (paste !== this.pasteMode) { this.pasteMode = paste; this.togglePasteMode(paste); }
-            if (!paste) {
-                const file = value.length > 0 && this.isFileShareTrigger(value[0]);
-                this.syncSearchSubmitLabel(this.resolvePickup(value).active, file);
+            if (paste !== this.pasteMode) {
+                if (!paste && !this.workspace) this.invalidatePasteRequest();
+                this.pasteMode = paste;
+                this.togglePasteMode(paste);
             }
+            const file = value.length > 0 && this.isFileShareTrigger(value[0]);
+            const pickup = !paste && this.resolvePickup(value).active;
+            if (!paste) this.syncSearchSubmitLabel(pickup, file);
+            if (input.dataset) input.dataset.searchMode = paste || file || pickup ? 'share' : 'search';
+            if (event === input) input.dispatchEvent?.(new Event('pabu-search-change'));
+        }
+
+        hasPasteDraft() {
+            return !!(this.workspace?.querySelector('textarea')?.value?.trim() ||
+                (this.pasteMode && $('#searchInput')?.value.slice(1).trim()));
+        }
+
+        invalidatePasteRequest() {
+            // 退出仅收回旧确认和发送结果的界面更新权，服务器可能已接受请求。
+            this.pasteSession = {};
+            this.pasteRequest = null;
         }
 
         exitPasteMode() {
             const input = $('#searchInput');
-            this.pasteMode = false;
-            this.togglePasteMode(false);
             input.value = '';
             this.handleSearchInput(input);
             input.focus();
@@ -4752,6 +6644,153 @@
             }
         }
 
+        async clearShareReceipt(close) {
+            const root = this.workspace;
+            if (!root || this.clearingReceipt) return;
+            const output = $('[data-output]', root);
+            const view = output.firstChild;
+            const readState = () => view?.contentWindow ? view.contentWindow.receiptState : window.receiptState;
+            let state = readState();
+            const held = state?.retained;
+            const draft = close && $('textarea', root).value.trim();
+            const leavingReceipt = view && (held || state?.busy || !state);
+            if (draft || leavingReceipt) {
+                this.clearingReceipt = true;
+                try {
+                    const warnings = [];
+                    if (held) warnings.push('清除当前副本后，同码不可再领。请先复制或保存。');
+                    else if (leavingReceipt) warnings.push('取件尚在进行，放弃后同码可能不可再领。');
+                    if (draft) warnings.push('未发送的文本也会清除。');
+                    if (!await this.confirmAction(warnings.join(''), close ? '关闭收发窗口？' : '清除本次取件？', true, '确认清除')) {
+                        return this.openShareWorkspace(leavingReceipt ? 'receive' : 'text');
+                    }
+                } finally { this.clearingReceipt = false; }
+                if (this.workspace !== root || view !== output.firstChild) return;
+                const latest = readState();
+                if (latest?.retained && (!held || latest !== state)) {
+                    return this.openShareWorkspace('receive');
+                }
+                state = latest;
+            }
+            if (view) {
+                state?.discard?.();
+                output.replaceChildren();
+                if (this.shareOnly) history.replaceState(null, '', '/share.html');
+            }
+            $('form', root).reset();
+            if (!close) return this.openShareWorkspace('receive');
+            this.invalidatePasteRequest();
+            if (this.shareOnly) {
+                $('textarea', root).value = '';
+                return location.assign('/');
+            }
+            root.remove();
+            this.pickupAttempt = null;
+            this.workspace = null;
+            $('#app').inert = false;
+            this.shareFocus?.focus();
+        }
+
+        get resolvingPickup() {
+            return !!this.pickupAttempt && this.pickupAttempt.root === this.workspace;
+        }
+
+        async openShareWorkspace(tab, pickup, receipt) {
+            if (!this.workspace) {
+                const root = html(`<div class="share-shell" role="dialog" aria-label="分享与取件">
+                    <section class="share-desk">
+                        <header><strong>分享与取件</strong><button data-close>关闭</button></header>
+                        <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
+                        <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5"></textarea><button data-send>设置保护并分享</button></div>
+                        <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
+                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form>
+                            <div data-output></div><button data-next hidden>继续取件</button></div>
+                        <div data-results></div>
+                    </section>
+                </div>`);
+                const find = selector => $(selector, root);
+                this.workspace = root;
+                this.shareFocus = document.activeElement;
+                document.body.append(root);
+                if (this.shareOnly) {
+                    root.classList.add('standalone');
+                    find('[data-close]').textContent = '返回首页';
+                } else $('#app').inert = true;
+                for (const btn of $$('[data-tab]', root)) btn.onclick = () => this.openShareWorkspace(btn.dataset.tab);
+                find('[data-send]').onclick = async event => {
+                    const value = find('textarea').value.trim();
+                    if (!value) return find('textarea').focus();
+                    const button = event.currentTarget;
+                    button.disabled = true;
+                    try { await this.showPasteOptions(value); } finally { button.disabled = false; }
+                };
+                const file = find('input[type=file]');
+                find('[data-file]').onclick = () => file.click();
+                file.onchange = () => {
+                    const selected = file.files[0];
+                    file.value = '';
+                    if (selected) this.shareFile(selected);
+                };
+                find('form').onsubmit = event => {
+                    event.preventDefault();
+                    const parsed = this.parsePickup(find('form input').value);
+                    if (!parsed) return this.showToast('请输入有效取件码或完整本站链接', 'error');
+                    this.openShareWorkspace('receive', parsed);
+                };
+                if (receipt) find('[data-output]').append(receipt);
+                find('[data-close]').onclick = () => this.clearShareReceipt(true);
+                find('[data-next]').onclick = () => this.clearShareReceipt(false);
+                root.onkeydown = event => {
+                    if (event.key === 'Escape' && !event.isComposing) {
+                        event.stopPropagation();
+                        this.clearShareReceipt(true);
+                    }
+                };
+            }
+            const root = this.workspace;
+            for (const btn of $$('[data-tab]', root)) btn.setAttribute('aria-pressed', String(btn.dataset.tab === tab));
+            for (const panel of $$('[data-panel]', root)) panel.hidden = panel.dataset.panel !== tab;
+            const output = $('[data-output]', root);
+            const form = $('form', root);
+            form.hidden = !!output.firstChild;
+            $('[data-next]', root).hidden = !form.hidden;
+            const editor = $('textarea', root);
+            if (!this.shareOnly && !editor.value && this.pasteMode) {
+                const input = $('#searchInput');
+                editor.value = input.value.replace(/^> ?/, '');
+                this.invalidatePasteRequest();
+                input.value = '';
+                this.handleSearchInput(input);
+            }
+            if (tab === 'text') editor.focus();
+            else if (tab === 'file') $('[data-file]', root).focus();
+            else if (!form.hidden) $('input', form).focus();
+            else $('[data-tab="receive"]', root).focus();
+            if (!pickup || form.hidden || this.resolvingPickup) return;
+            if (pickup.kind === 'rtc') return this.openPickup(pickup);
+            const attempt = this.pickupAttempt = { root };
+            const current = () => this.workspace === root && this.pickupAttempt === attempt;
+            try {
+                if (pickup.href && new URL(pickup.href).origin !== location.origin) {
+                    return this.showToast('仅支持本站分享链接', 'error');
+                }
+                let path;
+                if (pickup.kind === 'short') path = '/p/' + await ShareCode.deriveId(pickup.code) + '#' + pickup.code;
+                else if (pickup.kind === 'link') path = '/p/' + pickup.id + new URL(pickup.href).hash;
+                else path = '/f/' + pickup.code;
+                if (!current()) return;
+                const frame = html('<iframe data-receipt title="领取内容" referrerpolicy="no-referrer"></iframe>');
+                frame.src = path;
+                output.append(frame);
+                form.hidden = true;
+                $('[data-next]', root).hidden = false;
+            } catch {
+                if (current()) this.showToast('取件链接无效或当前环境无法解密', 'error');
+            } finally {
+                if (current()) this.pickupAttempt = null;
+            }
+        }
+
         async handleSearch() {
             const value = $('#searchInput').value;
             if (value.length && this.isFileShareTrigger(value[0])) {
@@ -4761,10 +6800,13 @@
             if (value.length && this.isTextShareTrigger(value[0])) {
                 const text = value.slice(1).trim();
                 if (text) await this.showPasteOptions(text);
+                else this.openShareWorkspace('text');
                 return;
             }
             const pickup = this.resolvePickup(value);
-            if (pickup.active) return this.openPickup(pickup.pickup);
+            if (pickup.active) return pickup.pickup.kind === 'rtc'
+                ? this.openPickup(pickup.pickup)
+                : this.openShareWorkspace('receive', pickup.pickup);
             this.search();
         }
 
@@ -4773,6 +6815,16 @@
                 await this.loadScript('rtc-transfer.js');
             }
             return window.RtcTransfer;
+        }
+
+        openRelayPickup(code) {
+            const pickup = this.parsePickup(code);
+            if (pickup?.kind !== 'word') return this.showToast('中转取件码无效', 'error');
+            if (this.workspace && ($('[data-output]', this.workspace).firstChild || this.resolvingPickup)) {
+                this.showToast('已保留当前取件，请记下中转码 ' + pickup.code + '，稍后继续取件。', 'success', 15000);
+                return;
+            }
+            return this.openShareWorkspace('receive', pickup);
         }
 
         async openPickup(pickup) {
@@ -4813,10 +6865,13 @@
         }
 
         async showPasteOptions(content) {
+            const owner = this.workspace;
+            const session = this.pasteSession;
             const PASTE_TTL_LABELS = { 5: '5 分钟', 15: '15 分钟', 60: '1 小时', 1440: '1 天' };
 
             const result = await this.showUiDialog({
                 title: '分享保护',
+                message: '临时文本在客户端加密后上传，请妥善保管取件码和链接。',
                 options: [
                     { kind: 'checkbox', name: 'pin', value: 'on', label: '设置 PIN 码保护', hint: '接收方需输入 PIN 才能查看内容', reveal: true }
                 ],
@@ -4840,7 +6895,7 @@
             });
 
             // 取消或遮罩关闭：返回 null，不创建分享
-            if (!result) return;
+            if (!result || owner !== this.workspace || session !== this.pasteSession) return;
 
             const usePin = !!result.choices.pin;
             const pin = usePin ? result.values[0] : null;
@@ -4855,6 +6910,16 @@
         }
 
         async createPaste(content, pin = null, options = {}) {
+            const root = this.workspace;
+            const request = this.pasteRequest = {};
+            const current = () => this.workspace === root && this.pasteRequest === request;
+            const editor = root && $('textarea', root);
+            const search = !this.shareOnly && this.pasteMode && $('#searchInput');
+            const input = editor || search;
+            const original = input?.value;
+            let edited = false;
+            const onInput = () => { edited = true; };
+            input?.addEventListener?.('input', onInput);
             try {
                 let data = null;
                 let code = '';
@@ -4866,6 +6931,7 @@
                     const proof = await ShareCode.deriveProof(code);
                     const encryptedContent = await Crypto.encryptWithShortCode(content, code, pin || '');
 
+                    if (!current()) return;
                     const body = { code: id, content: encryptedContent, proof };
                     if (pin) body.pin = pin;
                     if (options.ttlMinutes) body.ttl = options.ttlMinutes;
@@ -4876,13 +6942,19 @@
                         body: JSON.stringify(body)
                     });
                     data = await res.json();
+                    if (!current()) return;
                     if (data.success || data.error !== '分享码已被使用') break;
                 }
 
                 if (data && data.success) {
-                    $('#searchInput').value = '';
-                    this.pasteMode = false;
-                    this.togglePasteMode(false);
+                    const unchanged = !edited && input?.value === original;
+                    if (unchanged && editor?.value.trim() === content) editor.value = '';
+                    if (unchanged && !editor && search && this.pasteMode) {
+                        $('#searchInput').value = '';
+                        this.pasteMode = false;
+                        this.togglePasteMode(false);
+                        this.handleSearchInput(search);
+                    }
                     this.showPasteResult(ShareCode.formatShortCode(code), !!pin, data.expiresAt, {
                         kind: 'text',
                         link: `${location.origin}/p/${id}#${code}`
@@ -4891,14 +6963,22 @@
                     this.showToast((data && data.error) || '创建分享失败', 'error');
                 }
             } catch (e) {
-                this.showToast('创建分享失败: ' + e.message, 'error');
+                if (current()) this.showToast('创建分享失败: ' + e.message, 'error');
+            } finally {
+                input?.removeEventListener?.('input', onInput);
+                if (current()) this.pasteRequest = null;
             }
         }
 
+        shareResultUrl(code, meta) {
+            return meta.link || `${location.origin}/${meta.kind === 'file' ? 'f' : 'p'}/${code}`;
+        }
+
         showPasteResult(code, hasPin = false, expiresAt = null, meta = {}) {
+            this.pasteRequest = null;
             this.hidePasteResult();
 
-            const url = meta.link || `${location.origin}/p/${code}`;
+            const url = this.shareResultUrl(code, meta);
             const pinInfo = hasPin ? '<div class="paste-pin-info">已设置 PIN 保护，请通过另一渠道告知</div>' : '';
             const fileInfo = meta.kind === 'file'
                 ? `<div class="paste-file-info">${this.esc(meta.name || '文件')} · ${this.esc(this.formatBytes(meta.size || 0))}</div>`
@@ -4927,7 +7007,7 @@
                 try {
                     await navigator.clipboard.writeText(text);
                     this.showToast('取件码已复制', 'success');
-                } catch {}
+                } catch { this.showToast('请手动复制取件码', 'error'); }
             };
             codeEl.onclick = copyCode;
             codeEl.onkeydown = (e) => {
@@ -4968,13 +7048,28 @@
                 }
             };
 
-            $('#searchForm').after(result);
+            const receive = document.createElement('button');
+            receive.textContent = '打开取件入口';
+            receive.type = 'button';
+            receive.onclick = async () => {
+                await this.openShareWorkspace('receive');
+                const form = this.workspace && $('form', this.workspace);
+                if (!form || form.hidden) return;
+                const input = $('input', form);
+                if (!input.value.trim()) input.value = code;
+                input.focus();
+            };
+            result.append(receive);
+            if (this.workspace) $('[data-results]', this.workspace).append(result);
+            else $('#searchForm').after(result);
         }
 
         pasteExpiryText(expiresAt) {
             if (!expiresAt) return '5分钟后过期';
-            const minutes = Math.round((expiresAt - Date.now()) / 60000);
-            if (minutes <= 0) return '已过期';
+            const remaining = expiresAt - Date.now();
+            if (remaining <= 0) return '已过期';
+            if (remaining < 60000) return '不足 1 分钟后过期';
+            const minutes = Math.round(remaining / 60000);
             if (minutes < 60) return `${minutes}分钟后过期`;
             if (minutes < 1440) return `${Math.round(minutes / 60)}小时后过期`;
             return `${Math.round(minutes / 1440)}天后过期`;
@@ -5042,6 +7137,7 @@
                 this.showToast('读取文件分享配置失败：' + error.message, 'error');
                 return abortRelay();
             }
+            if (notifyRelay?.current?.() === false) return;
             if (file.size > limits.maxFileBytes) {
                 this.showToast(`文件过大，单文件上限 ${this.formatBytes(limits.maxFileBytes)}`, 'error');
                 return abortRelay();
@@ -5053,7 +7149,7 @@
             const defaultTtl = typeof notifyRelay === 'function' ? 15 : 5;
             const result = await this.showUiDialog({
                 title: '分享文件',
-                message: `${file.name} · ${this.formatBytes(file.size)}`,
+                message: `${file.name} · ${this.formatBytes(file.size)}。服务器中转会在客户端加密后上传，单文件上限 ${this.formatBytes(limits.maxFileBytes)}，有效期内仅可领取一次。请确认后上传。`,
                 options: [
                     { kind: 'checkbox', name: 'pin', value: 'on', label: '设置 PIN 码保护', hint: '接收方需输入 PIN 才能下载', reveal: true }
                 ],
@@ -5074,6 +7170,7 @@
                 reveal: { label: '4 位数字 PIN 码', maxlength: 4 },
                 validate: (values, choices) => choices.pin && !/^\d{4}$/.test(values[0] || '') ? 'PIN 码必须是 4 位数字' : ''
             });
+            if (notifyRelay?.current?.() === false) return;
             if (!result) return abortRelay();
 
             const pin = result.choices.pin ? result.values[0] : null;
@@ -5110,6 +7207,10 @@
                     bar.style.width = `${percent}%`;
                     status.textContent = `正在加密上传 ${percent}%（${app.formatBytes(done)} / ${app.formatBytes(total)}）`;
                 },
+                settling() {
+                    cancel.disabled = true;
+                    status.textContent = '文件已上传，正在核对送达状态，请保持页面打开。';
+                },
                 close() { overlay.remove(); }
             };
         }
@@ -5117,95 +7218,212 @@
         async uploadFile(file, { pin, ttlMinutes, limits, notifyRelay = null }) {
             const controller = new AbortController();
             const progress = this.showTransferProgress(file.name, () => controller.abort());
+            const ensureCurrent = () => {
+                if (controller.signal.aborted || notifyRelay?.current?.() === false) {
+                    throw new DOMException('已取消', 'AbortError');
+                }
+            };
+            this.relayUploads = (this.relayUploads || 0) + 1;
             this.transferActive = true;
             let code = null;
-            try {
-                const codeData = await API.post('/api/file/code', {});
-                code = codeData.code;
-                if (!code) throw new Error('未分配取件码');
-
-                const chunkSize = limits.chunkSize;
-                const chunkBytes = limits.chunkBytes;
-                const chunkCount = Math.ceil(file.size / chunkSize);
-                const storedSize = file.size + 28 * chunkCount;
-
-                progress.update(0, file.size);
-                await API.post('/api/file/init', {
-                    code,
-                    size: file.size,
-                    storedSize,
-                    chunkSize,
-                    chunkBytes,
-                    name: file.name,
-                    type: file.type || 'application/octet-stream',
-                    pin,
-                    ttl: ttlMinutes,
-                    downloads: 1
-                });
-
-                const key = await Crypto.deriveKey(code);
-                for (let index = 0; index < chunkCount; index++) {
-                    if (controller.signal.aborted) throw new DOMException('已取消', 'AbortError');
-                    const start = index * chunkSize;
-                    const end = Math.min(start + chunkSize, file.size);
-                    const plain = new Uint8Array(await file.slice(start, end).arrayBuffer());
-                    const iv = crypto.getRandomValues(new Uint8Array(12));
-                    const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
-                    const combined = new Uint8Array(iv.length + encrypted.length);
-                    combined.set(iv);
-                    combined.set(encrypted, iv.length);
-
-                    const { res } = await API.request(`/api/file/${encodeURIComponent(code)}/chunk/${index}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/octet-stream' },
-                        body: combined,
-                        signal: controller.signal
-                    }, true);
-                    if (!res.ok) {
-                        const data = await res.json().catch(() => ({}));
-                        throw new Error(data.error || '分片上传失败');
-                    }
-                    progress.update(end, file.size);
-                }
-
-                const finished = await API.post(`/api/file/${encodeURIComponent(code)}/finish`, {});
-                progress.close();
-                // 直连失败回退到中转时，把新的单词取件码送回原会话，
-                // 接收方随后自动跳到 /f/<code>。
-                if (typeof notifyRelay === 'function') {
-                    try { notifyRelay(code); } catch {}
-                }
-                this.showPasteResult(code, !!pin, finished.expiresAt, {
-                    kind: 'file',
-                    name: file.name,
-                    size: file.size
-                });
-            } catch (error) {
-                progress.close();
-                if (code) {
-                    fetch(`/api/file/${encodeURIComponent(code)}`, {
+            let initialized, finished;
+            const revokeUpload = async () => {
+                const path = '/api/file/' + encodeURIComponent(code);
+                const unknown = '上一次中转的取件码撤销未确认，文件可能仍可领取。';
+                if (initialized?.success !== true || initialized.code !== code ||
+                    typeof initialized.revokeToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(initialized.revokeToken)) return unknown;
+                const original = notifyRelay?.receivedFile?.() || notifyRelay?.departedFile?.();
+                if (original && original !== file) return unknown;
+                try {
+                    // 完成响应丢失时文件也可能已被领取，按初始化回执复核当前记录。
+                    if (!Number.isFinite(initialized.expiresAt)) return unknown;
+                    if (finished && (finished.success !== true || finished.code !== code || finished.size !== file.size ||
+                        initialized.expiresAt !== finished.expiresAt || initialized.chunkCount !== finished.chunkCount ||
+                        initialized.chunkBytes !== finished.chunkBytes)) return unknown;
+                    const meta = await API.get(path + '/meta', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+                    if (meta.exists === false || meta.expired === true) return '';
+                    if (meta.exists !== true || meta.expired !== false || typeof meta.uploading !== 'boolean' ||
+                        (finished && meta.uploading) || meta.expiresAt !== initialized.expiresAt || meta.hasPin !== !!pin) return unknown;
+                    const { res } = await API.request(path, {
                         method: 'DELETE',
-                        credentials: 'same-origin',
-                        headers: { 'X-Pabu-Request': '1' }
-                    }).catch(() => {});
+                        headers: { 'X-Pabu-Revoke': initialized.revokeToken },
+                        redirect: 'error',
+                        signal: AbortSignal.timeout(5000)
+                    }, true);
+                    return res.ok && (await res.json()).success === true ? '' : unknown;
+                } catch {
+                    return unknown;
                 }
+            };
+            const upload = async () => {
+                try {
+                    const codeData = await API.post('/api/file/code', {});
+                    code = codeData.code;
+                    if (!code) throw new Error('未分配取件码');
+
+                    const chunkSize = limits.chunkSize;
+                    const chunkBytes = limits.chunkBytes;
+                    const chunkCount = Math.ceil(file.size / chunkSize);
+                    const storedSize = file.size + 28 * chunkCount;
+
+                    progress.update(0, file.size);
+                    ensureCurrent();
+                    initialized = await API.post('/api/file/init', {
+                        code,
+                        size: file.size,
+                        storedSize,
+                        chunkSize,
+                        chunkBytes,
+                        name: file.name,
+                        type: file.type || 'application/octet-stream',
+                        pin,
+                        ttl: ttlMinutes,
+                        downloads: 1
+                    });
+
+                    const token = initialized?.uploadToken;
+                    if (initialized?.success !== true || initialized.code !== code || initialized.error ||
+                        typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) || token === initialized.revokeToken) {
+                        throw new Error('上传凭据未确认，请刷新页面后重传');
+                    }
+                    const uploadHeaders = { 'X-Pabu-Upload': token };
+                    const key = await Crypto.deriveKey(code);
+                    for (let index = 0; index < chunkCount; index++) {
+                        ensureCurrent();
+                        const start = index * chunkSize;
+                        const end = Math.min(start + chunkSize, file.size);
+                        const plain = new Uint8Array(await file.slice(start, end).arrayBuffer());
+                        const iv = crypto.getRandomValues(new Uint8Array(12));
+                        const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+                        const combined = new Uint8Array(iv.length + encrypted.length);
+                        combined.set(iv);
+                        combined.set(encrypted, iv.length);
+
+                        ensureCurrent();
+                        const { res } = await API.request(`/api/file/${encodeURIComponent(code)}/chunk/${index}`, {
+                            method: 'PUT',
+                            headers: { ...uploadHeaders, 'Content-Type': 'application/octet-stream' },
+                            body: combined,
+                            signal: controller.signal
+                        }, true);
+                        if (!res.ok) {
+                            const data = await res.json().catch(() => ({}));
+                            throw new Error(data.error || '分片上传失败');
+                        }
+                        progress.update(end, file.size);
+                    }
+
+                    ensureCurrent();
+                    finished = await API.post(`/api/file/${encodeURIComponent(code)}/finish`, {}, { headers: uploadHeaders, signal: controller.signal });
+                    ensureCurrent();
+                    if (finished?.success !== true || finished.code !== code) throw new Error('中转上传完成未确认');
+                    return true;
+                } catch (error) {
+                    let notice = error.name === 'AbortError' ? '' : '上传失败：' + (error.message || '未知错误') + '。';
+                    if (code) notice += await revokeUpload();
+                    if (notice) this.showToast(notice, 'error');
+                    if (typeof notifyRelay === 'function') {
+                        try { notifyRelay(null, notice); } catch {}
+                    }
+                    return;
+                }
+            };
+            try {
+                if (!await upload()) return;
+                // 只向原配对通知一次。送码期间直连完成或换人时核对原上传。
                 if (typeof notifyRelay === 'function') {
-                    try { notifyRelay(null); } catch {}
-                }
-                if (error.name !== 'AbortError') {
-                    this.showToast('上传失败：' + (error.message || '未知错误'), 'error');
+                    progress.settling?.();
+                    try {
+                        const delivery = await notifyRelay(code);
+                        if (delivery?.settlement) await delivery.settlement;
+                    } catch {
+                        if (notifyRelay.sameRound?.() !== false) this.showToast('送达未确认，请手动分享取件码', 'error');
+                    }
+                    const received = notifyRelay.receivedFile?.();
+                    if (received || notifyRelay.departedFile?.()) {
+                        const notice = await revokeUpload();
+                        if (!received) this.showToast('原接收方已离开，取件码送达未确认。' + (notice || '原中转文件已撤销或失效。'), notice ? 'error' : 'info');
+                        else if (notice) this.showToast('直连已确认接收，' + notice, 'error');
+                        return;
+                    }
                 }
             } finally {
-                this.transferActive = false;
+                this.relayUploads--;
+                const changedOwner = notifyRelay?.sameRound?.() === false && this.rtcTransferActive !== false;
+                if (this.relayUploads || this.rtcTransferActive || changedOwner) {
+                    progress.close();
+                } else {
+                    try {
+                        progress.close();
+                    } finally {
+                        this.transferActive = false;
+                    }
+                }
             }
+            if (notifyRelay?.sameRound?.() === false) return;
+            this.showPasteResult(code, !!pin, finished.expiresAt, {
+                kind: 'file',
+                name: file.name,
+                size: file.size
+            });
         }
 
         showHelp() {
             const returnFocus = document.activeElement;
-            const overlay = html(`<div class="help-overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="help-content"><button class="help-close" type="button">关闭</button><h3 id="helpTitle">Pabu导航</h3><div class="help-section"><strong>导航编辑</strong><p>点击「编辑」增删分类与链接，调整搜索引擎和显示选项。</p></div><div class="help-section"><strong>多端同步</strong><p>点击「同步」用同一口令连接其他设备，导航修改会自动同步。</p></div><div class="help-section"><strong>文本分享</strong><p>搜索框输入 &gt; 编写临时加密文本，通过链接或取件码分享，可设 PIN 和有效期。</p></div><div class="help-section"><strong>文件分享</strong><p>搜索框输入 》 或点击「输入》分享文件」选择文件，生成 5 位取件码。接收方在搜索框输入取件码后，文件通过浏览器直连传输，不经过服务器保存。直连失败时可改用服务器中转，文件加密后暂存，下载一次后删除。</p></div></div></div>`);
+            const overlay = html(`<div class="help-overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+                <div class="help-content"><button class="help-close" type="button">关闭</button>
+                    <h3 id="helpTitle">Pabu 导航使用说明</h3>
+                    <div class="help-section"><strong>搜索与分类</strong>
+                        <p>按 / 聚焦搜索框，回车搜索网页。关闭「记住选择」后，切换引擎仅下次网页搜索有效。打开书签会保留本次选择。</p>
+                        <p>液态玻璃下输入名称、分类或网址可筛选全部书签。按 Esc 清空筛选，恢复原分类。切换到分类目录后可折叠分组。</p></div>
+                    <div class="help-section"><strong>编辑与同步</strong>
+                        <p>点击「编辑」后可拖动分类名和书签，或用箭头调整分类。点书签可修改所属分类、顺序和图标。更换默认引擎后才能删除原引擎。</p>
+                        <p>分类和书签调整自动保存到本机。修改设置后点击「保存配置」。在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
+                    <div class="help-section"><strong>分享与取件</strong>
+                        <p>输入 &gt; 写文本，输入 》 选文件。输入取件码或本站分享链接取件。直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p></div>
+                    <details><summary>加载 200 项示例书签</summary>
+                        <p role="status">示例仅供浏览，点击查看目标地址。</p><div class="grid"></div>
+                    </details>
+                </div>
+            </div>`);
+            const sample = overlay.querySelector('details');
+            sample.ontoggle = () => {
+                if (!sample.open) return;
+                sample.ontoggle = null;
+                const categories = Array.from({ length: 10 }, (_, i) => ({
+                    id: 'sample-' + i, name: '示例分类 ' + (i + 1),
+                    bookmarks: Array.from({ length: 20 }, (_, j) => {
+                        const id = String(i * 20 + j + 1);
+                        return { id, title: '书签 ' + id, url: 'https://example.test/' + id };
+                    })
+                }));
+                const host = sample.querySelector('.grid');
+                this.renderGrid({ host, preview: true, isEditing: () => false,
+                    getConfig: () => ({ categories, showBookmarkIcons: false }) });
+                host.onclick = event => {
+                    const link = event.target.closest('a.bookmark');
+                    if (!link || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                    event.preventDefault();
+                    overlay.querySelector('[role="status"]').textContent = '目标地址 ' + link.href;
+                };
+            };
             const close = () => { overlay.remove(); if (returnFocus?.isConnected) returnFocus.focus(); };
             overlay.onclick = event => { if (event.target === overlay || event.target.closest('.help-close')) close(); };
-            overlay.onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); close(); } };
+            overlay.onkeydown = event => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close();
+                } else if (event.key === 'Tab') {
+                    const first = overlay.querySelector('.help-close');
+                    const lastLink = sample.open && sample.querySelector('.category:last-child a:last-child');
+                    const last = lastLink || sample.querySelector('summary');
+                    if (document.activeElement === (event.shiftKey ? first : last)) {
+                        event.preventDefault();
+                        (event.shiftKey ? last : first).focus();
+                    }
+                }
+            };
             document.body.append(overlay);
             overlay.querySelector('.help-close').focus();
         }
@@ -5230,16 +7448,33 @@
         }
 
         async openAdminPage() {
+            const attempt = this.adminOpening = { epoch: this.privateEpoch };
             try {
                 await this.ensureAdminMethods();
-                await this.restoreSession();
+                if (attempt.epoch !== this.privateEpoch && !this.reopenAdmin) return;
+                attempt.epoch = this.privateEpoch;
+                // 首次身份读取允许恢复可见或定时探测接管。只有明确匿名才进入密码流程。
+                const probe = this.administratorChecking = { startup: true };
+                this.reopenAdmin = true;
+                const authenticated = await this.restoreSession(probe);
+                if (this.administratorChecking !== probe || attempt.epoch !== this.privateEpoch) return;
+                this.administratorChecking = false;
+                if (typeof authenticated !== 'boolean') {
+                    this.showToast('暂时无法核对登录，稍后重试', 'error');
+                    return;
+                }
+                this.reopenAdmin = false;
                 $('#loader')?.remove();
                 await this.openAdmin();
             } catch (error) {
+                if (attempt.epoch !== this.privateEpoch) return;
                 console.error('管理页初始化失败:', error);
                 $('#loader')?.remove();
+                const failedEpoch = this.privateEpoch;
                 await this.notice('无法进入管理后台：' + (error.message || '未知错误'));
-                location.href = '/';
+                if (failedEpoch === this.privateEpoch) location.href = '/';
+            } finally {
+                if (this.adminOpening === attempt) this.adminOpening = null;
             }
         }
 
@@ -5254,7 +7489,7 @@
             this.toastTimer = setTimeout(() => { toast.hidden = true; }, duration);
         }
 
-        showUiDialog({ title, message = '', preview = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
+        showUiDialog({ loginSignal, title, message = '', preview = null, sitePreview = false, previewLabel = '预览站点导航', checkpoint = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
             const previousFocus = document.activeElement;
             // 分组内的选项同样计入取值与焦点流转，否则 choices.ttl 会永远读不到。
             // 顺序必须与模板渲染顺序一致（options 先、groups 后），allOptions 依赖这一点。
@@ -5276,7 +7511,9 @@
                         <form class="ui-dialog-form">
                             ${fields.map((field, index) => `<label class="ui-dialog-field">
                                 <span>${this.esc(field.label)}</span>
-                                <input name="field${index}" type="${field.type === 'password' ? 'password' : 'text'}" value="${this.esc(field.value || '')}" placeholder="${this.esc(field.placeholder || '')}" ${field.readonly ? 'readonly' : ''} autocomplete="off">
+                                ${field.items ? `<select name="field${index}">${field.items.map(item =>
+                                    `<option value="${this.esc(item.value)}"${item.value === field.value ? ' selected' : ''}${item.disabled ? ' disabled' : ''}>${this.esc(item.label)}</option>`
+                                ).join('')}</select>` : `<input name="field${index}" type="${field.type === 'password' ? 'password' : 'text'}" value="${this.esc(field.value || '')}" placeholder="${this.esc(field.placeholder || '')}" ${field.readonly ? 'readonly' : ''} autocomplete="off">`}
                             </label>`).join('')}
                             ${options.length ? `<div class="ui-dialog-options is-plain">
                                 ${options.map(renderOption).join('')}
@@ -5305,20 +7542,46 @@
             document.body.appendChild(overlay);
             const dialog = overlay.querySelector('.ui-dialog');
             const form = overlay.querySelector('form');
-            if (preview) {
+            if (sitePreview) {
+                const scroll = document.createElement('div');
+                scroll.className = 'site-preview-scroll';
+                const details = document.createElement('details');
+                details.innerHTML = '<summary>展开访客首页预览</summary>';
+                details.ontoggle = () => {
+                    if (details.open && !details.querySelector('iframe')) this.mountSitePreview(details, preview);
+                };
+                form.before(scroll);
+                scroll.append(dialog.querySelector('.ui-dialog-message'), details);
+            } else if (preview) {
                 const details = document.createElement('details');
                 details.className = 'publish-preview';
-                details.innerHTML = '<summary>预览站点导航</summary><div class="grid"></div>';
+                details.innerHTML = '<summary></summary><div class="grid"></div>';
+                details.querySelector('summary').textContent = previewLabel;
+                if (checkpoint) {
+                    const download = document.createElement('button');
+                    download.type = 'button';
+                    download.className = 'btn';
+                    download.textContent = '导出旧恢复点';
+                    download.onclick = () => this.exportLocalNavigation(checkpoint);
+                    form.before(download);
+                }
                 form.before(details);
                 const host = details.querySelector('.grid');
                 // 只读预览沿用首页分类及链接结构，打开前不访问书签站点。
-                const config = { ...preview, showBookmarkIcons: false };
-                this.renderGrid(this.gridSurface({ host, getConfig: () => config, isEditing: () => false }));
-                for (const link of host.querySelectorAll('a')) link.title = link.href;
+                const surface = this.gridSurface({ host, getConfig: () => preview, isEditing: () => false });
+                surface.preview = true;
+                this.renderGrid(surface);
+                for (const link of host.querySelectorAll('a')) {
+                    const url = document.createElement('span');
+                    url.className = 'preview-url';
+                    url.textContent = link.href;
+                    link.append(url);
+                }
             }
-            const fieldInputs = [...overlay.querySelectorAll('input[name^="field"], .ui-dialog-reveal input')];
+            const hasSelect = fields.some(field => field.items);
+            const fieldInputs = [...overlay.querySelectorAll(hasSelect ? 'input[name^="field"], select[name^="field"], .ui-dialog-reveal input' : 'input[name^="field"], .ui-dialog-reveal input')];
             const optionInputs = [...overlay.querySelectorAll('.ui-dialog-option input')];
-            const focusables = [...overlay.querySelectorAll('input, button')];
+            const focusables = [...overlay.querySelectorAll(hasSelect ? 'input, select, button' : 'input, button')];
             const cancel = overlay.querySelector('[data-action="cancel"]');
             (fieldInputs[0] || optionInputs[0] || (danger && cancel) || focusables.at(-1)).focus();
 
@@ -5336,24 +7599,39 @@
             }
 
             return new Promise(resolve => {
-                const changed = () => fieldInputs.some(input =>
-                    !input.readOnly && input.type !== 'password' && input.value !== (input.defaultValue ?? ''));
+                const initialChecks = optionInputs.map(input => input.checked);
+                const changed = () => optionInputs.some((input, index) => input.checked !== initialChecks[index]) ||
+                    fieldInputs.some((input, index) =>
+                        !input.readOnly && input.type !== 'password' && input.value !== (input.defaultValue ?? fields[index]?.value ?? ''));
+                // 身份已由其他探测接管，焦点由当前后台接收。仅结束同一认证流程的弹层。
+                const dismiss = () => {
+                    overlay.remove();
+                    resolve(null);
+                };
+                loginSignal?.addEventListener('abort', dismiss, { once: true });
                 let checking = false;
                 const close = async value => {
-                    if (checking) return;
+                    if (checking || loginSignal?.aborted) return;
                     if (value === null && changed()) {
                         checking = true;
                         overlay.inert = true;
                         const discard = await this.showUiDialog({
-                            title: '放弃未保存的输入？', message: '返回后可以继续编辑。',
+                            loginSignal, title: '放弃未保存的输入？', message: '返回后可以继续编辑。',
                             cancelText: '继续编辑', confirmText: '放弃输入', danger: true
                         });
+                        if (loginSignal?.aborted) return;
                         overlay.inert = false;
                         checking = false;
                         if (!discard) { fieldInputs[0]?.focus(); return; }
                     }
+                    loginSignal?.removeEventListener('abort', dismiss);
                     overlay.remove();
                     if (previousFocus?.isConnected) previousFocus.focus();
+                    else if (this.adminPage && this.authenticated && !$('.ui-dialog-overlay')) {
+                        // 认证接管可能移除编辑层原来的触发控件。
+                        const panel = $('#modal');
+                        if (panel && !panel.hidden && !panel.inert) $('#cancelBtn')?.focus();
+                    }
                     resolve(value);
                 };
                 overlay.addEventListener('click', event => {
@@ -5365,7 +7643,7 @@
                         event.stopPropagation();
                         close(null);
                     } else if (event.key === 'Tab') {
-                        const visible = preview ? [...overlay.querySelectorAll('summary, a, button')].filter(el => el.getClientRects().length) : focusables;
+                        const visible = preview ? [...overlay.querySelectorAll('summary, a, button, iframe')].filter(el => el.getClientRects().length) : focusables;
                         const first = visible[0];
                         const last = visible.at(-1);
                         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -5392,8 +7670,8 @@
             });
         }
 
-        async confirmAction(message, title = '确认操作', danger = false) {
-            return !!(await this.showUiDialog({ title, message, danger, confirmText: danger ? '确认删除' : '确定' }));
+        async confirmAction(message, title = '确认操作', danger = false, confirmText = danger ? '确认删除' : '确定') {
+            return !!(await this.showUiDialog({ title, message, danger, confirmText }));
         }
 
         async promptValue(title, label, options = {}) {
@@ -5401,8 +7679,8 @@
             return result ? result.values[0] : null;
         }
 
-        async notice(message, title = '提示') {
-            await this.showUiDialog({ title, message, notice: true, confirmText: '知道了' });
+        async notice(message, title = '提示', loginSignal) {
+            await this.showUiDialog({ loginSignal, title, message, notice: true, confirmText: '知道了' });
         }
 
         esc(str) {
@@ -5419,6 +7697,34 @@
     applyBookmarkIconMethods();
 
     let app;
+    if (document.currentScript?.hasAttribute('data-share')) {
+        if (window.frameElement?.hasAttribute('data-receipt')) {
+            document.documentElement.classList.add('receipt-frame');
+            if (typeof ResizeObserver === 'function') {
+                const frame = window.frameElement;
+                const observer = new ResizeObserver(([entry]) => {
+                    if (entry.contentRect.height > 0) frame.style.height = Math.ceil(entry.contentRect.height + 16) + 'px';
+                });
+                observer.observe(document.body);
+            }
+            return;
+        }
+        app = Object.create(App.prototype);
+        app.shareOnly = true;
+        window.app = app;
+        document.body.append(html('<div id="toast" class="toast" role="status" hidden></div>'));
+        app.openShareWorkspace('receive', null, $('.container'));
+        window.addEventListener('beforeunload', event => {
+            if (app.transferActive || app.hasPasteDraft()) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
+        return;
+    }
+    if (document.currentScript && !document.documentElement?.classList?.contains('admin-page') &&
+        (Object.hasOwn(document.documentElement?.dataset || {}, 'storageReadonly') ||
+            !window.NavigationSchema || !window.ShareCode || window.LocalNavigation?.version !== 2)) return;
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => { app = new App(); window.app = app; });
     } else {

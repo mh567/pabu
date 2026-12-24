@@ -45,16 +45,17 @@ const CONST_SOURCE = CONST_NAMES.map(name => `const ${name} = ${CONSTANTS[name]}
 
 const METHODS = [
     'hasLocalDraft', 'setSyncStatus', 'markSyncDirty', 'scheduleSyncUpload', 'startSyncUpload',
-    'syncBackoffNext', 'scheduleSyncRetry', 'syncPayload', 'syncContentEqual', 'persistSyncRecord',
-    'ensureSyncPending', 'acquireSyncClaim', 'releaseSyncClaim', 'uploadOnce', 'confirmSyncUpload',
-    'handleSyncUploadFailure', 'handleSyncConflict', 'fetchSyncCloud', 'reconcileAgedPending',
-    'syncPullCheck', 'applyCloudConfig', 'startSyncPolling', 'stopSyncPolling', 'stopSyncTimers',
+    'syncBackoffNext', 'scheduleSyncRetry', 'syncPayload', 'syncContentEqual', 'persistSyncRecord', 'applySyncRecord',
+    'syncTaskOwner', 'pendingNeedsReview', 'hasOrphanPending', 'quotaRefused', 'saveQuotaRefusal', 'syncQuotaBlocked', 'ensureSyncPending', 'acquireSyncClaim', 'releaseSyncClaim', 'uploadOnce', 'confirmSyncUpload',
+    'handleSyncUploadFailure', 'handleSyncConflict', 'fetchSyncCloud', 'validateSyncCloud', 'reconcileAgedPending',
+    'syncPullCheck', 'applyCloudConfig', 'watchPersonalPause', 'startSyncPolling', 'stopSyncPolling', 'stopSyncTimers', 'cancelSyncUploads',
     'syncSettledStatus', 'syncPayloadKey', 'syncClaimHeldElsewhere', 'loadSyncState', 'bindSyncChannel',
     'onSyncVisibilityChange', 'onSyncOnline', 'onSyncOffline', 'notifySyncPeers', 'resolveSyncConflict', 'clearSyncConnection',
-    'writeSyncWithEpochRetry', 'refreshSyncRecord', 'stopSyncLocal', 'syncTerminalOf', 'handleSyncTerminal', 'applySyncHalt', 'retrySyncAfterHalt',
+    'writeSyncWithEpochRetry', 'refreshSyncRecord', 'stopSyncLocal', 'syncTerminalOf', 'canHandleSyncReadError', 'handleSyncTerminal', 'applySyncHalt', 'retrySyncAfterHalt',
     'canRunOrdinarySync', 'syncContextSnapshot', 'syncContextHeld', 'waitForSession',
-    'confirmStopSync', 'openSyncDialog',
-    'finishSyncConnection', 'persistSyncConnection', 'writeCloudConfig', 'syncCheckQuiet',
+    'canIssueSyncAuthorization', 'reportLocalSyncError',
+    'validateSyncResetReceipt', 'confirmResetDevices', 'confirmStopSync', 'openSyncDialog',
+    'protectLateLocalEdit', 'finishSyncConnection', 'persistSyncConnection', 'writeCloudConfig', 'syncCheckQuiet',
     'deriveSyncProof', 'validateSyncPassphrase'
 ];
 
@@ -185,6 +186,7 @@ function makeHarness(options = {}) {
         localModulePayload: () => ({ enabled: [], widgets: [], settings: {} }),
         markSyncEntry: () => {},
         renderSyncDialog: () => {},
+        showUiDialog: async () => true,
         showToast: (message, kind) => calls.toasts.push({ message, kind }),
         // 这里**不再**用桩：clearSyncConnection 是「代次递增」这条不变式的落点，
         // 用桩就把它自己换掉了（本轮第一版就是这样，测试看不见真实现）。
@@ -247,7 +249,7 @@ function makeHarness(options = {}) {
         'API', 'crypto', 'document', 'navigator', 'window', 'BroadcastChannel',
         `${CONST_SOURCE}\nreturn { ${METHODS.map(name => methodBodyOf(cleanApp, name)).join(',')} };`);
     Object.assign(app, factory(clock.setTimeout, clock.clearTimeout, clock.setInterval, clock.clearInterval,
-        { now: () => clock.now() }, api, cryptoStub, documentStub, navigatorStub, windowStub, function BroadcastChannelStub() { return channel; }));
+        class TestDate extends Date { static now() { return clock.now(); } }, api, cryptoStub, documentStub, navigatorStub, windowStub, function BroadcastChannelStub() { return channel; }));
     app.localStore = localStore;
     app.syncChannel = channel;
     // `'k7'` 是夹具里的哨兵：表示「当前内容已经确认上传过」。`syncPayloadKey` 用的是
@@ -513,9 +515,11 @@ test('没有待上传也没有草稿时，较新的云端配置会被采用并�
 });
 
 test('24 小时之外的回执：先核对内容，一致就收工、不同才进冲突', async () => {
-    const aged = { operationId: 'op-aged', content: { config: cloudOf({ theme: 'dark' }).config, modules: { enabled: [], widgets: [], settings: {} } }, localRevision: 7, baseRevision: 3, createdAt: 1000000 - CONSTANTS.SYNC_RECEIPT_WINDOW_MS - 1 };
+    const aged = { owner:{spaceId:'space-1',deviceToken:'tok'.repeat(20),generation:1,connEpoch:0}, payloadKey:'k7', operationId: 'op-aged', content: { config: cloudOf({ theme: 'dark' }).config, modules: { enabled: [], widgets: [], settings: {} } }, localRevision: 7, baseRevision: 3, createdAt: 1000000 - CONSTANTS.SYNC_RECEIPT_WINDOW_MS - 1 };
     // ① 云端内容与待上传一致 → 视为已生效，清 pending
     const same = makeHarness({ record: seedRecord({ pending: aged }), get: async () => ({ ...cloudOf({ theme: 'dark' }), revision: 9, updatedAt: 1 }) });
+    same.app.config = structuredClone(aged.content.config);
+    aged.payloadKey = same.app.syncPayloadKey(aged.content);
     same.app.syncPending = aged;
     await same.app.uploadOnce();
     await same.flush();
@@ -618,7 +622,8 @@ test('冲突裁决：两个方向都会先保住被覆盖的那一份', async ()
 });
 
 test('冲突裁决「保留本机」：也要把被覆盖的云端那一份留在本机', async () => {
-    const h = makeHarness({ record: seedRecord({ recovery: null }) });
+    const h = makeHarness({ record: seedRecord({ recovery: null }),
+        get: () => ({...cloudOf({ theme:'dark' }), revision:9}) });
     const cloudConfig = cloudOf({ theme: 'dark' }).config;
     h.app.syncConflict = { local: h.app.syncPayload(), cloud: { config: cloudConfig, modules: { enabled: [], widgets: [], settings: {} } }, baseRevision: 9, updatedAt: 1 };
     h.app.syncStatus = 'conflict';
@@ -984,8 +989,8 @@ test('拉取期间登录管理员不影响本地同步写入（首页与管理�
     assert.equal(h.app.syncConnection !== null, true, '连接本身不受影响');
 });
 
-test('本机有未上传改动（即使 pending 为空）时也不自动采用云端', async () => {
-    const h = makeHarness({ get: async () => cloudOf({ theme: 'dark', revision: 9 }) });
+test('云端版本未推进时，本机有未上传改动且 pending 为空仍补传', async () => {
+    const h = makeHarness({ get: async () => cloudOf({ theme: 'dark' }) });
     h.app.syncPending = null;                     // 没有待上传任务
     h.app.syncUploadedPayloadKey = 'stale';       // 但盘上的内容与云端不同
     await h.app.syncPullCheck();
@@ -1043,4 +1048,339 @@ test('裁决期间本机发生变化时重新显示差异，不上传旧内容',
     assert.equal(h.app.syncConflict.local.config.theme, h.app.config.theme);
     assert.equal(h.calls.posts.length, 0);
     assert.match(h.app.syncError, /重新比较/);
+});
+
+test('取消同步覆盖时旧恢复点、云端与本机保持不变', async () => {
+    const h = makeHarness();
+    const conflict = { local: h.app.syncPayload(), cloud: cloudOf(), baseRevision: 9 };
+    h.app.syncConflict = conflict;
+    h.app.syncStatus = 'conflict';
+    h.app.syncRecovery = { direction: 'local', savedAt: 100 };
+    h.app.syncOtherRecovery = { direction: 'cloud', savedAt: 200 };
+    const before = structuredClone(h.localStore.snapshot());
+    const prompts = [];
+    h.app.showUiDialog = async prompt => { prompts.push(prompt); return false; };
+    for (const direction of ['cloud', 'local']) await h.app.resolveSyncConflict(direction);
+    assert.equal(prompts[0].danger, true);
+    assert.match(prompts[0].message, /本机恢复副本/);
+    assert.match(prompts[1].message, /云端恢复副本/);
+    assert.equal(h.app.syncConflict, conflict);
+    assert.equal(h.calls.posts.length, 0);
+    assert.equal(h.app.adopted, undefined);
+    assert.deepEqual(h.localStore.snapshot(), before);
+});
+
+test('B01 本机存在未上传修改且云端已推进时，轮询后不得以新云端版本直接提交', async () => {
+    const remote = { ...cloudOf({theme:'dark'}), revision:6 };
+    const h = makeHarness({get: () => structuredClone(remote), post: body => {
+        if (body.revision === 6) remote.config = body.config;
+        return {revision:7};
+    }});
+    h.app.syncConnection.revision = 5;
+    h.localStore.snapshot().connection.revision = 5;
+    h.app.config.theme = 'light';
+    h.app.markSyncDirty();
+    await h.app.syncPullCheck();
+    await h.clock.advance(3000);
+    await h.flush(40);
+    assert.equal(remote.config.theme, 'dark');
+    assert.equal(h.calls.posts.length, 0);
+    assert.equal(h.app.syncStatus, 'conflict');
+    assert.equal(h.app.syncConflict.baseRevision, 6);
+    assert.equal(h.app.syncConnection.revision, 5);
+    assert.equal(h.localStore.snapshot().connection.comparison.revision, 6);
+});
+
+test('B01 最近观察到的云端版本不能成为新任务基线', async () => {
+    const h = makeHarness();
+    h.app.syncCloud.revision = 9;
+    assert.equal((await h.app.ensureSyncPending()).baseRevision, 3);
+});
+
+test('B01 两端独立改成相同内容时只推进基线，取消已排上传', async () => {
+    const h = makeHarness({get: () => ({...cloudOf({theme:'dark'}),revision:6})});
+    h.app.config.theme = 'dark';
+    h.app.markSyncDirty();
+    await h.app.syncPullCheck();
+    await h.clock.advance(3000);
+    await h.flush(40);
+    assert.equal(h.calls.posts.length,0);
+    assert.equal(h.app.syncConnection.revision,6);
+    assert.equal(h.app.syncUploadedPayloadKey,h.app.syncPayloadKey());
+    assert.equal(h.app.syncStatus,'synced');
+});
+
+test('B01 相同内容推进后继续轮询，后续远端修改仍会被检测', async () => {
+    const h = makeHarness({get: () => ({...cloudOf({theme:'light'}), revision:7})});
+    h.app.startSyncPolling();
+    h.app.config.theme = 'light';
+    await h.app.syncPullCheck();
+    assert.equal(h.clock.intervals(),1);
+});
+
+test('B02 旧标签页认领上传期间发生空间切换，旧载荷不得使用新设备令牌发送', async t => {
+    for (const mode of ['无广播','延迟广播','同修订不同空间','已有任务','换设备','同空间换代次','认领后换空间']) {
+        await t.test(mode, async () => {
+            const h = makeHarness();
+            if (mode === '无广播') h.app.syncChannel = null;
+            h.app.config.theme = 'light';
+            if (mode === '已有任务') await h.app.ensureSyncPending();
+            const switchSpace = () => {
+                const old = h.localStore.snapshot();
+                const next = seedRecord({
+                    revision:old.revision + (mode === '同修订不同空间' ? 0 : 1),
+                    connEpoch: ['同修订不同空间','换设备'].includes(mode) ? old.connEpoch : old.connEpoch + 1,
+                    connection:{...old.connection,
+                        spaceId:['换设备','同空间换代次'].includes(mode) ? 'space-1' : 'space-2',
+                        deviceToken:mode === '同空间换代次' ? old.connection.deviceToken : 'new-token'}
+                });
+                h.localStore.seed(next);
+                return structuredClone(next);
+            };
+            let expected;
+            if (mode === '认领后换空间') {
+                const ensure = h.app.ensureSyncPending.bind(h.app);
+                h.app.ensureSyncPending = async () => { const pending = await ensure(); expected = switchSpace(); return pending; };
+            } else expected = switchSpace();
+            await h.app.uploadOnce();
+            if (mode === '延迟广播') {
+                h.app.bindSyncChannel();
+                h.channel.onmessage({data:{type:'stopped'}});
+                await h.flush();
+            }
+            await h.clock.advance(4000);
+            await h.flush(40);
+            assert.equal(h.calls.posts.length,0);
+            assert.deepEqual(h.localStore.snapshot(),expected);
+            assert.equal(h.app.config.theme,'light');
+        });
+    }
+});
+
+test('B02 同空间新任务不得被旧标签页认领时覆盖', async () => {
+    const h = makeHarness();
+    const next = seedRecord({revision:2, pending:{operationId:'new',content:h.app.syncPayload(),baseRevision:3,
+        payloadKey:h.app.syncPayloadKey(),createdAt:h.clock.now()}});
+    h.localStore.seed(next);
+    await h.app.uploadOnce();
+    assert.equal(h.calls.posts.length,0);
+    assert.deepEqual(h.localStore.snapshot(),next);
+});
+
+function resetDeviceHarness(theme = 'dark') {
+    const h = makeHarness({
+        post: () => ({success:true,spaceId:'space-1',deviceToken:'new-device',generation:2,revision:3}),
+        get: () => ({...cloudOf({theme}),generation:2})
+    });
+    h.document.getElementById = () => ({value:'synthetic-passphrase'});
+    h.app.deriveSyncProof = async () => 'fixture-proof';
+    h.app.syncState = 'confirm_reset';
+    h.app.syncStatus = 'pending';
+    return h;
+}
+
+test('B03 重置后同版本不同内容必须先比较，禁止建立已同步指纹', async () => {
+    const h = resetDeviceHarness();
+    await h.app.confirmResetDevices();
+    await h.clock.advance(3000);
+    await h.flush();
+    assert.equal(h.app.syncStatus,'conflict');
+    assert.equal(h.app.syncConflict.cloud.config.theme,'dark');
+    assert.equal(h.app.syncConflict.local.config.theme,'auto');
+    const saved = h.localStore.snapshot();
+    assert.equal(saved.connection.comparison.config.theme,'dark');
+    assert.equal(saved.uploadedPayloadKey,null);
+    assert.equal(h.app.syncUploadedPayloadKey,null);
+    assert.equal(h.calls.gets[0].opts.token,'new-device');
+    assert.deepEqual(h.calls.posts.map(p=>p.url),['/api/sync/device/reset']);
+    assert.equal(h.calls.toasts.some(x=>/继续同步/.test(x.message)),false);
+});
+
+test('B03 新凭据保存失败不能显示重连成功', async () => {
+    const h = resetDeviceHarness();
+    h.localStore.writeSync = async () => { throw new Error('容量不足'); };
+    await h.app.confirmResetDevices();
+    assert.equal(h.app.syncState,'error');
+    assert.equal(h.app.syncConnection,null);
+    assert.equal(h.calls.toasts.length,0);
+    assert.notEqual(h.app.syncStatus,'synced');
+    assert.equal(h.app.syncBusy,false);
+});
+
+test('B03 重置读取失败时保留重试标识，禁止用旧指纹宣告成功', async () => {
+    const h = makeHarness({
+        post: () => ({success:true,spaceId:'space-1',deviceToken:'new-device',generation:2,revision:3}),
+        get: () => { throw new Error('读取中断'); }
+    });
+    h.document.getElementById = () => ({value:'synthetic-passphrase'});
+    h.app.deriveSyncProof = async () => 'fixture-proof';
+    await h.app.confirmResetDevices();
+    assert.equal(h.calls.toasts.length,0);
+    assert.notEqual(h.app.syncStatus,'synced');
+    assert.ok(h.app.syncResetOperationId);
+    assert.deepEqual(h.calls.posts.map(p=>p.url),['/api/sync/device/reset']);
+});
+
+test('B03 相同内容一次事务保存新授权和基线，不重传配置', async () => {
+    const h = resetDeviceHarness('auto');
+    await h.app.confirmResetDevices();
+    const disk = h.localStore.snapshot();
+    assert.equal(disk.revision,2);
+    assert.equal(disk.connection.deviceToken,'new-device');
+    assert.equal(disk.uploadedPayloadKey,h.app.syncPayloadKey());
+    assert.equal(h.app.syncStatus,'synced');
+    assert.equal(h.calls.toasts.length,1);
+    assert.equal(h.calls.posts.length,1);
+});
+
+test('B02 旧空间迟到的冲突响应不能出现在新空间或推进其基线', async () => {
+    for (const method of ['handleSyncConflict','reconcileAgedPending']) {
+        let respond;
+        const h = makeHarness({get: () => new Promise(resolve=>{respond = resolve;})});
+        const pending = await h.app.ensureSyncPending();
+        const read = h.app[method](pending);
+        const next = seedRecord({revision:3,connEpoch:1,connection:{...h.app.syncConnection,spaceId:'space-2',deviceToken:'device-2'}});
+        h.localStore.seed(next);
+        Object.assign(h.app,{syncConnection:next.connection,syncConnEpoch:1,syncRecordRevision:3,syncCloud:null,syncPending:null});
+        respond({...cloudOf({theme:'dark'}),revision:8});
+        await h.flush(25);
+        assert.equal(h.app.syncCloud,null);
+        assert.equal(h.app.syncConflict,null);
+        assert.deepEqual(h.localStore.snapshot(),next);
+        await read;
+    }
+});
+
+test('B02 没有广播时发现同一连接已有待裁决内容，重建比较而不重发', async () => {
+    const h = makeHarness();
+    h.app.syncChannel = null;
+    const comparison = {...cloudOf({theme:'dark'}),revision:9};
+    const disk = seedRecord({revision:2,connection:{...h.app.syncConnection,comparison}});
+    h.localStore.seed(disk);
+    await h.app.uploadOnce();
+    assert.equal(h.calls.posts.length,0);
+    assert.equal(h.app.syncStatus,'conflict');
+    assert.equal(h.app.syncConflict.baseRevision,9);
+    assert.deepEqual(h.localStore.snapshot(),disk);
+});
+
+test('B01 比较记录落盘失败也要阻止未确认配置写入', async () => {
+    const h = makeHarness({get:()=>({...cloudOf({theme:'dark'}),revision:8})});
+    h.app.config.theme = 'light';
+    const write = h.localStore.writeSync;
+    h.localStore.writeSync = async () => { throw new Error('容量不足'); };
+    await h.app.syncPullCheck();
+    h.localStore.writeSync = write;
+    await h.app.startSyncUpload();
+    assert.equal(h.calls.posts.length,0);
+    assert.equal(h.app.syncStatus,'conflict');
+    assert.match(h.app.syncError,/未保存/);
+});
+
+test('B03 重置核对后落盘期间本机变化，仍需比较且不显示已同步', async () => {
+    const h = resetDeviceHarness('auto');
+    const write = h.localStore.writeSync;
+    h.localStore.writeSync = async (...args) => {
+        const result = await write(...args);
+        if (result.connEpoch === 1) h.app.config.theme = 'light';
+        return result;
+    };
+    await h.app.confirmResetDevices();
+    assert.equal(h.app.syncStatus,'conflict');
+    assert.equal(h.app.syncConflict.local.config.theme,'light');
+    assert.equal(h.app.syncConflict.cloud.config.theme,'auto');
+    assert.equal(h.localStore.snapshot().uploadedPayloadKey,null);
+    assert.ok(h.localStore.snapshot().connection.comparison);
+    assert.equal(h.calls.toasts.length,0);
+});
+
+test('N02 确认写入期间再次编辑，按落盘后的本机内容继续调度',async()=>{
+    const h=makeHarness();
+    const pending=await h.app.ensureSyncPending();
+    const write=h.localStore.writeSync;
+    h.localStore.writeSync=async(...args)=>{
+        const result=await write(...args);
+        h.app.config.theme='dark';
+        return result;
+    };
+    await h.app.confirmSyncUpload(pending,{revision:4,generation:1});
+    assert.equal(h.app.syncStatus,'syncing');
+    assert.ok(h.app.syncDebounceTimer);
+    assert.equal(h.localStore.snapshot().uploadedPayloadKey,pending.payloadKey);
+});
+
+test('R06 保存新授权失败后可用原操作重试，继续核对云端',async()=>{
+    const h=resetDeviceHarness();
+    const write=h.localStore.writeSync;
+    h.localStore.writeSync=async()=>{throw Error('配额不足');};
+    await h.app.confirmResetDevices();
+    const operationId=h.app.syncResetOperationId;
+    assert.ok(operationId);
+    assert.equal(h.app.syncConnection,null);
+    h.localStore.writeSync=write;
+    await h.app.confirmResetDevices();
+    assert.deepEqual(h.calls.posts.map(x=>x.body.operationId),[operationId]);
+    assert.deepEqual(h.calls.gets.map(x=>x.opts.token),['new-device','new-device']);
+    assert.equal(h.app.syncResetAttempt,null);
+    assert.equal(h.localStore.snapshot().connection.deviceToken,'new-device');
+    assert.equal(h.app.syncStatus,'conflict');
+    assert.equal(h.app.syncResetOperationId,null);
+});
+test('R06 未连接设备已确认存在的空间可重置并连接',async()=>{
+    const h=resetDeviceHarness('auto');
+    h.app.syncConnection=null;
+    h.app.syncProof='fixture-proof';
+    h.app.syncSpaceInfo={exists:true,spaceId:'space-1',generation:1};
+    h.localStore.seed(null);
+    h.app.syncRecordRevision=0;
+    await h.app.confirmResetDevices();
+    assert.equal(h.app.syncConnection?.deviceToken,'new-device');
+    assert.equal(h.app.syncStatus,'synced');
+});
+test('R06 读取失败后重试只使用新令牌',async()=>{
+    const h=makeHarness({
+        post:()=>({success:true,spaceId:'space-1',deviceToken:'new-device',generation:2,revision:3}),
+        get:(_,n)=>{if(n===1) throw Error('网络中断'); return {...cloudOf(),generation:2};}
+    });
+    h.document.getElementById=()=>({value:'fixture-passphrase'});
+    h.app.deriveSyncProof=async()=> 'fixture-proof';
+    await h.app.confirmResetDevices();
+    await h.app.confirmResetDevices();
+    assert.equal(h.app.syncStatus,'synced');
+    assert.deepEqual(h.calls.gets.map(x=>x.opts.token),['new-device','new-device']);
+    assert.equal(new Set(h.calls.posts.map(x=>x.body.operationId)).size,1);
+});
+
+test('N01 服务端明确拒绝后精简内容使用新标识和原基线',async()=>{
+    const h=makeHarness({post:(body,n)=>{
+        if(n===1) throw Object.assign(Error('限额'),{status:503,code:'space_quota_exceeded'});
+        return {success:true,revision:4,generation:1};
+    }});
+    h.app.config.theme='dark';
+    await h.app.uploadOnce();
+    assert.ok(h.localStore.snapshot().pending);
+    h.app.config.theme='light';
+    await h.app.uploadOnce();
+    const bodies=h.calls.posts.map(x=>x.body);
+    assert.deepEqual(bodies.map(x=>[x.revision,x.config.theme]),[[3,'dark'],[3,'light']]);
+    assert.notEqual(bodies[0].operationId,bodies[1].operationId);
+    assert.equal(h.localStore.snapshot().pending,null);
+});
+
+test('R06 重置读失败后可见性恢复禁止再用旧设备令牌轮询',async()=>{
+    const h=makeHarness({
+        post:()=>({success:true,spaceId:'space-1',deviceToken:'fresh',generation:2,revision:3}),
+        get:(_,n)=>{if(n===1) throw Error('断网');return {...cloudOf(),generation:2};}
+    });
+    h.document.getElementById=()=>({value:'synthetic-passphrase'});
+    h.app.deriveSyncProof=async()=> 'fixture-proof';
+    await h.app.confirmResetDevices();
+    h.app.onSyncVisibilityChange();
+    await h.flush();
+    assert.deepEqual(h.calls.gets.map(x=>x.opts.token),['fresh']);
+    assert.equal(h.app.syncResetAttempt.operationId,h.calls.posts[0].body.operationId);
+    await h.app.confirmResetDevices();
+    assert.equal(h.app.syncConnection.deviceToken,'fresh');
+    assert.equal(h.calls.posts.length,1);
+    assert.deepEqual(h.calls.gets.map(x=>x.opts.token),['fresh','fresh']);
 });

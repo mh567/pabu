@@ -1,31 +1,224 @@
-const CACHE = 'pabu-v52';
+const CACHE = 'pabu-v96';
+const ADMIN_STYLE = 'sha384-xdCaFDgyzz06ZVQKcqrxtP6ZIFTmCKCa09Thd6zu3IE9tVaUt+jLlSydbQq+UIVr';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
+const SHELL = {
+    "/core/navigation-schema.js?v=96": "sha384-YYHcAhvvLYeYAuLUTaeN5JU2b9bAJk1krCEH0e91PPcVdjcomuQf8yev37aGBhYk",
+    "/core/share-code.js?v=96": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=96": "sha384-efEkZKriVkDnKWiMU/SOBYpvmA1tD8EcBzQnzs780u/jrymYbARKAeswElPc9Qc5",
+    "/core/app.js?v=96": "sha384-R1NhvuiloeAVTsYfbN8hus1g6WYkQuJKZgaxlPdZk4/tYTQTOgMv8KqNnXPgFeQa",
+    "/styles.css": "sha384-rYKr1b6XDMnfBQJupd1hi2TOU8Yszd0lAge8O1zr8fyLXPbAGraPCVeX87l0J073",
+    "/themes.css": "sha384-m023sQ8K7VN+1Xq80pToyIWmlIPQcu+N5SFJ8cepGDPvyVjvS/Z9SKDx7+NOM504",
+    "/home-controls.css": "sha384-sRgxwJH5cGM8jDsDGA8urF2v2vTGwxi4k4y5aixR3soRTC8u7HP952cpohed4ARO",
+    "/index.html": "sha384-1wvcxGiADAabF6lA3i9gciVZuQzetvr+sPObl/axYlgL1NdL/AhonXNEpKdKIien",
+    "/": "sha384-1wvcxGiADAabF6lA3i9gciVZuQzetvr+sPObl/axYlgL1NdL/AhonXNEpKdKIien"
+};
 const ASSETS = [
-    '/', '/index.html', '/styles.css', '/admin.css', '/themes.css',
-    '/fonts/inter-tight-latin-variable.woff2', '/app.js', '/share-code.js',
-    '/navigation-schema.js', '/local-navigation.js',
+    '/fonts/inter-tight-latin-variable.woff2',
     '/favicon.svg', '/icon.svg', '/manifest.json'
 ];
 // 非首屏模块及壁纸仅在首次使用时缓存。
 const ASSET_PATHS = new Set([
-    ...ASSETS, '/admin.js', '/bookmark-icons.js', '/rtc-transfer.js', '/lib/qrcode.js',
+    ...ASSETS, '/admin.css', '/bookmark-backup.js', '/admin.js', '/bookmark-icons.js', '/rtc-transfer.js', '/lib/qrcode.js',
     '/liquid-glass.js', '/wallpapers/night.webp', '/wallpapers/lake.webp'
 ]);
 const IMMUTABLE_PATHS = new Set([
     '/fonts/inter-tight-latin-variable.woff2', '/lib/qrcode.js', '/favicon.svg', '/icon.svg'
 ]);
 
+async function matchesDigest(response, integrity) {
+    const hash = await crypto.subtle.digest('SHA-384', await response.clone().arrayBuffer());
+    return 'sha384-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity;
+}
+
+function manifestRequest() {
+    return new Request(new URL('/.pabu-shell-integrity', self.location.origin));
+}
+
+function shellRequests(mode) {
+    return Object.entries(SHELL).map(([path, integrity]) =>
+        new Request(new URL(path, self.location.origin), { integrity, cache: mode }));
+}
+
+function saveManifest(cache) {
+    return cache.put(manifestRequest(), new Response(JSON.stringify({ cache: CACHE, shell: SHELL })));
+}
+
+// 从已经通过首页 SRI 的同批载荷恢复独立脚本键。先核对全部四项，再写入任何脚本。
+async function cacheCore(cache, home, scripts) {
+    const packed = (await home.text()).match(/const packed = '([A-Za-z0-9+/=]+)'/);
+    if (!packed || scripts.length !== 4) throw Error('首页脚本清单缺失');
+    const bytes = Uint8Array.from(atob(packed[1]), c => c.charCodeAt(0));
+    const stream = new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'));
+    const sources = await new Response(stream).json();
+    if (!Array.isArray(sources) || sources.length !== scripts.length) throw Error('首页脚本数量错误');
+    const responses = await Promise.all(scripts.map(async (request, i) => {
+        const response = new Response(sources[i], { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });
+        if (typeof sources[i] !== 'string' || !await matchesDigest(response, request.integrity)) {
+            throw Error('首页脚本摘要错误');
+        }
+        return response;
+    }));
+    for (const [i, request] of scripts.entries()) await cache.put(request, responses[i]);
+}
+
+async function cacheShell(cache, installing = false) {
+    const shared = SHELL['/'] === SHELL['/index.html'];
+    const scripts = typeof DecompressionStream === 'function'
+        ? shellRequests('reload').filter(request => new URL(request.url).pathname.startsWith('/core/')) : [];
+    const load = mode => {
+        const requests = shellRequests(mode).filter(request =>
+            (!shared || new URL(request.url).pathname !== '/index.html') &&
+            !scripts.some(script => script.url === request.url));
+        return cache.addAll(installing ? [...ASSETS, ...requests] : requests);
+    };
+    if (installing) {
+        try {
+            await load('force-cache');
+        } catch (error) {
+            // addAll 对摘要不符的旧 HTTP 响应抛出 TypeError，整批强制重取一次。
+            if (error.name !== 'TypeError') throw error;
+            await load('reload');
+        }
+    } else {
+        await load('reload');
+    }
+    const home = await cache.match(new Request(new URL('/', self.location.origin)));
+    if (scripts.length) await cacheCore(cache, home.clone(), scripts);
+    if (shared) {
+        await cache.put(new Request(new URL('/index.html', self.location.origin)), home);
+    }
+    await saveManifest(cache);
+}
+
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+    event.waitUntil(caches.open(CACHE).then(async cache => {
+        for (const request of shellRequests('force-cache')) {
+            const existing = await caches.match(request, { cacheName: CACHE });
+            if (existing && !await matchesDigest(existing, request.integrity)) {
+                throw Error('缓存代号冲突，已保留原资源');
+            }
+        }
+        await cacheShell(cache, true);
+        return self.skipWaiting();
+    }));
 });
 
+async function inspectHistory(name) {
+    const version = name.slice('pabu-v'.length);
+    const legacy = Number.parseInt(version, 10) < 54;
+    const paths = ['/', '/index.html', '/styles.css', '/themes.css', legacy ? '/admin.css' : '/home-controls.css',
+        ...['navigation-schema', 'share-code', 'local-navigation', 'app'].map(file =>
+            (Number.parseInt(version, 10) >= 66 ? '/core/' : '/') + file + '.js' + (legacy ? '' : '?v=' + version))];
+    const match = request => caches.match(request, { cacheName: name });
+    const assets = await Promise.all(paths.map(path => match(new Request(new URL(path, self.location.origin)))));
+    const result = { entry: !!assets[0], complete: false };
+    if (assets.every(Boolean)) {
+        const manifest = await match(manifestRequest());
+        const data = manifest && await manifest.json().catch(() => null);
+        if (data?.cache === name && paths.every(path => typeof data.shell?.[path] === 'string')) {
+            const checks = await Promise.all(assets.map((asset, i) =>
+                asset.ok && matchesDigest(asset, data.shell[paths[i]]).catch(() => false)));
+            result.complete = checks.every(Boolean);
+        } else {
+            // 历史包缺少可核对摘要时保留候选，继续向前寻找已验证版本。
+            result.unverified = true;
+        }
+    }
+    return result;
+}
+
 self.addEventListener('activate', event => {
-    event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE && key !== ICON_CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+    event.waitUntil(caches.keys().then(async keys => {
+        const keep = new Set([CACHE]);
+        // 多个保留类别可指向同一版本。优先选择入口、核心脚本和样式齐全的缓存。
+        const inspected = new Map();
+        const inspect = async name => {
+            if (inspected.has(name)) return inspected.get(name);
+            const result = await inspectHistory(name);
+            if (result.unverified) keep.add(name);
+            inspected.set(name, result);
+            return result;
+        };
+        const versions = keys.filter(key => /^pabu-v\d+(?:-safe|-compat)?$/.test(key)).reverse();
+        for (const pattern of [/^pabu-v\d+(?:-compat)?$/, /^pabu-v\d+$/, /-safe$/]) {
+            let fallback;
+            for (const name of versions) {
+                if (!pattern.test(name) || (name === CACHE && !name.endsWith('-safe'))) continue;
+                const candidate = await inspect(name);
+                if (candidate.complete) { fallback = name; break; }
+                if (candidate.entry) fallback ??= name;
+            }
+            if (fallback) keep.add(fallback);
+        }
+        await Promise.all(versions.filter(name => !keep.has(name)).map(name => caches.delete(name)));
+        return self.clients.claim();
+    }));
 });
+
+// 清单最后提交。修复前按摘要记录仍可用的键，重启后也不能把半成品补进这份记录。
+function repairRequest() {
+    return new Request(new URL('/.pabu-shell-repair', self.location.origin));
+}
+
+async function repairBatch(cache) {
+    const journal = repairRequest();
+    // 上次可能在提交清单后、删除修复记录前退出。有效清单始终开启新一轮核对。
+    const manifest = await cache.match(manifestRequest());
+    if (manifest || !await cache.match(journal)) {
+        const available = [];
+        if (manifest) {
+            for (const [path, hash] of Object.entries(SHELL)) {
+                const hit = await cache.match(new Request(new URL(path, self.location.origin)));
+                if (hit && await matchesDigest(hit, hash)) available.push(path);
+            }
+        }
+        await cache.put(journal, new Response(JSON.stringify(available)));
+    }
+    await cache.delete(manifestRequest());
+    await cacheShell(cache);
+    await cache.delete(journal);
+}
+
+async function committed(cache, path) {
+    if (await cache.match(manifestRequest())) return true;
+    const journal = await cache.match(repairRequest());
+    const available = journal && await journal.json().catch(() => null);
+    return Array.isArray(available) && available.includes(path);
+}
+
+let repairing;
+async function repairShell(cache) {
+    repairing ??= repairBatch(cache).finally(() => { repairing = null; });
+    await repairing;
+}
 
 self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
-    if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.search || !ASSET_PATHS.has(url.pathname)) return;
+    if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+    const path = url.pathname + url.search;
+    const integrity = path === '/admin.css' ? ADMIN_STYLE : SHELL[path];
+    if (integrity) {
+        event.respondWith(caches.open(CACHE).then(async cache => {
+            const hit = await cache.match(event.request);
+            if (hit && await matchesDigest(hit, integrity) &&
+                (path === '/admin.css' || await committed(cache, path))) return hit;
+            // 后台样式单独按需补取，首页缺件或损坏时校验整组。
+            if (path === '/admin.css') {
+                await cache.addAll([new Request(event.request.url, { integrity, cache: 'reload' })]);
+            } else {
+                await repairShell(cache);
+            }
+            const repaired = await cache.match(event.request);
+            if (!repaired || !await matchesDigest(repaired, integrity)) throw Error('资源恢复失败');
+            return repaired;
+        }).catch(() => new Response('本版资源暂时无法恢复，请联网后重试并保留其他页面的输入。', {
+            status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+        })));
+        return;
+    }
+    const homeModule = ['/liquid-glass.js', '/bookmark-icons.js'].includes(url.pathname)
+        && url.search === '?v=' + CACHE.slice('pabu-v'.length);
+    if ((url.search && !homeModule) || !ASSET_PATHS.has(url.pathname)) return;
     const fetchAndCache = () => fetch(event.request).then(response => {
         if (response.ok) {
             // 浏览器接收响应后就可能读取正文，必须在异步打开缓存前复制。
@@ -35,9 +228,9 @@ self.addEventListener('fetch', event => {
         return response;
     });
     if (IMMUTABLE_PATHS.has(url.pathname)) {
-        event.respondWith(caches.match(event.request).then(cached => cached || fetchAndCache()));
+        event.respondWith(caches.match(event.request, { cacheName: CACHE }).then(cached => cached || fetchAndCache()));
         return;
     }
-    // 网络优先：保证服务升级后 HTML 与各 JS 模块同版本加载，离线时再回退缓存。
-    event.respondWith(fetchAndCache().catch(() => caches.match(event.request)));
+    // 非核心资源网络优先，离线只使用当前缓存。
+    event.respondWith(fetchAndCache().catch(() => caches.match(event.request, { cacheName: CACHE })));
 });

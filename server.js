@@ -4,8 +4,10 @@ const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
 const http = require('http');
+const { Transform } = require('node:stream');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
+const { strongPassword, rotatePassword, lockPasswordFile } = require('./lib/admin-password');
 
 // ⚠️ 必须写成 './server-config/index.js'（显式带 index.js），不能写 './server-config'。
 //
@@ -419,6 +421,11 @@ app.use(
     ['/api/admin/navigation', '/api/sync/space/create', '/api/sync/config'],
     express.json({ limit: '1100kb' })
 );
+// 读取分片或完成请求正文前固定实例，避免慢请求在同码复用后写入新文件。
+app.use(['/api/file/:code/chunk/:index', '/api/file/:code/finish'], (req, res, next) => {
+    req.uploadInstance = transferStore.uploadInstance(req.params.code);
+    next();
+});
 app.use(express.json());
 app.use(compression({ threshold: 1024 }));
 
@@ -697,11 +704,6 @@ function unauthorized(res, reason) {
     return res.status(401).json({ error: '未登录或登录已过期' });
 }
 
-function strongPassword(password) {
-    return typeof password === 'string' && password.length >= 12 && Buffer.byteLength(password) <= 72
-        && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9\s]/].filter(re => re.test(password)).length >= 3;
-}
-
 function requireSession(req, res, next, allowPasswordChange) {
     setSessionHeaders(res);
     req.sessionReason = {};
@@ -712,10 +714,17 @@ function requireSession(req, res, next, allowPasswordChange) {
     if (!['GET', 'HEAD'].includes(req.method) && !allowPasswordChange) {
         if (passwordChanging) return res.status(503).json({ error: '正在修改密码，请稍后重试' });
         activeAdminWrites++;
-        res.once('finish', () => { activeAdminWrites--; });
+        // 普通管理写入同步完成，响应可能仅触发 close。
+        const release = () => {
+            res.off('finish', release);
+            res.off('close', release);
+            activeAdminWrites--;
+        };
+        res.once('finish', release);
+        res.once('close', release);
     }
     req.adminSession = found;
-    sessionStore.refreshSessionCookie(res, found, req);
+    if (!allowPasswordChange) sessionStore.refreshSessionCookie(res, found, req);
     next();
 }
 
@@ -736,6 +745,8 @@ function noteEnvChanged(res, reason) {
 
 
 async function init() {
+    const passwordLock = lockPasswordFile(PASSWORD_FILE);
+    process.once('exit', () => passwordLock.close());
     await fs.mkdir(config.paths.logs, { recursive: true });
     await ensureFile(CONFIG_FILE, defaultConfig);
     await ensureFile(PASSWORD_FILE, { passwordHash: await bcrypt.hash(config.security.defaultPassword, 10) });
@@ -792,6 +803,52 @@ app.get('/api/icon', createIconHandler(defaultIconService, resolveClientIp));
 
 app.post('/api/config', rateLimit, requireAdmin, (req, res) => {
     res.status(409).json({ error: '站点导航请在管理后台编辑并保存' });
+});
+
+function readAdminPreferences() {
+    const row = db.prepare('SELECT * FROM admin_preferences WHERE id=1').get();
+    return { revision: row.revision, displayName: row.display_name, showClock: !!row.show_clock,
+        guestEditing: !!row.guest_editing, canLogoutAll: true };
+}
+
+// 首页只使用两个样式变量。名称及管理能力仅通过受保护的管理请求读取。
+app.get('/site-defaults.css', publicReadLimit, (req, res) => {
+    const { showClock, guestEditing } = readAdminPreferences();
+    res.set('Cache-Control', 'no-store').type('css')
+        .send(`:root{--pabu-show-clock:${Number(showClock)};--pabu-guest-editing:${Number(guestEditing)}}`);
+});
+
+app.get('/api/admin/preferences', rateLimit, requireAdmin, (req, res) => {
+    res.json(readAdminPreferences());
+});
+
+app.post('/api/admin/preferences', rateLimit, requireAdmin, (req, res) => {
+    const { revision, changes } = req.body || {};
+    if (!Number.isSafeInteger(revision) || revision < 1 || Object.keys(req.body).length !== 2 ||
+        !changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length ||
+        Object.entries(changes).some(([key, value]) => key === 'displayName'
+            ? typeof value !== 'string' || !value.trim() || [...value.trim()].length > 40 || /[\p{Cc}\p{Cs}]/u.test(value)
+            : !['showClock', 'guestEditing'].includes(key) || typeof value !== 'boolean')) {
+        return res.status(400).json({ error: '请检查管理员名称和站点行为设置' });
+    }
+    const next = { ...readAdminPreferences(), ...changes };
+    const result = db.prepare(`UPDATE admin_preferences SET revision=revision+1,
+        display_name=?, show_clock=?, guest_editing=? WHERE id=1 AND revision=?`)
+        .run(next.displayName.trim(), Number(next.showClock), Number(next.guestEditing), revision);
+    if (!result.changes) return res.status(409).json({ error: '设置已更新，请重新读取后核对' });
+    res.json(readAdminPreferences());
+});
+
+app.post('/api/admin/sessions/revoke-all', rateLimit, requireAdmin, (req, res) => {
+    if (req.body?.confirm !== true || Object.keys(req.body).length !== 1) {
+        return res.status(400).json({ error: '请明确确认退出全部后台会话' });
+    }
+    const revoked = sessionStore.destroyAll();
+    // 此前开始的密码校验即使随后成功，也不能在撤销后创建新会话。
+    authGeneration++;
+    res.removeHeader('Set-Cookie');
+    sessionStore.clearSessionCookie(res, req);
+    res.json({ success: true, revoked });
 });
 
 app.get('/api/admin/navigation', rateLimit, requireAdmin, (req, res) => {
@@ -958,8 +1015,8 @@ app.post('/api/sync/device/revoke', syncConnectLimit, (req, res) => {
 
 // 「撤销全部旧设备并重新连接」（设计 §5）。挂连接桶是因为它同样要验口令、同样
 // 会签发令牌（签发另有 store 的 per-space 桶）；**不新增桶**。
-// `operationId` 由客户端在内存里生成，同一次确认的重试复用同一个值——重放由
-// store 的 `scope='reset:' + 空间 id` 回执兜住，撤销只发生一次。
+// 重置仅在同空间的对应回执仍有效时可幂等重放。后续重置或回执过期可使其失效。
+// 客户端拿到新授权后仅重读和保存，首次结果未知时须重新确认。
 app.post('/api/sync/device/reset', syncConnectLimit, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try { res.json(syncStore.resetDevices(req.body || {})); }
@@ -1163,10 +1220,18 @@ app.post('/api/logout', rateLimit, async (req, res) => {
 app.post('/api/change-password', rateLimit, requirePasswordChange, async (req, res) => {
     if (passwordChanging || activeAdminWrites) return res.status(503).json({ error: '管理操作进行中，请稍后重试' });
     passwordChanging = true;
-    res.once('finish', () => { passwordChanging = false; });
+    // 断开连接后校验和落盘仍可能继续，互斥覆盖整个异步操作。
+    try {
+        await changeAdminPassword(req, res);
+    } finally {
+        passwordChanging = false;
+    }
+});
+
+async function changeAdminPassword(req, res) {
     const { newPassword, currentPassword } = req.body || {};
     if (!strongPassword(newPassword)) {
-        return res.status(400).json({ error: '新密码至少12个字符，包含大写、小写、数字、符号中至少三类，且不超过72字节' });
+        return res.status(400).json({ error: '新密码须为 12 至 72 位可见 ASCII 字符，包含大写、小写、数字、符号中至少三类，禁止空格、中文和表情' });
     }
 
     // 敏感操作必须重新验证当前密码。
@@ -1178,26 +1243,22 @@ app.post('/api/change-password', rateLimit, requirePasswordChange, async (req, r
         return res.status(401).json({ error: '当前密码错误' });
     }
 
+    if (newPassword === currentPassword) return res.status(400).json({ error: '请更换为不同的新密码' });
     try {
         const passwordHash = await bcrypt.hash(newPassword, 10);
-        await writeJSON(PASSWORD_FILE, { passwordHash });
-        // 撤销全部旧会话，再为当前设备签发新的正常会话。
+        const { revoked, clearedReceipts } = rotatePassword(PASSWORD_FILE, passwordHash, db, () => ({
+            revoked: sessionStore.destroyAll(),
+            clearedReceipts: syncStore.clearReceipts()
+        }));
         authGeneration++;
-        const revoked = sessionStore.destroyAll();
-        // 口令空间的签发回执是用**密码哈希**派生的密钥加密的（lib/credentials.js 的
-        // sync-receipt 用途）。密码一换，旧回执就解不开了——留着只会让「响应丢了
-        // 但事务已提交」的重试拿到一份本该作废的材料，所以直接清空。
-        // 注意这不影响已经签发的设备令牌（那存的是哈希，与密码无关），
-        // 也不影响任何已连接设备继续同步。
-        const clearedReceipts = syncStore.clearReceipts();
+        sessionStore.clearSessionCookie(res, req);
         console.log(`[Server] 密码已修改，终止 ${revoked} 个会话，作废 ${clearedReceipts} 份空间签发回执`);
-        sessionStore.issueSession(res, req, false);
-        res.json({ success: true, reauth: false, credentials: { reencrypted: 0, details: [] } });
-    } catch (err) {
-        console.error('修改密码失败:', err);
+        res.json({ success: true, reauth: true, credentials: { reencrypted: 0, details: [] } });
+    } catch {
+        console.error('修改密码失败，请核对凭据文件及数据库状态');
         res.status(500).json({ error: '修改密码失败' });
     }
-});
+}
 
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
@@ -1468,13 +1529,13 @@ app.put('/api/file/:code/chunk/:index', transferChunkParser, asyncRoute(async (r
     const { code, index } = req.params;
     if (transferLimited(req, res, `file:chunk:${code}`, TRANSFER_CHUNK_LIMIT)) return;
     if (!Buffer.isBuffer(req.body)) return res.status(415).json({ error: '分片必须是二进制' });
-    const result = await transferStore.writeChunk(code, Number(index), req.body);
+    const result = await transferStore.writeChunk(code, Number(index), req.body, req.get('X-Pabu-Upload'), req.uploadInstance);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 }));
 
 app.post('/api/file/:code/finish', asyncRoute(async (req, res) => {
-    const result = await transferStore.finish(req.params.code);
+    const result = await transferStore.finish(req.params.code, req.get('X-Pabu-Upload'), req.uploadInstance);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 }));
@@ -1492,35 +1553,87 @@ app.post('/api/file/:code/access', asyncRoute(async (req, res) => {
     res.json(result);
 }));
 
+// 客户端收到 Content-Length 个字节即视为完成。保留末字节到源流正常结束。
+function createDownloadMeter(expectedBytes) {
+    let bytes = 0;
+    let lastByte;
+    return new Transform({
+        transform(chunk, encoding, done) {
+            bytes += chunk.length;
+            if (bytes > expectedBytes) return done(new Error('下载内容超过声明长度'));
+            if (chunk.length && bytes === expectedBytes) {
+                // 只保留字节值，避免在等待 EOF 时持有末块的底层缓冲区。
+                lastByte = chunk[chunk.length - 1];
+                return done(null, chunk.subarray(0, -1));
+            }
+            done(null, chunk);
+        },
+        flush(done) {
+            if (bytes !== expectedBytes) return done(new Error('下载内容提前结束'));
+            if (lastByte === undefined) return done();
+            done(null, Buffer.of(lastByte));
+        }
+    });
+}
+
+// HEAD 没有文件正文，须在 Express 自动匹配 GET 前拒绝，保留领取凭据。
+app.head('/api/file/:code/download', (req, res) => res.set('Allow', 'GET').status(405).end());
+
 app.get('/api/file/:code/download', asyncRoute(async (req, res) => {
     // 取件凭据只走请求头，不进 URL：URL 会落到访问日志与浏览器历史里。
     const info = transferStore.consumeToken(req.headers['x-pabu-grant'], req.params.code);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', String(info.storedSize));
-    res.setHeader('Content-Disposition', contentDisposition(info.name));
-
-    const stream = fsSync.createReadStream(info.filePath);
-    stream.on('error', error => {
-        console.error('[Transfer] 读取分片失败:', error.message);
-        if (!res.headersSent) res.status(500).json({ error: '服务器内部错误' });
-        else res.destroy();
-    });
-    res.once('finish', () => {
-        transferStore.completeDownload(info.code).catch(error => {
-            console.error('[Transfer] 完成取件失败:', error.message);
-        });
-    });
+    let stream, meter;
+    let settled = false;
+    const release = () => {
+        if (settled) return;
+        settled = true;
+        info.release();
+        stream?.destroy();
+        meter?.destroy();
+    };
+    const fail = error => {
+        if (settled) return;
+        release();
+        console.error('[Transfer] 下载失败:', error.message);
+        if (res.destroyed) return;
+        if (res.headersSent) return res.destroy();
+        res.removeHeader('Content-Disposition');
+        res.removeHeader('Content-Length');
+        res.status(500).type('json').json({ error: '服务器内部错误' });
+    };
     res.once('close', () => {
-        if (!res.writableFinished) stream.destroy();
+        if (!res.writableFinished) release();
     });
-    stream.pipe(res);
+    try {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', String(info.storedSize));
+        res.setHeader('Content-Disposition', contentDisposition(info.name));
+        stream = fsSync.createReadStream(info.filePath);
+        meter = createDownloadMeter(info.storedSize);
+        stream.on('error', fail);
+        stream.once('close', () => {
+            if (!stream.readableEnded) fail(new Error('下载读取流提前关闭'));
+        });
+        meter.on('error', fail);
+        res.once('finish', () => {
+            if (settled) return;
+            if (!res.writableFinished || !stream.readableEnded || !meter.readableEnded) return release();
+            settled = true;
+            info.complete().catch(error => {
+                console.error('[Transfer] 完成取件失败:', error.message);
+            });
+        });
+        stream.pipe(meter).pipe(res);
+    } catch (error) {
+        fail(error);
+    }
 }));
 
 app.delete('/api/file/:code', asyncRoute(async (req, res) => {
     if (transferLimited(req, res, `${resolveClientIp(req)}:file:delete`, TRANSFER_DELETE_LIMIT)) return;
     if (!isPasteCodeFormat(req.params.code)) return res.status(400).json({ error: '无效的分享码' });
-    await transferStore.remove(req.params.code);
+    await transferStore.remove(req.params.code, req.headers['x-pabu-revoke']);
     res.json({ success: true });
 }));
 
@@ -1572,7 +1685,13 @@ app.get('/api/rtc/config', publicReadLimit, (req, res) => {
 app.post('/api/rtc/room', (req, res) => {
     if (!rtcReady(res)) return;
     if (rtcLimited(req, res, `${resolveClientIp(req)}:rtc:create`, RTC_CREATE_WINDOW, RTC_CREATE_LIMIT)) return;
-    const result = rtcSessions.create(req.body || {});
+    let result;
+    try {
+        result = rtcSessions.create(req.body || {});
+    } catch (err) {
+        if (err.status !== 503 || err.code !== 'busy') throw err;
+        return res.status(503).json({ error: '实时分享繁忙，请稍后再试', code: 'busy' });
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 });
@@ -1592,7 +1711,7 @@ app.post('/api/rtc/send', (req, res) => {
     // 把任意会话的发送预算打满，而且限流键会随攻击者输入无界增长。
     rtcSessions.authenticate(body.code, rtcToken(req));
     if (rtcLimited(req, res, `${resolveClientIp(req)}:rtc:send`, RTC_SEND_WINDOW, RTC_SEND_LIMIT)) return;
-    const result = rtcSessions.send(body.code, rtcToken(req), body.message);
+    const result = rtcSessions.send(body.code, rtcToken(req), body.message, body.pairSeq);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 });
@@ -1661,6 +1780,9 @@ app.get('/p/:code', (req, res) => {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>分享内容</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/admin.css">
+    <script defer data-share src="/app.js"></script>
     <script src="/navigation-schema.js"></script>
     <script src="/share-code.js"></script>
     <script>
@@ -1853,17 +1975,17 @@ app.get('/p/:code', (req, res) => {
         ${!exists ? `
             <div class="error">
                 <p class="expired-mark" aria-hidden="true">◇</p>
-                <p>分享不存在或已过期</p>
+                <p>分享不存在或已过期，也可能已领取。请联系发送方重新分享。</p>
                 <a href="/" class="btn">返回首页</a>
             </div>
         ` : requirePin ? `
             <div class="title">此分享需要验证 PIN</div>
             <form class="pin-form" id="pinForm">
-                <input type="text" class="pin-input" id="pinInput" maxlength="4" pattern="\\d{4}"
+                <input type="password" aria-label="4 位 PIN 码" class="pin-input" id="pinInput" maxlength="4" pattern="\\d{4}"
                        placeholder="••••" autocomplete="off" inputmode="numeric">
                 <button type="submit" class="btn">验证</button>
             </form>
-            <div id="errorMsg"></div>
+            <div role="alert" id="errorMsg"></div>
         ` : `
             <div class="title">分享内容</div>
             <div class="content" id="content">加载中...</div>
@@ -1878,9 +2000,10 @@ app.get('/p/:code', (req, res) => {
     <script src="/lib/highlight.min.js"></script>
     <script>
         const code = '${code}';
-        const rawFragment = decodeURIComponent(location.hash.slice(1)).trim();
+        let rawFragment = '';
+        try { rawFragment = decodeURIComponent(location.hash.slice(1)).trim(); } catch {}
         const isShortMode = ShareCode.isShortCode(rawFragment);
-        const shareKeyRaw = isShortMode ? ShareCode.normalizeShortCode(rawFragment) : '';
+        let shareKeyRaw = isShortMode ? ShareCode.normalizeShortCode(rawFragment) : '';
         const needsShareKey = ShareCode.isShareId(code) && !isShortMode;
         let shareProof = null;
 
@@ -1919,7 +2042,10 @@ app.get('/p/:code', (req, res) => {
         };
 
         async function getShareProof() {
-            if (!shareProof) shareProof = await ShareCode.deriveProof(shareKeyRaw);
+            if (!shareProof) {
+                const proof = await ShareCode.deriveProof(shareKeyRaw);
+                if (!receipt.discarded) shareProof = proof;
+            }
             return shareProof;
         }
 
@@ -1934,8 +2060,21 @@ app.get('/p/:code', (req, res) => {
         let decryptedText = '';
         let receiptComplete = false;
         let allowLeave = false;
+        const controller = new AbortController();
+        const receipt = window.receiptState = {
+            busy: false, retained: false, discarded: false, consumed: false,
+            discard() {
+                this.discarded = true;
+                controller.abort();
+                this.busy = this.retained = receiptComplete = false;
+                decryptedText = shareKeyRaw = rawFragment = '';
+                shareProof = null;
+                const input = document.getElementById('pinInput');
+                if (input) input.value = '';
+            }
+        };
         window.addEventListener('beforeunload', (event) => {
-            if (!receiptComplete || allowLeave) return;
+            if (!receipt.busy && (!receiptComplete || allowLeave)) return;
             event.preventDefault();
             event.returnValue = '';
         });
@@ -1988,24 +2127,31 @@ app.get('/p/:code', (req, res) => {
 
         async function showContent(encryptedContent, pin = '') {
             try {
-                decryptedText = await Crypto.decrypt(encryptedContent, pin);
+                const text = await Crypto.decrypt(encryptedContent, pin);
+                if (receipt.discarded) return;
+                decryptedText = text;
+                receipt.retained = true;
                 renderContent(decryptedText);
                 receiptComplete = true;
                 document.getElementById('completion').hidden = false;
                 document.getElementById('leaveNotice').textContent = '内容已保留在此页面。复制或下载完成后可离开。';
                 document.getElementById('copyBtn').onclick = async () => {
+                    if (receipt.discarded) return;
                     try {
                         await navigator.clipboard.writeText(decryptedText);
+                        if (receipt.discarded) return;
                         document.getElementById('copyBtn').textContent = '已复制';
                         allowLeave = true;
                     } catch {
+                        if (receipt.discarded) return;
                         const fallback = document.createElement('textarea');
                         fallback.value = decryptedText;
                         fallback.setAttribute('readonly', '');
                         fallback.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
                         document.body.appendChild(fallback);
                         fallback.select();
-                        const copied = document.execCommand('copy');
+                        let copied = false;
+                        try { copied = document.execCommand('copy'); } catch {}
                         fallback.remove();
                         if (copied) {
                             document.getElementById('copyBtn').textContent = '已复制';
@@ -2016,74 +2162,61 @@ app.get('/p/:code', (req, res) => {
                     }
                 };
                 document.getElementById('downloadBtn').onclick = () => {
-                    const blob = new Blob([decryptedText], { type: 'text/plain;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = '分享内容.txt';
-                    anchor.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    allowLeave = true;
+                    if (receipt.discarded) return;
+                    const notice = document.getElementById('leaveNotice');
+                    let url;
+                    try {
+                        url = URL.createObjectURL(new Blob([decryptedText], { type: 'text/plain;charset=utf-8' }));
+                        const anchor = document.createElement('a');
+                        anchor.href = url;
+                        anchor.download = '分享内容.txt';
+                        anchor.click();
+                        notice.textContent = '已发起下载，请核实保存结果。可再次下载。';
+                    } catch {
+                        notice.textContent = '发起下载失败，可再次下载或复制文本。';
+                    } finally {
+                        if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }
                 };
             } catch {
-                document.getElementById('content').textContent = '解密失败';
+                if (receipt.discarded) return;
+                document.getElementById('content').textContent = '解密失败，本次领取已消耗，请联系发送方重新分享。';
+                document.getElementById('leaveNotice').textContent = '';
+                document.getElementById('downloadBtn').disabled = true;
+                document.getElementById('copyBtn').disabled = true;
             }
         }
 
-        ${exists && !requirePin ? `
-        (async () => {
-            if (!await verifyShareKey()) {
-                document.getElementById('content').textContent = needsShareKey
-                    ? '请使用完整分享链接取回内容'
-                    : '分享链接不完整或已损坏';
-                return;
-            }
+        async function claim(pin = '') {
+            if (receipt.discarded || receipt.busy || receipt.consumed) return;
+            const form = document.getElementById('pinForm');
+            const status = document.getElementById('errorMsg') || document.getElementById('content');
+            receipt.busy = true;
+            if (form) form.inert = true;
             try {
-                const body = ShareCode.isShareId(code) ? { proof: await getShareProof() } : {};
-                const response = await fetch('/api/p/' + code, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body)
-                });
-                const data = await response.json();
-                if (data.content) {
-                    showContent(data.content);
-                } else {
-                    document.getElementById('content').textContent = data.code === 'proof_required'
-                        ? '分享链接不完整或已损坏'
-                        : (data.error || '获取失败');
+                const valid = await verifyShareKey();
+                if (receipt.discarded) return;
+                if (!valid) {
+                    status.textContent = needsShareKey ? '请使用完整分享链接取回内容' : '分享链接不完整或已损坏';
+                    return;
                 }
-            } catch {
-                document.getElementById('content').textContent = '获取失败';
-            }
-        })();
-        ` : ''}
-        ${exists && requirePin ? `
-        document.getElementById('pinForm').onsubmit = async (e) => {
-            e.preventDefault();
-            const pin = document.getElementById('pinInput').value;
-            if (!/^\\d{4}$/.test(pin)) return;
-            if (!await verifyShareKey()) {
-                const errorBox = document.getElementById('errorMsg');
-                const msg = document.createElement('div');
-                msg.className = 'msg error-msg';
-                msg.textContent = needsShareKey ? '请使用完整分享链接取回内容' : '分享链接不完整或已损坏';
-                errorBox.replaceChildren(msg);
-                return;
-            }
-
-            try {
-                const body = ShareCode.isShareId(code)
-                    ? { pin, proof: await getShareProof() }
-                    : { pin };
+                const proof = await getShareProof();
+                if (receipt.discarded) return;
                 const res = await fetch('/api/p/' + code, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body)
+                    signal: controller.signal,
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(pin ? {pin, proof} : {proof})
                 });
                 const data = await res.json();
-
-                if (data.content) {
+                if (receipt.discarded) return;
+                if (!res.ok || !data.content) {
+                    status.textContent = res.status === 404 ? '分享已领取、过期或不存在，请联系发送方重新分享。' : data.error || '获取失败';
+                    if (form && (res.status === 404 || data.error?.includes('销毁'))) form.hidden = true;
+                    return;
+                }
+                receipt.consumed = true;
+                if (form) {
+                    document.getElementById('pinInput').value = '';
                     document.querySelector('.container').innerHTML =
                         '<div class="title">分享内容</div>' +
                         '<div class="content" id="content">解密中...</div>' +
@@ -2091,25 +2224,24 @@ app.get('/p/:code', (req, res) => {
                         '<button class="btn" id="downloadBtn" type="button">下载文本</button></div>' +
                         '<div class="completion" id="completion" role="status" aria-live="polite" hidden>内容已领取并从服务器删除，当前页面仍保留副本。复制或下载完成后可安全离开。</div>' +
                         '<p class="notice" id="leaveNotice">请在复制或下载内容前保留此页面，离开时会再次确认。</p>';
-                    showContent(data.content, pin);
-                } else {
-                    // 用 textContent 而非拼接 innerHTML：不必依赖「服务端错误文案恒为
-                    // 固定字符串」这一隐含前提，将来任何把用户输入拼进 error 的改动
-                    // 都不会因此变成 XSS
-                    const errorBox = document.getElementById('errorMsg');
-                    const msg = document.createElement('div');
-                    msg.className = 'msg error-msg';
-                    msg.textContent = data.error || '验证失败';
-                    errorBox.replaceChildren(msg);
-                    if (data.error && data.error.includes('销毁')) {
-                        document.getElementById('pinForm').style.display = 'none';
-                    }
                 }
+                await showContent(data.content, pin);
             } catch {
-                document.getElementById('errorMsg').innerHTML = '<div class="msg error-msg">请求失败</div>';
+                if (!receipt.discarded) status.textContent = '领取结果未确认，请检查网络。';
+            } finally {
+                receipt.busy = false;
+                if (form && !receipt.discarded) form.inert = false;
             }
-        };
-        ` : ''}
+        }
+
+        ${exists && !requirePin ? 'claim();' : ''}
+        ${exists && requirePin ? `
+        document.getElementById('pinForm').onsubmit = event => {
+            event.preventDefault();
+            const pin = document.getElementById('pinInput').value;
+            if (/^\\d{4}$/.test(pin)) return claim(pin);
+            document.getElementById('errorMsg').textContent = '请输入 4 位数字';
+        };` : ''}
     </script>
 </body>
 </html>`;

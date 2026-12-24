@@ -643,7 +643,7 @@ test('撤销全部旧设备：revision 与内容都不动、不消耗邀请码�
     const invitesBefore = f.store.listInvites().invites.map((i) => [i.id, i.usedAt]);
     const devicesBefore = f.db.prepare('SELECT COUNT(*) n FROM sync_devices').get().n;
 
-    const reset = f.store.resetDevices({ proof, operationId: 'reset-1' });
+    const reset = f.store.resetDevices({ proof, expectedSpaceId: created.spaceId, expectedGeneration: 1, operationId: 'reset-1' });
     assert.equal(reset.success, true);
     assert.equal(reset.generation, 2, '代次 +1');
     assert.equal(reset.revoked, 2, '两台旧设备（含发起这台）全部吊销');
@@ -669,24 +669,24 @@ test('撤销全部旧设备：revision 与内容都不动、不消耗邀请码�
     assert.equal(read.config.theme, 'dark');
     assert.deepEqual(read.modules.enabled, ['weibo-hot']);
     // 同 operationId 只撤一次：重放拿回同一份材料，不新增设备、不推进代次，也不吊销新令牌。
-    const replay = f.store.resetDevices({ proof, operationId: 'reset-1' });
+    const replay = f.store.resetDevices({ proof, expectedSpaceId: created.spaceId, expectedGeneration: 1, operationId: 'reset-1' });
     assert.equal(replay.deviceToken, reset.deviceToken, '重放拿回同一份材料');
     assert.equal(replay.generation, 2);
     assert.equal(f.db.prepare('SELECT COUNT(*) n FROM sync_devices').get().n, devicesBefore + 1, '重放不再签发设备');
     assert.equal(f.db.prepare('SELECT generation FROM sync_spaces WHERE id = ?').get(created.spaceId).generation, 2, '代次没有再 +1');
     assert.equal(f.store.readConfig(reset.deviceToken).generation, 2, '刚签发的那枚没有被吊销');
     // 换一个新 ID = 又撤一次（客户端刷新页面重来的代价：多一枚 90 天内清理的孤儿令牌）。
-    const second = f.store.resetDevices({ proof, operationId: 'reset-2' });
+    const second = f.store.resetDevices({ proof, expectedSpaceId: created.spaceId, expectedGeneration: 2, operationId: 'reset-2' });
     assert.equal(second.generation, 3);
     expectStatus(() => f.store.readConfig(reset.deviceToken), (e) => e.code === 'device_revoked', '上一次签发的令牌随之失效');
     assert.equal(f.store.readConfig(second.deviceToken).generation, 3);
     // 旧回执不能把一份作废的材料要回来：代次一变就明确要求重新输入口令
     // （把代次往前推一格来构造「材料已过期」，与 tests/sync-store.test.js 既有的那条同法）。
     f.db.prepare('UPDATE sync_spaces SET generation = generation + 1 WHERE id = ?').run(created.spaceId);
-    expectStatus(() => f.store.resetDevices({ proof, operationId: 'reset-2' }), (e) => e.status === 409 && e.code === 'receipt_stale');
+    expectStatus(() => f.store.resetDevices({ proof, expectedSpaceId: created.spaceId, expectedGeneration: 2, operationId: 'reset-2' }), (e) => e.status === 409 && e.code === 'receipt_stale');
     // 回执被清掉之后重放同一个 ID 会当作**新请求**再撤一次（拿回的材料仍是当前代次，
     // 绝不是那一份已经作废的令牌——「不能把作废令牌当成功返回」这条不变量就在这里）。
-    const third = f.store.resetDevices({ proof, operationId: 'reset-1' });
+    const third = f.store.resetDevices({ proof, expectedSpaceId: created.spaceId, expectedGeneration: 4, operationId: 'reset-1' });
     assert.equal(third.generation, 5);
     assert.notEqual(third.deviceToken, reset.deviceToken);
     assert.equal(f.store.readConfig(third.deviceToken).generation, 5);
@@ -1045,4 +1045,17 @@ test('邀请码备注关联空间并支持备注查询', async t => {
     assert.equal(f.store.listSpaces({ q: 'alice' }).spaces[0].note, 'Alice');
     assert.equal(f.store.listSpaces({ q: 'Nobody' }).page.total, 0);
     assert.throws(() => f.store.createInvites(1, 'a'.repeat(101)));
+});
+
+test('PAB14 回执过期后旧代次重放不得再撤销',async t=>{
+    const f=await fixture(t);
+    const passphrase='回收口令';
+    const created=await f.create(passphrase,f.store.createInvite().invite.code);
+    const request={proof:await spaceProof(passphrase),expectedSpaceId:created.spaceId,
+        expectedGeneration:created.generation,operationId:'original-reset'};
+    const issued=f.store.resetDevices(request);
+    expectStatus(()=>f.store.resetDevices({...request,expectedGeneration:issued.generation}),e=>e.code==='operation_conflict');
+    f.advance(24*HOUR+1);
+    expectStatus(()=>f.store.resetDevices(request),e=>e.code==='reset_target_changed');
+    assert.equal(f.store.readConfig(issued.deviceToken).generation,issued.generation);
 });

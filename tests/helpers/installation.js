@@ -20,9 +20,10 @@ async function installation(t, options = {}) {
     const port = probe.address().port;
     await new Promise(r => probe.close(r));
     const base = `http://127.0.0.1:${port}`;
-    let child, logs = '';
+    let child, drained, logs = '';
     async function start() {
         child = spawn(process.execPath, ['server.js'], { cwd: dir, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', GEO_ENABLED: 'false', COOKIE_SECURE: 'false', ...options.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        drained = new Promise(resolve => child.once('close', resolve));
         child.stdout.on('data', d => { logs += d; }); child.stderr.on('data', d => { logs += d; });
         for (let i = 0; i < 100; i++) {
             try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {}
@@ -36,7 +37,11 @@ async function installation(t, options = {}) {
     async function request(route, { cookie, password, body, method, headers = {} } = {}) {
         return fetch(base + route, { method: method || (body ? 'POST' : 'GET'), headers: { 'User-Agent': 'pabu-auth-test', ...(cookie ? { Cookie: cookie } : {}), ...(password ? { 'X-Admin-Password': password } : {}), ...(body ? { 'Content-Type': 'application/json', 'X-Pabu-Request': '1', Origin: base } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
     }
-    return { dir, base, start, stop, request };
+    return { dir, base, start, stop, request, async capturedLogs() {
+        await stop();
+        await drained;
+        return logs;
+    } };
 }
 
 module.exports = { installation };

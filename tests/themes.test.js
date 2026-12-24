@@ -202,10 +202,24 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
                 assert.ok(!paths.includes(path), path);
             }
         },
-        async put(key, response) { assert.equal(key, request); cached = response; }
+        async match() { return new Response(fs.readFileSync(path.join(__dirname, '../public/index.html'))); },
+        async put(key, response) {
+            if (key.url === 'https://pabu.test/index.html') {
+                assert.equal(await response.text(), fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8'));
+                return;
+            }
+            if (key.url === 'https://pabu.test/.pabu-shell-integrity') {
+                const manifest = await response.json();
+                assert.equal(manifest.cache,'pabu-v96');
+                assert.equal(Object.hasOwn(manifest.shell,'/liquid-glass.js'),false);
+                return;
+            }
+            assert.equal(key, request);
+            cached = response;
+        }
     };
     vm.runInNewContext(source, {
-        URL,
+        URL, Request, Response,
         self: { location: new URL(request.url), addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting() {} },
         caches: { open: async () => cache, match: async () => cached?.clone() },
         fetch: async () => {
@@ -217,6 +231,7 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
     const event = { request, waitUntil: task => tasks.push(task), respondWith: task => { event.response = task; } };
     listeners.install(event);
     await Promise.all(tasks);
+    assert.equal(cached,undefined);
     for (online of [true, false]) {
         event.response = undefined;
         listeners.fetch(event);

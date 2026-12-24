@@ -193,3 +193,53 @@ test('活跃房间达到上限后拒绝新建', t => {
     assert.equal(store.create(FILE).code, '12345');
     assert.throws(() => store.create(FILE), /繁忙/);
 });
+
+for (const phase of ['首配','离开','换人','再次换人']) test('配对代次 验证发送者控制信令 '+phase,async t=>{
+    const {store,advance}=makeStore(t);
+    const room=store.create(FILE);
+    const join=()=>store.join(room.code);
+    const poll=async(peer,after=0)=>store.poll(room.code,peer.token,after).promise;
+    const send=(event,seq)=>store.send(room.code,room.token,{type:'control',event,code:'tiger-123'},seq);
+    let receiver=join();
+    let seq=(await poll(room)).messages[0].seq;
+    assert.equal(send('start').ok,true);
+    assert.equal(send('start',seq).ok,true);
+    if(phase==='首配'){
+        for(const bad of [null,0,'1',true,2])assert.throws(()=>send('cancel',bad),{status:409});
+    }else{
+        for(let i=0;i<(phase==='再次换人'?2:1);i++){
+            const previous=seq;
+            store.send(room.code,receiver.token,{type:'candidate',candidate:null});
+            store.leave(room.code,receiver.token);
+            if(phase==='离开'){
+                for(const bad of [undefined,previous])assert.throws(()=>send('cancel',bad),{status:409});
+                assert.equal(join().role,'receiver');
+                return;
+            }
+            const old=receiver;
+            receiver=join();
+            assert.throws(join,{status:409});
+            const batch=await poll(room,previous);
+            assert.deepEqual(batch.messages.map(x=>x.event),['peer-left','peer-joined']);
+            seq=batch.messages[1].seq;
+            assert.equal(seq,previous+3);
+            assert.throws(()=>send('relay-pending',seq),{status:409});
+            await poll(room,batch.next);
+            const before=store.meta(room.code);
+            advance(1000);
+            for(const event of ['start','relay-pending','cancel'])for(const bad of [undefined,previous,null,String(seq),seq+1])
+                assert.throws(()=>send(event,bad),{status:409});
+            assert.deepEqual(store.meta(room.code),before);
+            assert.throws(()=>store.send(room.code,old.token,{type:'control',event:'received'},seq),{status:403});
+            assert.throws(()=>store.send(room.code,receiver.token,{type:'control',event:'start'},seq),{status:400});
+            assert.deepEqual((await poll(receiver)).messages,[]);
+        }
+    }
+    store.send(room.code,receiver.token,{type:'answer',sdp:'current'});
+    assert.equal(send('relay-pending',seq).ok,true);
+    assert.throws(()=>send('relay',seq-1),{status:409});
+    assert.equal(send('relay',seq).ok,true);
+    assert.deepEqual((await poll(receiver)).messages.slice(-2).map(m=>m.event),['relay-pending','relay']);
+    assert.equal(send('cancel',seq).closed,true);
+    assert.throws(()=>send('start',seq),{status:410});
+});

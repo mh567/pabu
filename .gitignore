@@ -14,6 +14,7 @@ server-config.json
 .credential-rotation.json
 .credential-rotation.json.tmp
 .admin-password.json.tmp
+.admin-password.json.lock
 config.json.tmp
 
 # Pabu server data

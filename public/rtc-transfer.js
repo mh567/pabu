@@ -21,6 +21,7 @@
     const PREFETCH_DEPTH = 1;
     const STATS_INTERVAL_MS = 1000;
     const ICE_TIMEOUT_MS = 25000;
+    const RECEIPT_TIMEOUT_MS = 120000;
     const SAS_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const SAS_LENGTH = 4;
 
@@ -40,6 +41,7 @@
 
     function formatBytes(bytes) {
         if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+        if (bytes < 1) return (bytes < 0.1 ? '<0.1' : bytes.toFixed(1)) + ' B';
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];
         const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
         const value = bytes / Math.pow(1024, index);
@@ -70,6 +72,7 @@
             method: options.method || 'POST',
             credentials: 'same-origin',
             cache: 'no-store',
+            keepalive: options.keepalive === true,
             headers,
             body: options.body === undefined ? undefined : JSON.stringify(options.body),
             signal: options.signal
@@ -79,6 +82,71 @@
             throw Object.assign(new Error(data.error || '请求失败'), { status: res.status, code: data.code });
         }
         return data;
+    }
+
+    // 仅接受发送方轮询快照。空队列的游标应保持原值。
+    function senderSnapshot(data, after, peerJoined) {
+        if (data?.role !== 'sender' || !['paired', 'waiting', 'closed'].includes(data.state) ||
+            typeof data.peerPresent !== 'boolean' || data.ok === false || !Array.isArray(data.messages)) return false;
+        if (data.state !== 'closed' && data.peerPresent !== (data.state === 'paired')) return false;
+        let cursor = after, terminal = null;
+        let departed = false, joined = false;
+        for (const message of data.messages) {
+            // closeRoom 只追加一个终态，关闭后服务端拒绝后续信令。
+            if (terminal || !Number.isSafeInteger(message?.seq) || message.seq <= cursor ||
+                !['control', 'candidate', 'answer'].includes(message.type)) return false;
+            // 只有接收方离开会清空旧信令，清队列后的首条离开标记允许跳号。
+            const cleared = cursor === after && message.type === 'control' && message.event === 'peer-left';
+            if (!cleared && message.seq !== cursor + 1) return false;
+            cursor = message.seq;
+            if (message.type !== 'control') {
+                if (!data.peerPresent) return false;
+                continue;
+            }
+            if (message.event === 'peer-left') {
+                // dropReceiver 清空旧队列，随后离开事件必在队首。
+                if (message !== data.messages[0]) return false;
+                departed = true;
+            } else if (message.event === 'peer-joined') {
+                if (peerJoined && !departed) return false;
+                if (!data.peerPresent || message !== data.messages[departed ? 1 : 0]) return false;
+                joined = true;
+            } else if (['received', 'cancelled', 'expired', 'overflow'].includes(message.event)) {
+                terminal = message;
+            } else return false;
+        }
+        if (data.next !== cursor || !!terminal !== (data.state === 'closed')) return false;
+        if (departed && joined !== data.peerPresent) return false;
+        if (terminal?.event === 'received' && !data.peerPresent) return false;
+        // 同批换人后的确认属于新接收方，原上传只按离开处理。
+        return { departed, receipt: !departed && terminal?.event === 'received' ? terminal : null,
+            steady: data.state === 'paired' && !departed && !joined };
+    }
+
+    // 截止时间覆盖响应正文。终止补发始终使用首次请求的凭据。
+    async function signalRequest(path, options, retry = false, timeoutMs = 5000, beforeSend) {
+        for (let attempt = 0; ; attempt++) {
+            if (beforeSend && !await beforeSend()) return { unverified: true };
+            const controller = new AbortController();
+            let timer;
+            try {
+                return await Promise.race([
+                    request(path, { ...options, signal: controller.signal }),
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => {
+                            controller.abort();
+                            reject(new Error('信令超时'));
+                        }, timeoutMs);
+                    })
+                ]);
+            } catch (error) {
+                const transient = !error.status || error.status === 429 || error.status >= 500;
+                if (retry && attempt === 0 && transient) continue;
+                return { ok: false, status: error.status, code: error.code };
+            } finally {
+                clearTimeout(timer);
+            }
+        }
     }
 
     // 从双方 SDP 的 DTLS 指纹派生 4 位确认码。顺序固定（排序后拼接），
@@ -106,6 +174,8 @@
 
     class RtcTransfer {
         constructor() {
+            this.round = 0;
+            this.opening = false;
             this.active = false;
             this.mode = null;
             this.overlay = null;
@@ -126,21 +196,27 @@
 
             this.closed = false;
             this.finished = false;
+            this.finishing = false;
             this.started = false;
             this.transferring = false;
             this.fallbackActive = false;
             this.fallbackPending = false;
             this.peerJoined = false;
+            this.pairSeq = undefined;
             this.sas = '';
 
             this.receivedChunks = [];
             this.receivedBytes = 0;
+            this.metaAccepted = false;
             this.expected = null;
             this.incoming = null;
             this.sentBytes = 0;
             this.progressBar = null;
             this.progressStatus = null;
             this.progressStats = null;
+            this.statsEpoch = 0;
+            this.statsSequence = 0;
+            this.statsApplied = 0;
             this.wakeLock = null;
 
             // 接收侧：可选流式落盘。未选择目标时仍走内存 Blob 回退。
@@ -180,7 +256,13 @@
         async share(file, options = {}) {
             if (!file) return { ok: false, reason: 'empty' };
             if (!supportsRtc()) return { ok: false, reason: 'unsupported' };
-            if (this.active) return { ok: false, reason: 'busy' };
+            if (this.active || this.opening) return { ok: false, reason: 'busy' };
+            this.opening = true;
+            try { return await this.openSender(file, options); }
+            finally { this.opening = false; }
+        }
+
+        async openSender(file, options) {
 
             let config;
             try {
@@ -236,15 +318,12 @@
             });
         }
 
-        onPeerJoined() {
+        onPeerJoined(seq) {
             if (this.mode !== 'send' || this.peerJoined || this.closed) return;
-            // 已经切换到服务器中转后，新加入的接收方只需要等中转取件码。
-            if (this.fallbackActive) {
-                this.peerJoined = true;
-                this.sendControl('relay-pending').catch(() => {});
-                return;
-            }
+            // 未配对时选择的中转属于独立分享，迟到的加入者不参与。
+            if (this.fallbackActive) return;
             this.peerJoined = true;
+            this.pairSeq = seq;
             this.paint({
                 file: this.file,
                 code: this.code,
@@ -252,7 +331,10 @@
                 warning: '传输期间请不要关闭或刷新页面。',
                 buttons: [{ label: '取消', action: 'cancel', danger: true }]
             });
-            this.startOffer().catch(error => this.onConnectionFailed(error.message));
+            const round = this.round;
+            this.startOffer().catch(error => {
+                if (this.round === round && !this.closed && this.pc) this.onConnectionFailed(error.message);
+            });
         }
 
         async startOffer() {
@@ -261,12 +343,16 @@
             this.started = false;
             this.finished = false;
             this.sentBytes = 0;
+            const binding = this.signalBinding();
             this.createPeer(false);
             const dc = this.pc.createDataChannel('pabu-file', { ordered: true });
             this.bindChannel(dc);
-            const offer = await this.pc.createOffer();
-            await this.pc.setLocalDescription(offer);
-            this.sendSignal({ type: 'offer', sdp: this.pc.localDescription.sdp });
+            const pc = this.pc;
+            const offer = await pc.createOffer();
+            if (pc !== this.pc || this.closed) return;
+            await pc.setLocalDescription(offer);
+            if (pc !== this.pc || this.closed) return;
+            this.sendSignal({ type: 'offer', sdp: this.pc.localDescription.sdp }, binding);
             this.startIceTimer();
         }
 
@@ -278,11 +364,17 @@
                 this.toast('当前浏览器不支持实时传输，请通过 HTTPS 访问', 'error');
                 return false;
             }
-            if (this.active) {
+            if (this.active || this.opening) {
                 this.toast('已有实时传输正在进行', 'error');
                 return false;
             }
 
+            this.opening = true;
+            try { return await this.openReceiver(code); }
+            finally { this.opening = false; }
+        }
+
+        async openReceiver(code) {
             let config;
             try {
                 config = await this.getConfig();
@@ -304,6 +396,7 @@
             this.resetSession();
             this.active = true;
             this.mode = 'receive';
+            this.options.onRelay = window.app?.openRelayPickup?.bind(window.app);
             this.code = code;
             this.token = joined.token;
             this.room = joined.room;
@@ -323,7 +416,9 @@
         // ---------- 信令 ----------
 
         async pollLoop() {
-            while (!this.closed) {
+            const token = this.token;
+            let warned = false;
+            while (!this.closed && !this.finished && token === this.token) {
                 let data;
                 try {
                     this.pollController = new AbortController();
@@ -333,6 +428,7 @@
                         signal: this.pollController.signal
                     });
                 } catch (error) {
+                    if (token !== this.token) return;
                     this.pollController = null;
                     if (this.closed || error.name === 'AbortError') return;
                     if ([403, 404, 410].includes(error.status)) {
@@ -342,11 +438,28 @@
                     await delay(error.status === 429 ? 5000 : 1000);
                     continue;
                 }
+                if (token !== this.token) return;
                 this.pollController = null;
-                if (this.closed) return;
+                if (this.closed || this.finished) return;
+                if (this.mode === 'send' && this.fallbackActive) {
+                    const snapshot = senderSnapshot(data, this.after || 0, this.peerJoined);
+                    if (!snapshot) {
+                        if (!warned) this.toast('直链接收状态未确认，正在重试。', 'info');
+                        warned = true;
+                        await delay(1000);
+                        continue;
+                    }
+                    warned = false;
+                    if (snapshot.departed && data.state === 'closed') {
+                        if (this.independentRelay) return this.onRoomGone();
+                        this.markRelayDeparture?.();
+                        this.close({ keepRoom: true });
+                        return;
+                    }
+                }
                 this.after = Number(data.next) || this.after || 0;
                 for (const message of data.messages || []) {
-                    if (this.closed) return;
+                    if (this.closed || token !== this.token) return;
                     try { await this.handleSignal(message); }
                     catch (error) { console.error('[RTC] 处理信令失败', error); }
                 }
@@ -365,35 +478,95 @@
             if (message.type === 'control') return this.handleControl(message);
         }
 
-        sendSignal(message) {
-            if (this.closed) return Promise.resolve();
-            return request('/api/rtc/send', {
-                token: this.token,
-                body: { code: this.code, message }
-            }).catch(error => {
-                console.warn('[RTC] 发送信令失败', error.message);
-            });
+        signalBinding() {
+            const { round, token, code, pairSeq } = this;
+            // 从操作开始固定房间和加入事件。独立中转可以在直连结束后继续核对归属。
+            const matches = () => this.round === round && this.token === token
+                && this.code === code && this.pairSeq === pairSeq;
+            return { token, code, pairSeq, matches };
         }
 
-        sendControl(event, extra = {}) {
-            return this.sendSignal({ type: 'control', event, ...extra });
+        async sendSignal(message, binding = this.signalBinding()) {
+            if (this.closed || !binding.matches()) return;
+            const terminal = message.type === 'control' && (message.event === 'received' || message.event === 'cancel');
+            const options = {
+                token: binding.token,
+                keepalive: terminal,
+                body: { code: binding.code, pairSeq: binding.pairSeq, message }
+            };
+            const reply = await signalRequest('/api/rtc/send', options, terminal);
+            if (!this.closed && binding.matches()) return reply;
+        }
+
+        trackTermination(event, status, notice = '', cleanup) {
+            const { round, token, code, peerJoined, mode } = this;
+            const current = () => this.round === round && this.token === token && this.code === code;
+            const path = event ? '/api/rtc/send' : '/api/rtc/room/' + encodeURIComponent(code);
+            const options = event
+                ? { token, keepalive: true, body: { code, pairSeq: cleanup?.pairSeq, message: { type: 'control', event } } }
+                : { token, keepalive: true, method: 'DELETE' };
+            const report = (hint, failed = false) => {
+                if (!current()) return;
+                const buttons = [{ label: '关闭', action: 'close' }];
+                if (failed) {
+                    this.retryTermination = run;
+                    buttons.unshift({ label: '重试结束会话', action: 'retry-end', primary: true });
+                    if (!this.overlay && document.body.append) this.createOverlay('结束状态未确认');
+                }
+                if (!status || !this.overlay) this.toast(notice + hint, failed || notice ? 'error' : '');
+                if (!status && !this.overlay && !failed) return;
+                this.paint({ file: mode === 'send' ? this.file : this.incoming,
+                    status: status || '本地已结束', hint: notice + hint, buttons });
+            };
+            const run = (background = false) => {
+                // 延时回收仍以原凭据执行，只有原会话可以更新反馈或发起手动重试。
+                if (!background && !current()) return;
+                if (current()) this.retryTermination = null;
+                if (!background) report('正在确认服务器状态。');
+                const result = signalRequest(path, options, true, 5000, cleanup?.mayEnd).then(reply => {
+                    if (reply?.unverified || (cleanup && reply?.status === 409)) {
+                        return report('接收方状态已变化或未确认，已保留房间等待过期。');
+                    }
+                    if (background && ((reply?.ok && reply.closed === true) || reply?.status === 410)) return;
+                    if (reply?.ok && reply.closed === true) report('直连会话已结束，取件码不可重复使用。');
+                    else if (reply?.status === 410) report('直连会话已结束，本次信令送达情况未知。');
+                    else report('服务器结束状态未确认。' + (mode === 'send' && !peerJoined
+                        ? '旧码可能仍可加入，请勿继续分享。'
+                        : '接收席位可能仍被占用，对方离开后旧码可能重新开放。') + '请联网后重试。', true);
+                });
+                if (current()) this.termination = result;
+                return result;
+            };
+            if (cleanup) setTimeout(() => run(true), 60000);
+            else return run();
+        }
+
+        sendControl(event, extra = {}, binding) {
+            return this.sendSignal({ type: 'control', event, ...extra }, binding);
         }
 
         async handleOffer(message) {
             if (this.pc || this.mode !== 'receive') return;
             this.createPeer(true);
-            await this.pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });
+            const pc = this.pc;
+            await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });
+            if (pc !== this.pc || this.closed) return;
             this.remoteDescriptionSet = true;
             await this.flushCandidates();
-            const answer = await this.pc.createAnswer();
-            await this.pc.setLocalDescription(answer);
+            if (pc !== this.pc || this.closed) return;
+            const answer = await pc.createAnswer();
+            if (pc !== this.pc || this.closed) return;
+            await pc.setLocalDescription(answer);
+            if (pc !== this.pc || this.closed) return;
             this.sendSignal({ type: 'answer', sdp: this.pc.localDescription.sdp });
             this.startIceTimer();
         }
 
         async handleAnswer(message) {
             if (!this.pc || this.remoteDescriptionSet) return;
-            await this.pc.setRemoteDescription({ type: 'answer', sdp: message.sdp });
+            const pc = this.pc;
+            await pc.setRemoteDescription({ type: 'answer', sdp: message.sdp });
+            if (pc !== this.pc || this.closed) return;
             this.remoteDescriptionSet = true;
             await this.flushCandidates();
         }
@@ -410,9 +583,11 @@
         }
 
         async flushCandidates() {
+            const pc = this.pc;
             const pending = this.pendingCandidates;
             this.pendingCandidates = [];
             for (const candidate of pending) {
+                if (pc !== this.pc || this.closed) return;
                 if (!candidate) continue;
                 try { await this.pc.addIceCandidate(candidate); }
                 catch (error) { console.warn('[RTC] 添加网络候选失败', error.message); }
@@ -420,8 +595,9 @@
         }
 
         handleControl(message) {
+            if (this.closed) return;
             const event = message.event;
-            if (event === 'peer-joined') return this.onPeerJoined();
+            if (event === 'peer-joined') return this.onPeerJoined(message.seq);
             if (event === 'peer-left') return this.onPeerLeft();
             if (event === 'cancelled') return this.onRoomGone(Object.assign(new Error('会话已取消'), { status: 410 }));
             if (event === 'expired') return this.onRoomGone(Object.assign(new Error('取件码已过期'), { status: 410 }));
@@ -430,10 +606,19 @@
                 // 发送方关闭 DataChannel 也会触发 onclose/onConnectionFailed。
                 // 记住中转已在路上，避免断线错误把「正在改用中转」覆盖掉。
                 this.fallbackPending = true;
+                clearTimeout(this.relayTimer);
+                this.relayTimer = setTimeout(() => {
+                    if (this.closed || !this.fallbackPending) return;
+                    this.fallbackPending = false;
+                    this.paint({
+                        file: this.incoming, status: '等待中转码超时，请联系发送方手动分享。',
+                        buttons: [{ label: '取消', action: 'cancel', danger: true }]
+                    });
+                }, 900000);
                 this.paint({
                     file: this.incoming,
                     status: '直连不可用，发送方正在改用服务器中转…',
-                    warning: '请保持页面打开，取件码稍后会自动送达。',
+                    warning: '请保持页面打开，正在等待中转取件码。',
                     buttons: [{ label: '取消', action: 'cancel', danger: true }]
                 });
                 return;
@@ -441,6 +626,7 @@
             if (event === 'relay' && this.mode === 'receive' && message.code) {
                 this.toast('发送方已改用服务器中转，正在打开取件页');
                 this.close({ keepRoom: true, silent: true });
+                if (this.options.onRelay) return this.options.onRelay(message.code);
                 window.location.assign('/f/' + encodeURIComponent(message.code));
                 return;
             }
@@ -457,25 +643,47 @@
                 }
                 return;
             }
-            if (event === 'received' && this.mode === 'send') {
+            if (event === 'received' && this.mode === 'send' && !this.finished) {
+                if (this.independentRelay) return this.onRoomGone();
+                this.confirmRelayReceipt?.();
                 this.finished = true;
+                this.transferring = false;
+                this.clearIceTimer();
+                this.stopStats();
+                this.closePeer();
+                this.releaseWakeLock();
                 this.transferActive(false);
+                if (this.fallbackActive && !this.overlay) this.toast('接收方已确认接收，已停止本次中转流程');
                 this.paint({
                     file: this.file,
-                    status: '接收方已保存文件',
+                    status: '接收方已确认接收',
                     buttons: [{ label: '关闭', action: 'close', primary: true }]
                 });
-                // 一次性会话：接收方确认保存后关闭房间，取件码不能再次使用。
-                setTimeout(() => this.close({ keepRoom: false }), 1500);
+                // 服务端已关闭房间，延时只用于展示成功提示。
+                const { token, round } = this;
+                setTimeout(() => {
+                    if (this.token === token && this.round === round && this.finished) this.close({ keepRoom: true });
+                }, 1500);
             }
         }
 
+        get independentRelay() {
+            return this.mode === 'send' && this.fallbackActive && !this.peerJoined;
+        }
+
         onPeerLeft() {
-            if (this.mode !== 'send') return;
+            // 独立中转忽略迟到的加入和离开。服务端清队列后可能只剩离开标记。
+            if (this.mode !== 'send' || this.independentRelay) return;
+            this.markRelayDeparture?.();
+            this.round++;
+            this.releaseWakeLock();
+            if (this.fallbackActive && !this.overlay) this.createOverlay('实时传文件');
+            this.fallbackActive = false;
             this.stopStats();
-            this.releaseWritable();
+            this.releaseReceiveResources();
             this.resetPeer();
             this.peerJoined = false;
+            this.pairSeq = undefined;
             this.started = false;
             this.finished = false;
             this.sentBytes = 0;
@@ -496,23 +704,29 @@
                 iceCandidatePoolSize: 2
             });
             this.pc = pc;
+            const binding = this.signalBinding();
             pc.onicecandidate = event => {
+                if (pc !== this.pc || this.closed) return;
                 if (event.candidate) {
-                    this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
+                    this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() }, binding);
                 } else {
-                    this.sendSignal({ type: 'candidate', candidate: null });
+                    this.sendSignal({ type: 'candidate', candidate: null }, binding);
                 }
             };
             pc.oniceconnectionstatechange = () => {
+                if (pc !== this.pc || this.closed) return;
                 if (pc.iceConnectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
                 if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.clearIceTimer();
             };
             pc.onconnectionstatechange = () => {
+                if (pc !== this.pc || this.closed) return;
                 if (pc.connectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
                 if (pc.connectionState === 'connected') this.clearIceTimer();
             };
             if (isReceiver) {
-                pc.ondatachannel = event => this.bindChannel(event.channel);
+                pc.ondatachannel = event => {
+                    if (pc === this.pc && !this.closed) this.bindChannel(event.channel);
+                };
             }
         }
 
@@ -520,11 +734,13 @@
             this.dc = channel;
             channel.binaryType = 'arraybuffer';
             channel.bufferedAmountLowThreshold = BUFFER_LOW;
-            channel.onopen = () => this.onChannelOpen();
-            channel.onmessage = event => this.onChannelMessage(event.data);
+            channel.onopen = () => { if (this.dc === channel) this.onChannelOpen(); };
+            channel.onmessage = event => { if (this.dc === channel) this.onChannelMessage(event.data); };
             channel.onclose = () => {
-                if (this.closed || this.finished || this.fallbackPending) return;
-                if (this.mode === 'receive') {
+                if (this.dc !== channel || this.closed || this.finished) return;
+                if (this.mode === 'send') {
+                    this.onConnectionFailed('连接已断开，接收结果未确认');
+                } else if (this.mode === 'receive') {
                     this.onConnectionFailed('连接已断开，请让发送方重新分享');
                 }
             };
@@ -533,9 +749,11 @@
 
         async onChannelOpen() {
             this.clearIceTimer();
-            try { this.sas = await deriveSas(this.pc); }
-            catch { this.sas = ''; }
-            if (this.closed) return;
+            const { pc, dc } = this;
+            const sas = await deriveSas(pc).catch(() => '');
+            if (this.closed || this.pc !== pc || this.dc !== dc) return;
+            this.sas = sas;
+            if (sas.length !== SAS_LENGTH) return this.onConnectionFailed('无法生成确认码，请重新配对');
             if (this.mode === 'send') {
                 this.paint({
                     file: this.file,
@@ -564,20 +782,28 @@
         }
 
         onChannelMessage(data) {
+            if (this.closed || this.finished || this.streamWriteError) return;
             if (typeof data === 'string') {
                 let message;
                 try { message = JSON.parse(data); }
                 catch { return; }
                 if (message.type === 'meta') {
-                    // 用户可能已经在等待直连时选好保存位置，这里只重置计数，
-                    // 不能中断已经打开的写入目标。
+                    const limit = this.config?.maxFileBytes;
+                    if (this.mode !== 'receive' || this.metaAccepted ||
+                        !Number.isSafeInteger(message.size) || message.size <= 0 ||
+                        message.size !== this.room?.size || !Number.isSafeInteger(limit) || message.size > limit) {
+                        this.streamWriteError = new Error('文件信息重复、大小不符或超出直连容量');
+                        this.onConnectionFailed(this.streamWriteError.message);
+                        return;
+                    }
+                    this.metaAccepted = true;
                     this.receivedChunks = [];
                     this.receivedBytes = 0;
                     this.streamWriteError = null;
                     this.pendingDone = false;
                     this.incoming = {
                         name: String(message.name || '文件'),
-                        size: Number(message.size) || 0,
+                        size: message.size,
                         type: String(message.mime || 'application/octet-stream')
                     };
                     this.expected = this.incoming.size;
@@ -625,8 +851,10 @@
         }
 
         async startSending() {
-            if (this.started || this.finished) return;
+            if (this.closed || this.mode !== 'send' || this.sas.length !== SAS_LENGTH || this.started || this.finished) return;
             if (!this.dc || this.dc.readyState !== 'open') return;
+            const { round, dc, file } = this;
+            const current = () => !this.closed && this.round === round && this.dc === dc && this.file === file;
             this.started = true;
             this.transferring = true;
             this.lastProgressAt = 0;
@@ -662,15 +890,20 @@
                     const end = Math.min(start + chunkSize, total);
                     nextOffset = end;
                     // 读取 Promise 先排队，网络发送与下一片读取重叠。
-                    queue.push(this.file.slice(start, end).arrayBuffer());
+                    const read = this.file.slice(start, end).arrayBuffer();
+                    // 背压期间可能取消，提前注册拒绝处理，出队时仍由发送循环处理错误。
+                    read.catch(() => {});
+                    queue.push(read);
                 };
                 for (let index = 0; index < PREFETCH_DEPTH; index++) enqueue();
 
                 while (queue.length) {
                     if (this.closed) throw new DOMException('已取消', 'AbortError');
                     await this.waitForBuffer();
+                    if (!current()) return;
                     if (!this.dc || this.dc.readyState !== 'open') throw new Error('连接已断开');
                     const buffer = await queue.shift();
+                    if (!current()) return;
                     enqueue();
                     this.dc.send(buffer);
                     this.sentBytes += buffer.byteLength;
@@ -678,20 +911,21 @@
                 }
 
                 this.dc.send(JSON.stringify({ type: 'done' }));
-                this.finished = true;
-                this.transferring = false;
-                this.transferActive(false);
-                this.releaseWakeLock();
+                this.saveTimer = setTimeout(() => {
+                    if (current() && !this.finished) this.onConnectionFailed('接收确认超时，请与对方核实');
+                }, RECEIPT_TIMEOUT_MS);
+                // done 只表示末帧已入队。等待接收确认期间继续防误关并持有唤醒锁。
                 this.stopStats();
                 this.sentBytes = total;
                 this.paint({
                     file: this.file,
-                    status: '已发送完成，等待接收方保存…',
-                    hint: '接收方保存后会自动结束会话。',
-                    buttons: [{ label: '关闭', action: 'close' }]
+                    status: '等待接收方确认…',
+                    hint: '数据可能仍在传输或保存，请保持页面打开。',
+                    buttons: [{ label: '取消', action: 'cancel' }]
                 });
             } catch (error) {
-                if (error.name === 'AbortError') return;
+                // 主动取消和重配会使 current 失效。当前文件自身中止读取仍须清理。
+                if (!current()) return;
                 console.warn('[RTC] 发送循环失败', error.message);
                 this.onConnectionFailed(error.message || '发送失败');
             }
@@ -734,17 +968,20 @@
             const writable = this.writable;
             // 写入串行排队，保证分片顺序与 DataChannel 一致。
             this.writeChain = this.writeChain
-                .then(() => writable.write(chunk))
-                .catch(error => this.onStreamWriteFailed(error));
+                .then(() => {
+                    if (writable === this.writable && !this.streamWriteError) return writable.write(chunk);
+                })
+                .catch(error => this.onStreamWriteFailed(writable, error));
         }
 
-        onStreamWriteFailed(error) {
-            if (!this.writable || this.streamWriteError) return;
+        onStreamWriteFailed(writable, error) {
+            if (this.writable !== writable || this.streamWriteError) return;
             this.streamWriteError = error || new Error('写入失败');
             this.onConnectionFailed('保存文件失败：' + this.streamWriteError.message);
         }
 
-        releaseWritable() {
+        releaseReceiveResources() {
+            this.receivedChunks = [];
             const writable = this.writable;
             this.writable = null;
             this.streaming = false;
@@ -753,18 +990,21 @@
         }
 
         async chooseSaveTarget() {
-            if (this.streaming || this.savePickerPending || this.finished) return;
+            if (this.closed || this.streaming || this.savePickerPending || this.finished) return;
             if (!supportsSavePicker()) {
-                this.toast('当前浏览器不支持选择保存位置，将保存到下载目录', 'error');
+                this.toast('当前浏览器不支持选择保存位置，将通过浏览器发起下载', 'error');
                 return;
             }
+            const { round, token } = this;
+            const current = () => this.savePickerPending && !this.closed && this.round === round && this.token === token;
             this.savePickerPending = true;
             try {
                 const handle = await window.showSaveFilePicker({
                     suggestedName: suggestFileName(this.incoming && this.incoming.name)
                 });
+                if (!current()) return;
                 const writable = await handle.createWritable();
-                if (this.closed) {
+                if (!current()) {
                     await writable.abort().catch(() => {});
                     return;
                 }
@@ -776,9 +1016,12 @@
                 // 已经收到的分片先落盘，之后到达的分片继续排队写入。
                 this.writeChain = this.writeChain
                     .then(async () => {
-                        for (const chunk of buffered) await writable.write(chunk);
+                        for (const chunk of buffered) {
+                            if (writable !== this.writable) return;
+                            await writable.write(chunk);
+                        }
                     })
-                    .catch(error => this.onStreamWriteFailed(error));
+                    .catch(error => this.onStreamWriteFailed(writable, error));
                 this.toast('已选择保存位置，后续分片会直接写入文件');
                 const button = this.overlay && this.overlay.querySelector('[data-action="save-target"]');
                 if (button) {
@@ -786,8 +1029,9 @@
                     button.textContent = '正在写入所选文件';
                 }
             } catch (error) {
-                if (error.name !== 'AbortError') this.toast('无法写入所选位置：' + error.message, 'error');
+                if (current() && error.name !== 'AbortError') this.toast('无法写入所选位置：' + error.message, 'error');
             } finally {
+                if (!current()) return;
                 this.savePickerPending = false;
                 if (this.pendingDone) {
                     this.pendingDone = false;
@@ -797,7 +1041,7 @@
         }
 
         async finishReceive() {
-            if (this.finished || this.closed) return;
+            if (this.finished || this.closed || this.finishing || this.streamWriteError) return;
             if (!this.incoming || !this.expected) return;
             if (this.receivedBytes !== this.expected) {
                 this.onConnectionFailed(`文件不完整（${formatBytes(this.receivedBytes)} / ${formatBytes(this.expected)}）`);
@@ -809,6 +1053,7 @@
                 return;
             }
             if (this.streaming) {
+                this.finishing = true;
                 await this.finishStreaming();
                 return;
             }
@@ -822,58 +1067,50 @@
                 link.click();
                 link.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 10000);
-                this.finished = true;
-                this.transferring = false;
-                this.transferActive(false);
-                this.releaseWakeLock();
-                this.stopStats();
-                this.sendControl('received');
-                this.paint({
-                    file: this.incoming,
-                    status: '文件已保存到下载目录',
-                    hint: '会话已结束，取件码不可重复使用。',
-                    buttons: [{ label: '关闭', action: 'close', primary: true }]
-                });
+                this.completeReceive('下载已发起，请在浏览器中查看下载结果');
             } catch (error) {
                 this.onConnectionFailed('保存文件失败：' + error.message);
             }
         }
 
+        completeReceive(status) {
+            this.finished = true;
+            this.transferring = false;
+            this.transferActive(false);
+            this.releaseWakeLock();
+            this.stopStats();
+            this.trackTermination('received', status);
+        }
+
         async finishStreaming() {
+            const writable = this.writable;
             try {
                 await this.writeChain;
+                if (this.closed || writable !== this.writable) return;
                 if (this.streamWriteError) throw this.streamWriteError;
-                const writable = this.writable;
                 if (!writable) throw new Error('写入目标已关闭');
                 await writable.close();
+                if (this.closed || writable !== this.writable) return;
                 this.writable = null;
                 this.streaming = false;
-                this.finished = true;
-                this.transferring = false;
-                this.transferActive(false);
-                this.releaseWakeLock();
-                this.stopStats();
-                this.sendControl('received');
-                this.paint({
-                    file: this.incoming,
-                    status: '文件已保存到所选位置',
-                    hint: '会话已结束，取件码不可重复使用。',
-                    buttons: [{ label: '关闭', action: 'close', primary: true }]
-                });
+                this.completeReceive('文件已保存到所选位置');
             } catch (error) {
+                if (this.closed || writable !== this.writable) return;
                 this.onConnectionFailed('保存文件失败：' + error.message);
             }
         }
 
         onConnectionFailed(reason) {
+            if (this.closed || this.finished) return;
+            this.savePickerPending = false;
+            this.pendingDone = false;
             this.clearIceTimer();
             this.stopStats();
-            this.releaseWritable();
+            this.releaseReceiveResources();
             this.closePeer();
             this.transferring = false;
             this.transferActive(false);
             this.releaseWakeLock();
-            if (this.closed) return;
             // 接收方已经收到 relay-pending：断线是发送方主动切中转造成的，
             // 不要把等待取件码的界面改成错误。
             if (this.mode === 'receive' && this.fallbackPending) return;
@@ -882,7 +1119,7 @@
                     file: this.file,
                     code: this.code,
                     status: reason || '直连失败',
-                    warning: '可以改用服务器中转，文件会经服务器加密转发。',
+                    warning: '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
                     buttons: [
                         { label: '改用服务器中转', action: 'fallback', primary: true },
                         { label: '取消', action: 'cancel', danger: true }
@@ -892,7 +1129,7 @@
                 this.paint({
                     file: this.incoming,
                     status: reason || '直连失败',
-                    warning: '请让发送方改用服务器中转，取件码会自动送达。',
+                    warning: '请让发送方改用服务器中转，也可请对方手动分享取件码。',
                     buttons: [{ label: '取消', action: 'cancel', danger: true }]
                 });
             }
@@ -901,14 +1138,28 @@
         // ---------- 中转回退 ----------
 
         async fallback() {
-            if (this.mode !== 'send' || this.fallbackActive) return;
+            if (this.closed || this.finished || this.mode !== 'send' || this.fallbackActive) return;
+            const binding = this.signalBinding();
+            // 超时后仍可收到直连回执。确认接收后让本轮中转沿既有取消路径收尾。
+            const sameRound = () => !this.finished && binding.matches();
+            // 只有原房间自行结束时，独立上传仍由发送者管理。主动取消和新轮次沿用原保护。
+            this.independentRoomEnded = false;
+            const current = () => sameRound() && (!this.closed || this.independentRoomEnded);
             this.fallbackActive = true;
             this.clearIceTimer();
             this.transferActive(false);
             this.releaseWakeLock();
             // 先让接收方进入「等待中转」状态，再断开 DataChannel。
             // 反过来做会让接收端先收到断线事件，界面上闪一下错误。
-            await this.sendControl('relay-pending');
+            const paired = this.peerJoined;
+            const ready = await (paired ? this.sendControl('relay-pending', {}, binding) : null);
+            const canNotify = paired && ready?.ok && ready.closed === false;
+            if (!current()) return;
+            if (ready?.status === 409 && ready.code === 'pair_changed') {
+                this.fallbackActive = false;
+                this.toast('接收方已变更，请等待重新配对。', 'info');
+                return;
+            }
             this.closePeer();
             this.removeOverlay();
             if (typeof this.options.onFallback !== 'function') {
@@ -916,49 +1167,116 @@
                 this.close({});
                 return;
             }
+            // 送码的响应可能晚于下一轮配对。仅由原轮次的直连回执确认文件归属。
+            const file = this.file;
+            let receivedFile = null;
+            let departedFile = null;
+            const depart = () => {
+                if (current() && paired && this.file === file) departedFile = file;
+            };
+            this.markRelayDeparture = depart;
+            const confirm = () => {
+                if (current() && this.file === file) receivedFile = file;
+            };
+            this.confirmRelayReceipt = confirm;
             try {
-                await this.options.onFallback(this.file, code => this.sendRelayCode(code));
+                const notify = (code, notice) => current() && this.sendRelayCode(code, current, canNotify, notice, binding);
+                notify.current = current;
+                notify.sameRound = sameRound;
+                notify.receivedFile = () => receivedFile;
+                notify.departedFile = () => departedFile;
+                await this.options.onFallback(file, notify);
             } catch (error) {
-                this.sendControl('cancel').catch(() => {});
+                if (!current()) return;
                 this.toast('服务器中转启动失败：' + error.message, 'error');
                 this.close({});
+            } finally {
+                if (this.confirmRelayReceipt === confirm) this.confirmRelayReceipt = null;
+                if (this.markRelayDeparture === depart) this.markRelayDeparture = null;
             }
         }
 
-        async sendRelayCode(code) {
-            if (this.closed) return;
+        async sendRelayCode(code, current, canNotify, notice, binding) {
+            if (!current()) return;
             if (!code) {
-                await this.sendControl('cancel');
-                this.finishRelaySession();
+                this.close({ notice });
                 return;
             }
-            await this.sendControl('relay', { code });
-            // 信令已经进队列。房间保留一分钟，后台标签页被节流时也能取到；
-            // 随后用一个闭包里的码删除，不影响下一次分享。
-            this.finishRelaySession();
+            // 响应丢失时可能已经入队，避免重复发送一次性凭证。
+            const reply = canNotify && await this.sendControl('relay', { code }, binding);
+            if (!current()) return;
+            // 已准备的接收席位失效。保留房间，由正常轮询接管离开与重配。
+            if (reply?.status === 409 && ['no_peer', 'pair_changed'].includes(reply.code)) {
+                this.markRelayDeparture?.();
+                return;
+            }
+            if (canNotify) {
+                // 只查看当前游标后的事件，留给原长轮询按顺序处理换人。
+                const queued = reply?.ok === true && reply.closed === false;
+                const after = this.after || 0;
+                const reading = signalRequest('/api/rtc/poll', {
+                    token: this.token, body: { code: this.code, after }
+                }, false, queued ? 25000 : 5000);
+                // 五秒后先反馈入队状态。上传方继续持有原文件，直到这次读取结束。
+                let timer;
+                const pending = Symbol();
+                const final = queued ? await Promise.race([reading, new Promise(resolve => {
+                    timer = setTimeout(() => resolve(pending), 5000);
+                })]) : await reading;
+                clearTimeout(timer);
+                if (!current()) return;
+                if (final === pending) {
+                    this.toast('取件码已入队，接收方状态未确认，正在继续核对。', 'info');
+                    return { settlement: reading.then(data => this.settleRelayCode(data, queued, current, after)) };
+                }
+                return this.settleRelayCode(final, queued, current, after);
+            }
+            this.settleRelayCode(null, false, current);
+        }
+
+        settleRelayCode(final, queued, current, after) {
+            if (!current()) return;
+            const snapshot = senderSnapshot(final, after, this.peerJoined);
+            if (snapshot?.departed) {
+                this.markRelayDeparture?.();
+                if (final.state === 'closed') this.close({ keepRoom: true });
+                return;
+            }
+            if (snapshot?.receipt) return this.handleControl(snapshot.receipt);
+            if (queued && snapshot?.steady) return this.finishRelaySession(after);
+            this.toast('直连接收与中转送达未确认，请核对后手动分享。', 'error');
+            this.close({ keepRoom: true });
         }
 
         // ---------- 状态与清理 ----------
 
         resetSession() {
+            this.retryTermination = null;
+            clearTimeout(this.relayTimer);
+            this.clearSaveWait();
+            this.round++;
+            this.releaseWakeLock();
             this.stopStats();
-            this.releaseWritable();
+            this.releaseReceiveResources();
             this.closed = false;
             this.finished = false;
+            this.finishing = false;
             this.started = false;
             this.transferring = false;
             this.fallbackActive = false;
             this.fallbackPending = false;
             this.peerJoined = false;
+            this.pairSeq = undefined;
             this.sas = '';
             this.after = 0;
             this.sentBytes = 0;
             this.file = null;
             this.options = {};
+            this.savePickerPending = false;
             this.streamWriteError = null;
             this.pendingDone = false;
-            this.receivedChunks = [];
             this.receivedBytes = 0;
+            this.metaAccepted = false;
             this.expected = null;
             this.incoming = null;
             this.pendingCandidates = [];
@@ -976,14 +1294,22 @@
             this.remoteDescriptionSet = false;
         }
 
+        clearSaveWait() {
+            clearTimeout(this.saveTimer);
+            this.saveTimer = null;
+        }
+
         closePeer() {
+            this.clearSaveWait();
             if (this.dc) {
-                try { this.dc.close(); } catch {}
+                const dc = this.dc;
                 this.dc = null;
+                try { dc.close(); } catch {}
             }
             if (this.pc) {
-                try { this.pc.close(); } catch {}
+                const pc = this.pc;
                 this.pc = null;
+                try { pc.close(); } catch {}
             }
             this.remoteDescriptionSet = false;
         }
@@ -1005,31 +1331,43 @@
         }
 
         transferActive(active) {
-            if (window.app && typeof window.app === 'object') window.app.transferActive = !!active;
+            if (!window.app || typeof window.app !== 'object') return;
+            window.app.rtcTransferActive = !!active;
+            window.app.transferActive = !!active || window.app.relayUploads > 0;
         }
 
         async requestWakeLock() {
             if (!navigator.wakeLock || this.wakeLock) return;
             try {
-                this.wakeLock = await navigator.wakeLock.request('screen');
-                this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
+                const { round, dc } = this;
+                const lock = await navigator.wakeLock.request('screen');
+                if (this.round !== round || this.dc !== dc || this.closed || !this.transferring || this.wakeLock) {
+                    await lock.release();
+                    return;
+                }
+                this.wakeLock = lock;
+                lock.addEventListener('release', () => {
+                    if (this.wakeLock === lock) this.wakeLock = null;
+                });
             } catch {}
         }
 
         releaseWakeLock() {
             if (!this.wakeLock) return;
-            try { this.wakeLock.release(); } catch {}
+            try { this.wakeLock.release().catch(() => {}); } catch {}
             this.wakeLock = null;
         }
 
         cancel() {
             if (this.mode === 'receive' && !this.finished && !this.closed) {
-                this.sendControl('cancel').catch(() => {});
+                this.trackTermination('cancel');
+                return this.close({ keepRoom: true });
             }
             this.close({});
         }
 
         close(options = {}) {
+            clearTimeout(this.relayTimer);
             const { keepRoom = false } = options;
             if (this.closed) {
                 this.removeOverlay();
@@ -1040,7 +1378,7 @@
             this.transferring = false;
             this.clearIceTimer();
             this.stopStats();
-            this.releaseWritable();
+            this.releaseReceiveResources();
             this.closePeer();
             this.transferActive(false);
             this.releaseWakeLock();
@@ -1048,46 +1386,43 @@
                 try { this.pollController.abort(); } catch {}
                 this.pollController = null;
             }
-            if (!keepRoom && this.code && this.token) {
-                request('/api/rtc/room/' + encodeURIComponent(this.code), {
-                    method: 'DELETE',
-                    token: this.token
-                }).catch(() => {});
+            // 接收方普通离开会释放席位，不能与终止信令并发。
+            if (!keepRoom && !(this.mode === 'receive' && this.finished) && this.code && this.token) {
+                if (this.mode === 'send') this.trackTermination(null, null, options.notice);
+                else signalRequest('/api/rtc/room/' + encodeURIComponent(this.code), {
+                    method: 'DELETE', token: this.token, keepalive: true
+                });
             }
             this.removeOverlay();
         }
 
-        finishRelaySession() {
-            const code = this.code;
-            const token = this.token;
-            this.closed = true;
-            this.active = false;
-            this.transferring = false;
-            this.clearIceTimer();
-            this.stopStats();
-            this.releaseWritable();
-            this.closePeer();
-            this.transferActive(false);
-            this.releaseWakeLock();
-            if (this.pollController) {
-                try { this.pollController.abort(); } catch {}
-                this.pollController = null;
+        finishRelaySession(after) {
+            const { code, token, round, peerJoined, pairSeq } = this;
+            this.close({ keepRoom: true });
+            if (!code || !token) return;
+            if (!peerJoined || !Number.isSafeInteger(pairSeq) || pairSeq <= 0) {
+                this.toast('接收方配对未确认，已保留房间等待过期。', 'info');
+                return;
             }
-            this.removeOverlay();
-            if (code && token) {
-                setTimeout(() => {
-                    request('/api/rtc/room/' + encodeURIComponent(code), {
-                        method: 'DELETE',
-                        token
-                    }).catch(() => {});
-                }, 60000);
-            }
+            // 原轮次的每次清房尝试均重新核对。保留原游标，避免确认掉尚未处理的离开事件。
+            const mayEnd = async () => {
+                const data = await signalRequest('/api/rtc/poll', { token, body: { code, after } }, false, 25000);
+                if (this.code === code && (this.token !== token || this.round !== round)) return false;
+                return senderSnapshot(data, after, peerJoined) && data.state === 'paired' && data.messages.length === 0;
+            };
+            // 最后一次轮询与请求到达之间仍可换人。服务端在取消时原子核对原配对。
+            this.trackTermination('cancel', null, '正在清理直连房间。', { pairSeq, mayEnd });
         }
 
         onRoomGone(error) {
+            if (this.independentRelay) {
+                this.independentRoomEnded = true;
+                return this.close({ keepRoom: true });
+            }
+            clearTimeout(this.relayTimer);
             this.clearIceTimer();
             this.stopStats();
-            this.releaseWritable();
+            this.releaseReceiveResources();
             this.closePeer();
             this.transferring = false;
             this.transferActive(false);
@@ -1200,6 +1535,7 @@
         }
 
         stopStats() {
+            this.statsEpoch++;
             if (this.statsTimer) {
                 clearInterval(this.statsTimer);
                 this.statsTimer = null;
@@ -1214,43 +1550,59 @@
                 this.stopStats();
                 return;
             }
+            const { pc, statsEpoch } = this;
+            const sequence = ++this.statsSequence;
+            // 失败与空报告共用归属检查，只有最新有效采样可以清除显示和基线。
             let report;
-            try { report = await this.pc.getStats(); }
-            catch { return; }
-            let pair = null;
-            let transport = null;
-            report.forEach(stat => {
-                if (stat.type === 'transport' && stat.selectedCandidatePairId) transport = stat;
+            try { report = await pc.getStats(); }
+            catch { report = null; }
+            if (this.closed || this.pc !== pc || this.statsEpoch !== statsEpoch || sequence <= this.statsApplied) return;
+            this.statsApplied = sequence;
+            let selectedId, fallback;
+            report?.forEach(stat => {
+                if (stat.type === 'transport' && stat.selectedCandidatePairId) selectedId = stat.selectedCandidatePairId;
+                if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && (stat.nominated || !fallback)) fallback = stat;
             });
-            if (transport) pair = report.get(transport.selectedCandidatePairId);
-            if (!pair) {
-                report.forEach(stat => {
-                    if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && (stat.nominated || !pair)) pair = stat;
-                });
+            // 明确选中的记录可能暂缺。仅在报告未指定链路时采用兼容候选。
+            const pair = selectedId ? report.get(selectedId) : fallback;
+            if (!pair || pair.state === 'failed') {
+                this.statsSample = null;
+                this.statsText = '';
+                this.updateStatsText();
+                return;
             }
-            if (!pair) return;
+
+            // 只比较同一候选对、同一时钟的采样。回退报告保留最近链路和 RTT，暂停显示速率。
+            const pairId = pair.id || selectedId;
+            const stamped = Number.isFinite(pair.timestamp);
+            const now = stamped ? pair.timestamp : performance.now();
+            const last = this.statsSample;
+            const previous = last && last.pairId === pairId && last.stamped === stamped ? last : null;
+            if (previous && now < previous.at) {
+                this.statsText = previous.details;
+                this.updateStatsText();
+                return;
+            }
 
             const local = report.get(pair.localCandidateId);
             const remote = report.get(pair.remoteCandidateId);
             const types = [local && local.candidateType, remote && remote.candidateType];
             const kind = types.includes('relay') ? 'TURN 中继'
                 : types.includes('srflx') || types.includes('prflx') ? 'NAT 打洞'
-                    : types.includes('host') ? '局域网直连' : '';
-            const bytes = this.mode === 'send' ? pair.bytesSent : pair.bytesReceived;
-            const now = performance.now();
-            let rate = '';
-            if (this.statsSample && Number.isFinite(bytes)) {
-                const seconds = (now - this.statsSample.at) / 1000;
-                const delta = bytes - this.statsSample.bytes;
-                if (seconds > 0 && delta >= 0) rate = formatBytes(delta / seconds) + '/s';
-            }
-            if (Number.isFinite(bytes)) this.statsSample = { at: now, bytes };
+                    : types.every(type => type === 'host') ? '局域网直连' : '';
+            const count = this.mode === 'send' ? pair.bytesSent : pair.bytesReceived;
+            const bytes = Number.isFinite(count) && count >= 0 ? count : null;
             const parts = [];
             if (kind) parts.push(kind);
             if (Number.isFinite(pair.currentRoundTripTime)) {
                 parts.push('RTT ' + Math.round(pair.currentRoundTripTime * 1000) + ' ms');
             }
-            if (rate) parts.push(rate);
+            // 缺计数只中断吞吐计算，仍用本次时间保护链路和 RTT。
+            this.statsSample = pairId ? { pairId, at: now, bytes, stamped, details: parts.join(' · ') } : null;
+            if (previous && previous.bytes !== null && bytes !== null && now > previous.at && bytes >= previous.bytes) {
+                const seconds = (now - previous.at) / 1000;
+                parts.push(formatBytes((bytes - previous.bytes) / seconds) + '/s');
+            }
             this.statsText = parts.join(' · ');
             this.updateStatsText();
         }
@@ -1275,6 +1627,7 @@
         }
 
         onAction(action) {
+            if (action === 'retry-end') return this.retryTermination?.();
             if (action === 'copy') return this.copyCode();
             if (action === 'cancel') return this.cancel();
             if (action === 'fallback') return this.fallback();

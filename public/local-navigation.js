@@ -2,11 +2,21 @@
     'use strict';
     const SCHEMA_VERSION = 1;
     // 第三个键：普通口令空间的**连接状态**与「替换前的副本」。
-    // 同样不新开存储、不升库版本（理由同上）。这里存的是设备令牌——它是凭据，
+    // 数据库版本隔离写入器，记录格式保持不变。设备令牌是凭据，
     // 所以只能待在 IndexedDB，**不能**进 Service Worker 的静态缓存，也不能进
     // localStorage（那两者都会被别的脚本读到，且 SW 缓存是不可控的持久面）。
     const SYNC_KEY = 'sync';
     const SYNC_SCHEMA_VERSION = 1;
+    function matchesLocalRevision(ordinary, current, patch, expectedEpoch) {
+        const { guard } = patch;
+        if (ordinary !== undefined) return ordinary?.revision === guard.localRevision;
+        // 只有明确放弃当前无连接任务，才允许将缺失的普通记录视为零修订。
+        return guard.localRevision === 0 && typeof guard.isCurrent === 'function' &&
+            !current?.connection && current?.pending && guard.discardPendingId === current.pending.operationId &&
+            expectedEpoch === current.connEpoch && patch.pending === null && patch.claim === null &&
+            Object.keys(patch).every(key => ['guard', 'pending', 'claim'].includes(key));
+    }
+
     function check(record) {
         if (record && (record.schemaVersion !== SCHEMA_VERSION || !Number.isSafeInteger(record.revision) || record.revision < 1)) {
             throw new Error('本地配置版本无法读取，请升级应用并保留站点数据');
@@ -60,19 +70,110 @@
     // 就该显示别的词。用指纹而不是修订号：模块改动不动导航的修订号。
     //
     const SYNC_FIELDS = ['connection', 'recovery', 'pending', 'claim', 'lastSuccessAt', 'uploadedPayloadKey', 'connEpoch'];
+    const DB_VERSION = 2;
+
+    const ORDINARY_KEYS = ['schemaVersion', 'revision', 'config', 'previous', 'checkpoint', 'siteDefault'];
+    const SYNC_KEYS = ['schemaVersion', 'revision', ...SYNC_FIELDS, 'otherRecovery'];
+    function knownFields(record, keys) {
+        if (record && Object.keys(record).some(name => !keys.includes(name))) {
+            throw new Error('检测到未知字段，请保留站点数据并使用兼容版本');
+        }
+        return record;
+    }
+
+    // 只校验游标快照。升级沿用原键和值，避免重建记录时遗漏字段或改变时间。
+    function verifyEntry(key, value) {
+        const requireValid = condition => {
+            if (!condition) throw new Error('无法识别本地记录，请保留站点数据并使用兼容版本');
+        };
+        requireValid(value && typeof value === 'object' && !Array.isArray(value));
+        const config = data => {
+            window.NavigationSchema.normalizeLegacy?.(data);
+            window.NavigationSchema.validate(data);
+        };
+        const recovery = point => {
+            if (point == null) return;
+            requireValid(['local', 'cloud'].includes(point.direction) && Number.isSafeInteger(point.savedAt));
+            config(point.config);
+        };
+        if (key === 'ordinary') {
+            knownFields(value, ORDINARY_KEYS);
+            check(value);
+            if (value.previous != null) config(value.previous);
+            if ('siteDefault' in value) requireValid(typeof value.siteDefault === 'boolean');
+            recovery(value.checkpoint);
+        } else if (key === SYNC_KEY) {
+            knownFields(value, SYNC_KEYS);
+            const checked = checkSync(value);
+            for (const field of SYNC_FIELDS) {
+                if (value[field] != null) requireValid(checked[field] === value[field]);
+            }
+            if (value.pending) config(value.pending.content.config);
+            if (value.connection?.comparison) config(value.connection.comparison.config);
+            recovery(value.recovery);
+            recovery(value.otherRecovery);
+        } else {
+            requireValid(Array.isArray(key) && key.length === 2 && key[0] === 'recovery' && typeof key[1] === 'string');
+            knownFields(value, ['recent', 'other']);
+            recovery(value.recent);
+            recovery(value.other);
+        }
+    }
+
     class LocalNavigation {
+        static version = DB_VERSION;
+
+        constructor(options = {}) {
+            this.options = options;
+        }
         async open() {
-            if (!this.database) this.database = new Promise((resolve, reject) => {
-                const request = indexedDB.open('pabu-personal', 1);
-                request.onupgradeneeded = () => request.result.createObjectStore('navigation');
-                request.onsuccess = () => {
-                    request.result.onversionchange = () => { request.result.close(); this.database = null; };
-                    resolve(request.result);
+            if (this.options.version !== DB_VERSION) throw new Error('页面与存储版本不匹配，请保留站点数据');
+            if (this.database) return this.database;
+            const opening = new Promise((resolve, reject) => {
+                const request = indexedDB.open('pabu-personal', DB_VERSION);
+                let failure, upgraded = false;
+                const verify = tx => {
+                    const cursor = tx.objectStore('navigation').openCursor();
+                    cursor.onsuccess = () => {
+                        if (!cursor.result) return;
+                        try {
+                            verifyEntry(cursor.result.key, cursor.result.value);
+                            cursor.result.continue();
+                        } catch (error) {
+                            failure = error;
+                            tx.abort();
+                        }
+                    };
                 };
-                request.onerror = () => reject(request.error);
-                request.onblocked = () => reject(new Error('请关闭其他旧标签页后重试'));
+                request.onupgradeneeded = event => {
+                    upgraded = true;
+                    if (!event.oldVersion) request.result.createObjectStore('navigation');
+                    else verify(request.transaction);
+                };
+                request.onsuccess = () => {
+                    const db = request.result;
+                    db.onversionchange = () => {
+                        db.close();
+                        this.database = null;
+                        this.options.onRetired?.();
+                    };
+                    if (upgraded) return resolve(db);
+                    try {
+                        const tx = db.transaction('navigation');
+                        tx.oncomplete = () => resolve(db);
+                        tx.onabort = () => { db.close(); reject(failure || tx.error); };
+                        verify(tx);
+                    } catch (error) { db.close(); reject(error); }
+                };
+                request.onerror = () => reject(failure || request.error);
+                request.onblocked = () => this.options.onBlocked?.();
             });
-            return this.database;
+            this.database = opening;
+            try { return await opening; }
+            catch (error) {
+                if (this.database === opening) this.database = null;
+                throw error;
+            }
         }
         async read() {
             const db = await this.open();
@@ -83,7 +184,7 @@
                 tx.onabort = () => reject(tx.error || new Error('无法读取本地配置'));
             });
         }
-        async write(config, revision, undo = false) {
+        async write(config, revision, undo = false, replacement = null, owner = null, siteDefault = false) {
             window.NavigationSchema.normalizeLegacy?.(config);
             window.NavigationSchema.validate(config);
             const db = await this.open();
@@ -93,13 +194,57 @@
                 let result, failure;
                 store.get('ordinary').onsuccess = event => {
                     try {
-                        const current = check(event.target.result);
+                        const current = check(knownFields(event.target.result, ORDINARY_KEYS));
                         if ((current?.revision || 0) !== revision) throw Object.assign(new Error('其他标签页已修改导航，请先导出当前内容或采用其他标签页版本'), { code: 'conflict' });
                         const next = undo ? current?.previous : config;
                         if (!next) throw new Error('没有可撤销的操作');
                         window.NavigationSchema.normalizeLegacy?.(next);
                         window.NavigationSchema.validate(next);
-                        result = { schemaVersion: SCHEMA_VERSION, revision: revision + 1, config: next, previous: current?.config || null };
+                        // 恢复点和新配置在同一事务中提交。普通编辑只轮换一次撤销。
+                        const checkpoint = replacement && !undo
+                            ? { direction: 'local', savedAt: Date.now(), config: current.config }
+                            : current?.checkpoint || null;
+                        result = {
+                            schemaVersion: SCHEMA_VERSION, revision: revision + 1, config: next,
+                            previous: undo || replacement ? null : current?.config || null,
+                            checkpoint
+                        };
+                        if (siteDefault) {
+                            if (current && (!current.siteDefault || current.previous || checkpoint)) throw new Error('已有个人配置');
+                            result.siteDefault = true;
+                            result.previous = null;
+                        }
+                        if (replacement || owner || siteDefault) {
+                            store.get(SYNC_KEY).onsuccess = event => {
+                                try {
+                                    if (siteDefault && event.target.result) throw new Error('保留同步空间的本机配置');
+                                    const sync = checkSync(event.target.result);
+                                    const connection = sync?.connection;
+                                    if (owner && ((sync?.connEpoch || 0) !== owner.conn ||
+                                        connection?.spaceId !== owner.spaceId || connection?.generation !== owner.generation ||
+                                        connection?.deviceToken !== owner.deviceToken)) {
+                                        throw new Error('同步连接已变化，请先导出当前输入并刷新页面');
+                                    }
+                                    if (!replacement) return;
+                                    if ((sync?.connection?.spaceId || null) !== replacement.spaceId ||
+                                        (sync?.connEpoch || 0) !== replacement.epoch) {
+                                        throw new Error('同步连接已变化，请重新预览');
+                                    }
+                                    if (!sync?.connection) return;
+                                    if (sync.revision !== replacement.syncRevision || sync.pending || sync.claim ||
+                                        sync.connection.comparison || !replacement.cloud) {
+                                        throw new Error('同步状态已变化，请完成同步后重新预览');
+                                    }
+                                    // 给重载和其他标签页留下同一份待比较版本，禁止自动上传。
+                                    if (replacement.equalKey) {
+                                        sync.connection.revision = replacement.cloud.revision;
+                                        sync.uploadedPayloadKey = replacement.equalKey;
+                                    } else sync.connection.comparison = replacement.cloud;
+                                    sync.revision++;
+                                    store.put(sync, SYNC_KEY);
+                                } catch (error) { failure = error; tx.abort(); }
+                            };
+                        }
                         store.put(result, 'ordinary');
                     } catch (e) { failure = e; tx.abort(); }
                 };
@@ -136,9 +281,11 @@
                 const tx = db.transaction('navigation', 'readwrite');
                 const store = tx.objectStore('navigation');
                 let result, failure;
+                const guard = patch?.guard;
+                const ordinary = guard && store.get('ordinary');
                 store.get(SYNC_KEY).onsuccess = event => {
                     try {
-                        const current = checkSync(event.target.result);
+                        const current = checkSync(knownFields(event.target.result, SYNC_KEYS));
                         if ((current?.revision || 0) !== revision) {
                             throw Object.assign(new Error('其他标签页已修改同步状态，请刷新后重试'), { code: 'conflict' });
                         }
@@ -148,14 +295,78 @@
                         if (expectedEpoch !== undefined && (current?.connEpoch || 0) !== expectedEpoch) {
                             throw Object.assign(new Error('连接状态已变化，本次写入已作废'), { code: 'epoch' });
                         }
+                        if (guard && (!matchesLocalRevision(ordinary.result, current, patch, expectedEpoch) ||
+                            current?.connection?.spaceId !== guard.spaceId ||
+                            current?.connection?.deviceToken !== guard.deviceToken ||
+                            current?.connection?.generation !== guard.generation)) {
+                            throw Object.assign(new Error('本机导航或同步连接已变化，请刷新后核对'), { code: 'stale' });
+                        }
+                        if (guard?.isCurrent && !guard.isCurrent()) throw new Error('本机内容已变化，请重新比较');
+                        if (guard?.config && JSON.stringify(window.NavigationSchema.publicConfig(check(ordinary.result).config)) !== JSON.stringify(guard.config)) {
+                            throw new Error('本机正文与已保存内容不同，请重新比较');
+                        }
+                        let adopted;
+                        if (patch.adopt) {
+                            const prior = check(ordinary.result);
+                            if (JSON.stringify(window.NavigationSchema.publicConfig(prior.config)) !== JSON.stringify(patch.recovery.config)) {
+                                throw new Error('本机内容已变化，请重新比较');
+                            }
+                            adopted = check({ ...prior, siteDefault: false, revision: prior.revision + 1, previous: null, config: patch.adopt });
+                            store.put(adopted, 'ordinary');
+                        }
                         const next = {};
                         for (const key of SYNC_FIELDS) {
                             next[key] = Object.prototype.hasOwnProperty.call(patch || {}, key)
                                 ? (patch[key] ?? null)
                                 : (current?.[key] ?? null);
                         }
-                        result = checkSync({ schemaVersion: SYNC_SCHEMA_VERSION, revision: revision + 1, ...next });
-                        store.put(result, SYNC_KEY);
+                        // 空间切换时只归档恢复数据。凭据、待上传内容和连接状态不进归档。
+                        const from = current?.connection?.spaceId;
+                        const to = next.connection?.spaceId;
+                        // 无连接的旧任务可能是唯一正文。只有独立确认该操作才能删除。
+                        if (!from && current?.pending) {
+                            const discard = guard?.discardPendingId === current.pending.operationId && patch.pending === null;
+                            if (to || next.connEpoch !== current.connEpoch || (next.pending !== current.pending && !discard)) {
+                                throw new Error('请先导出并明确处置历史任务');
+                            }
+                        }
+                        const commit = (recent, other) => {
+                            next.recovery = recent || null;
+                            next.otherRecovery = other || null;
+                            result = checkSync({ schemaVersion: SYNC_SCHEMA_VERSION, revision: revision + 1, ...next });
+                            store.put(result, SYNC_KEY);
+                            if (adopted) result = { ...result, ordinary: adopted };
+                        };
+                        if (from !== to || current?.connection?.deviceToken !== next.connection?.deviceToken ||
+                            current?.connection?.generation !== next.connection?.generation ||
+                            (current?.connEpoch || 0) !== (next.connEpoch || 0)) {
+                            next.pending = null;
+                            next.claim = null;
+                            next.uploadedPayloadKey = patch.uploadedPayloadKey ?? null;
+                            next.lastSuccessAt = patch.lastSuccessAt ?? null;
+                        }
+                        if (from !== to) {
+                            if (from && current.recovery) {
+                                store.put({ recent: current.recovery, other: current.otherRecovery || null }, ['recovery', from]);
+                            }
+                            if (!to) { commit(null, null); return; }
+                            store.get(['recovery', to]).onsuccess = event => {
+                                try {
+                                    const archived = event.target.result;
+                                    if (archived) verifyEntry(['recovery', to], archived);
+                                    if (adopted) {
+                                    const cloud = [archived?.recent, archived?.other].find(p => p?.direction === 'cloud');
+                                    commit(next.recovery, cloud);
+                                } else commit(archived?.recent, archived?.other);
+                                    if (archived) store.delete(['recovery', to]);
+                                } catch (error) { failure = error; tx.abort(); }
+                            };
+                            return;
+                        }
+                        const recent = next.recovery || current?.recovery;
+                        const other = current?.recovery && recent.direction !== current.recovery.direction
+                            ? current.recovery : current?.otherRecovery;
+                        commit(recent, other);
                     } catch (e) { failure = e; tx.abort(); }
                 };
                 tx.oncomplete = () => resolve(result);

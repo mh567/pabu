@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="noindex">
     <title>文件分享</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/admin.css">
+    <script defer data-share src="/app.js"></script>
+    <script src="/share-code.js"></script>
     <script src="/navigation-schema.js"></script>
     <script>
         try {
@@ -203,7 +207,7 @@
         <div id="pinPanel" hidden>
             <div class="title">此文件需要验证 PIN</div>
             <form class="pin-form" id="pinForm">
-                <input type="text" class="pin-input" id="pinInput" maxlength="4" pattern="\d{4}"
+                <input type="password" class="pin-input" id="pinInput" maxlength="4" pattern="\d{4}"
                        placeholder="••••" autocomplete="off" inputmode="numeric" aria-label="4 位 PIN 码">
                 <button type="submit" class="btn">验证</button>
             </form>
@@ -230,12 +234,32 @@
             const code = decodeURIComponent((location.pathname.split('/').filter(Boolean).pop() || '')).toLowerCase();
             const $ = sel => document.querySelector(sel);
             let accessInfo = null;
-            let pinValue = '';
+            let savedFile = null;
+            let reader;
             let downloading = false;
+            const controller = new AbortController();
+            const receipt = window.receiptState = {
+                busy: true, retained: false, discarded: false,
+                discard() {
+                    this.discarded = true;
+                    controller.abort();
+                    this.busy = this.retained = downloading = false;
+                    accessInfo = null;
+                    $('#pinInput').value = '';
+                    savedFile = null;
+                    reader?.cancel().catch(() => {});
+                }
+            };
 
             // 下载在途时关闭或刷新会丢掉已接收的分片，需要浏览器确认一次。
             window.addEventListener('beforeunload', event => {
                 if (!downloading) return;
+                event.preventDefault();
+                event.returnValue = '';
+            });
+
+            window.addEventListener('beforeunload', event => {
+                if (!receipt.retained && !receipt.busy) return;
                 event.preventDefault();
                 event.returnValue = '';
             });
@@ -258,8 +282,10 @@
 
             function expiryText(expiresAt) {
                 if (!expiresAt) return '';
-                const minutes = Math.round((expiresAt - Date.now()) / 60000);
-                if (minutes <= 0) return '已过期';
+                const remaining = expiresAt - Date.now();
+                if (remaining <= 0) return '已过期';
+                if (remaining < 60000) return '不足 1 分钟后过期';
+                const minutes = Math.round(remaining / 60000);
                 if (minutes < 60) return minutes + ' 分钟后过期';
                 if (minutes < 1440) return Math.round(minutes / 60) + ' 小时后过期';
                 return Math.round(minutes / 1440) + ' 天后过期';
@@ -267,7 +293,7 @@
 
             async function requestAccess(pin) {
                 const response = await fetch('/api/file/' + encodeURIComponent(code) + '/access', {
-                    method: 'POST',
+                    method: 'POST', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json', 'X-Pabu-Request': '1' },
                     body: JSON.stringify(pin ? { pin } : {})
                 });
@@ -328,7 +354,33 @@
                 return output;
             }
 
+            function saveLocal() {
+                if (!savedFile || receipt.discarded) return;
+                const link = document.createElement('a');
+                let url;
+                $('#completion').hidden = true;
+                try {
+                    url = URL.createObjectURL(savedFile);
+                    link.href = url;
+                    link.download = accessInfo.name || 'download';
+                    document.body.appendChild(link);
+                    link.click();
+                    $('#status').textContent = '';
+                    $('#completionText').textContent = '文件已解密，已发起下载。请核实保存结果。';
+                    $('#completion').hidden = false;
+                } catch {
+                    $('#status').textContent = '发起下载失败，请再次保存。';
+                } finally {
+                    link.remove();
+                    if (url) setTimeout(() => URL.revokeObjectURL(url), 2000);
+                }
+            }
+
             async function download() {
+                if (receipt.discarded || downloading || !accessInfo || savedFile) return;
+                const info = accessInfo;
+                receipt.busy = true;
+                let consumed = false;
                 const button = $('#downloadBtn');
                 button.disabled = true;
                 downloading = true;
@@ -338,19 +390,21 @@
                 try {
                     const response = await fetch(
                         '/api/file/' + encodeURIComponent(code) + '/download',
-                        { cache: 'no-store', headers: { 'X-Pabu-Grant': accessInfo.token } }
+                        { signal: controller.signal, cache: 'no-store', headers: { 'X-Pabu-Grant': accessInfo.token } }
                     );
+                    if (receipt.discarded) return;
                     if (!response.ok) {
                         const data = await response.json().catch(() => ({}));
-                        throw new Error(data.error || '下载失败');
+                        throw Object.assign(new Error(data.error || '下载失败'), {status:response.status});
                     }
 
                     const total = Number(response.headers.get('content-length')) || accessInfo.storedSize;
-                    const reader = response.body.getReader();
+                    reader = response.body.getReader();
                     const parts = [];
                     let loaded = 0;
                     while (true) {
                         const { done, value } = await reader.read();
+                        if (receipt.discarded) return;
                         if (done) break;
                         parts.push(value);
                         loaded += value.length;
@@ -358,6 +412,8 @@
                         $('#status').textContent = '已下载 ' + formatBytes(loaded) + ' / ' + formatBytes(total) + ' · 请不要关闭页面';
                     }
 
+                    consumed = true;
+                    if (loaded !== info.storedSize) throw new Error('文件不完整');
                     const encrypted = new Uint8Array(loaded);
                     let offset = 0;
                     for (const part of parts) {
@@ -367,49 +423,60 @@
 
                     $('#status').textContent = '正在解密，请不要关闭页面...';
                     const plain = await decryptChunks(encrypted);
-                    const blob = new Blob([plain], { type: accessInfo.type || 'application/octet-stream' });
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = accessInfo.name || 'download';
-                    document.body.appendChild(link);
-                    link.click();
-                    link.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 2000);
-
-                    downloading = false;
+                    if (receipt.discarded) return;
+                    if (plain.length !== info.size) throw new Error('文件大小不匹配');
+                    savedFile = new Blob([plain], { type: info.type || 'application/octet-stream' });
+                    receipt.retained = true;
                     $('#progressBar').style.width = '100%';
-                    $('#status').textContent = '';
-                    $('#completion').hidden = false;
-                    $('#downloadPanel').dataset.state = 'complete';
-                    $('#notice').textContent = '此文件已从服务器删除。';
-                    button.textContent = '已取件';
-                } catch (error) {
-                    downloading = false;
-                    $('#status').textContent = error.message || '下载失败';
+                    $('#notice').textContent = '本页保留已解密副本。清除或离开后无法再次领取。';
+                    button.textContent = '再次保存';
+                    button.onclick = saveLocal;
                     button.disabled = false;
-                    button.textContent = '重新取件';
-                    button.onclick = async () => {
-                        button.disabled = true;
-                        try {
-                            accessInfo = await requestAccess(pinValue);
-                            renderDownload();
-                            await download();
-                        } catch (nextError) {
-                            button.disabled = false;
-                            $('#status').textContent = nextError.message || '取件失败';
-                        }
-                    };
+                    saveLocal();
+                } catch (error) {
+                    if (receipt.discarded) return;
+                    $('#progress').hidden = true;
+                    if (consumed || error.status === 404) {
+                        $('#status').textContent = consumed
+                            ? '解密失败或文件不完整，本次领取已消耗，请联系发送方重新分享。'
+                            : '文件已领取、过期或不存在，请联系发送方重新分享。';
+                        button.textContent = '无法再次领取';
+                        button.onclick = null;
+                        $('#notice').textContent = '';
+                    } else {
+                        $('#status').textContent = error.status === 403 ? '凭据已使用或过期，请重新核对。' : '下载中断，领取结果未确认。';
+                        button.disabled = false;
+                        button.textContent = '重新核对';
+                        button.onclick = async () => {
+                            if (receipt.discarded || receipt.busy) return;
+                            receipt.busy = true;
+                            accessInfo = null;
+                            $('#downloadPanel').hidden = true;
+                            $('#loading').hidden = false;
+                            try { await boot(); } finally { receipt.busy = false; }
+                        };
+                    }
+                } finally {
+                    info.token = '';
+                    reader = null;
+                    receipt.busy = downloading = false;
                 }
             }
 
             async function start(pin) {
                 try {
-                    accessInfo = await requestAccess(pin);
+                    const info = await requestAccess(pin);
+                    if (receipt.discarded) return;
+                    accessInfo = info;
+                    $('#pinInput').value = '';
                     $('#pinError').hidden = true;
                     renderDownload();
                     $('#downloadBtn').onclick = download;
+                    $('#downloadBtn').textContent = '下载并解密';
+                    $('#downloadBtn').disabled = false;
+                    $('#status').textContent = '';
                 } catch (error) {
+                    if (receipt.discarded) return;
                     if (error.code === 'pin_required') {
                         $('#loading').hidden = true;
                         $('#pinPanel').hidden = false;
@@ -425,10 +492,12 @@
             async function boot() {
                 if (!CODE_RE.test(code)) return fail('链接无效');
                 try {
-                    const response = await fetch('/api/file/' + encodeURIComponent(code) + '/meta', { cache: 'no-store' });
+                    const response = await fetch('/api/file/' + encodeURIComponent(code) + '/meta', { signal: controller.signal, cache: 'no-store' });
                     const meta = await response.json().catch(() => ({}));
-                    if (!meta.exists) return fail('文件不存在或已过期');
-                    if (meta.expired) return fail('文件已过期');
+                    if (receipt.discarded) return;
+                    if (!response.ok) return fail(meta.error || '文件信息读取失败，请稍后重试');
+                    if (!meta.exists) return fail('文件已领取、过期或不存在，请联系发送方重新分享。');
+                    if (meta.expired) return fail('文件已过期，请联系发送方重新分享。');
                     if (meta.uploading) return fail('文件尚未上传完成，请稍后再试');
                     if (meta.hasPin) {
                         $('#loading').hidden = true;
@@ -438,22 +507,28 @@
                     }
                     await start(null);
                 } catch (error) {
-                    fail('读取文件信息失败');
+                    if (!receipt.discarded) fail('读取文件信息失败');
                 }
             }
 
             $('#pinForm').addEventListener('submit', async event => {
                 event.preventDefault();
-                pinValue = $('#pinInput').value;
+                if (receipt.busy || receipt.discarded || accessInfo) return;
+                const pinValue = $('#pinInput').value;
                 if (!/^\d{4}$/.test(pinValue)) {
                     $('#pinError').hidden = false;
                     $('#pinError').textContent = 'PIN 必须是 4 位数字';
                     return;
                 }
-                await start(pinValue);
+                receipt.busy = true;
+                $('#pinForm').inert = true;
+                try { await start(pinValue); } finally {
+                    receipt.busy = false;
+                    if (!receipt.discarded) $('#pinForm').inert = false;
+                }
             });
 
-            boot();
+            boot().finally(() => { receipt.busy = false; });
         })();
     </script>
 </body>

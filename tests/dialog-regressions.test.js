@@ -139,6 +139,10 @@ function createDocument() {
         const fieldInputs = parsed
             .filter(i => (i.attrs.name || '').startsWith('field') || i.parent.cls.includes('ui-dialog-reveal'))
             .map(i => new El('input', i));
+        for (const [,name,body] of htmlString.matchAll(/<select name="(field\d+)">([\s\S]*?)<\/select>/g)) {
+            const value=body.match(/value="([^"]*)" selected/)[1];
+            fieldInputs.push(new El('select',{name,value}));
+        }
         const optionInputs = parsed
             .filter(i => i.parent.cls.includes('ui-dialog-option'))
             .map(i => new El('input', i));
@@ -184,6 +188,7 @@ function createDocument() {
             '.ui-dialog-error': error
         })[selector] || null;
         overlay.querySelectorAll = selector => {
+            if (selector === 'input[name^="field"], select[name^="field"], .ui-dialog-reveal input') return fieldInputs;
             if (selector === 'input[name^="field"], .ui-dialog-reveal input') return fieldInputs;
             if (selector === '.ui-dialog-option input') return optionInputs;
             if (selector === 'input, button') return allFocusables;
@@ -552,4 +557,52 @@ test('扁平 options 默认维持竖排，只有横屏才并排', () => {
     assert.ok(base, '有 .ui-dialog-options 的基础规则');
     assert.match(base[1], /grid-template-columns:\s*1fr 1fr/,
         '分组里的多档选项保持 2×2');
+});
+
+for(const way of ['Esc','backdrop'])test('H05 单独勾选刷新后继续编辑 '+way,async()=>{
+    const {document,state}=createDocument(),app=loadApp(document);
+    const pending=app.showUiDialog({title:'书签',fields:[{value:'原稿',label:'标题'}],
+        options:[{kind:'checkbox',name:'refreshIcon',label:'刷新'}]});
+    const original=state.dialog,box=original.querySelectorAll('.ui-dialog-option input')[0];
+    box.checked=true;
+    if(way==='Esc')original.querySelector('.ui-dialog').fire('keydown',{key:'Escape',preventDefault(){},stopPropagation(){}});
+    else original.fire('click',{target:original});
+    assert.equal(original.removed,false);
+    assert.notEqual(state.dialog,original);
+    const cancel={target:{closest:()=>true}};
+    state.dialog.fire('click',cancel);
+    await new Promise(setImmediate);
+    assert.equal(box.checked,true);
+    assert.equal(original.removed,false);
+    box.checked=false;
+    original.fire('click',cancel);
+    assert.equal(await pending,null);
+});
+
+for(const field of [0,1])test('H05 单改分类或顺序继续编辑保留选项 '+field,async()=>{
+    const {document,state}=createDocument(),app=loadApp(document);
+    const pending=app.showUiDialog({title:'书签',fields:[['one','two'],['stay','next']].map(values=>({
+        label:'选项',value:values[0],items:values.map(value=>({value,label:value}))}))});
+    const original=state.dialog,inputs=original.querySelectorAll('input[name^="field"], select[name^="field"], .ui-dialog-reveal input');
+    const cancel={target:{closest:()=>true}};
+    inputs[field].value=field?'next':'two';
+    original.fire('click',cancel);
+    assert.notEqual(state.dialog,original);
+    state.dialog.fire('click',cancel);
+    await new Promise(setImmediate);
+    assert.deepEqual(inputs.map(i=>i.value),field?['one','next']:['two','stay']);
+    assert.equal(original.removed,false);
+    inputs[field].value=field?'stay':'one';
+    original.fire('click',cancel);
+    assert.equal(await pending,null);
+});
+
+test('范围说明 临时文本确认前说明客户端加密',async()=>{
+    const {document,state}=createDocument();
+    const app=loadApp(document);
+    const pending=app.showPasteOptions('sample');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(state.dialog.markup,/临时文本.*客户端加密.*上传/);
+    state.dialog.fire('click',{target:{closest:s=>s==='[data-action="cancel"]'?{}:null}});
+    await pending;
 });

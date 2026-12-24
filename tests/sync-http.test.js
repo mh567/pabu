@@ -1111,3 +1111,211 @@ test('HTTP: 邀请码列表按状态筛选 + 分页 + 计数量（四个桶加�
     assert.equal((await (await f.inviteList(cookie, '?limit=999')).json()).page.limit, 100);
     assert.equal((await (await f.inviteList(cookie, '?limit=x')).json()).page.limit, 20);
 });
+
+test('HTTP: 两个用户各两台设备独立同步，管理员仅删除指定空间', async t => {
+    const f = await ready(t);
+    const cookie = await f.admin();
+    const users = [];
+    for (const name of ['工作样本', '家庭样本']) {
+        const proof = await spaceProof(name + '-test-device');
+        const invite = await f.newInvite(cookie);
+        const first = await (await f.create(proof, invite.code, 'create-user-' + users.length)).json();
+        const second = await (await f.connect(proof)).json();
+        assert.equal(first.success, true);
+        assert.equal(first.spaceId, second.spaceId);
+        assert.notEqual(first.deviceToken, second.deviceToken);
+        const config = structuredClone(CONFIG);
+        config.categories[0].name = name;
+        config.themeStyle = 'liquid';
+        const saved = await f.write(first.deviceToken, { revision: 1, operationId: 'edit-' + users.length, config, modules: {} });
+        assert.equal(saved.status, 200);
+        users.push({ first, second, config });
+    }
+    assert.notEqual(users[0].first.spaceId, users[1].first.spaceId);
+    const { spaces } = await (await f.spaces(cookie)).json();
+    assert.equal(spaces.length, 2);
+    for (const { first, second, config } of users) {
+        const stats = spaces.find(space => space.id === first.spaceId);
+        assert.equal(stats.activeDevices, 2);
+        assert.ok(stats.contentBytes > 0);
+        assert.ok(!JSON.stringify(spaces).includes(config.categories[0].name));
+        assert.deepEqual((await (await f.read(second.deviceToken)).json()).config, config);
+    }
+    assert.equal((await f.adminDelete(cookie, users[0].first.spaceId)).status, 200);
+    for (const side of ['first', 'second']) {
+        assert.equal((await f.read(users[0][side].deviceToken)).status, 410);
+        assert.deepEqual((await (await f.read(users[1][side].deviceToken)).json()).config, users[1].config);
+    }
+});
+
+async function historicalAdmin(t, suffix, { prefix='', custom=false }={}) {
+    const f=await ready(t);
+    const cookie=await f.admin();
+    const invite=await f.newInvite(cookie);
+    const proof=await spaceProof('合成同步口令🌱');
+    const device=await (await f.create(proof,invite.code)).json();
+    assert.equal((await f.read(device.deviceToken)).status,200);
+    await f.app.stop();
+    const root=f.app.dir;
+    const file=path.join(root,custom?'private/admin.json':'.admin-password.json');
+    const database=path.join(root,custom?'store/state.db':'pabu.db');
+    if(custom){
+        fs.mkdirSync(path.dirname(file));
+        fs.mkdirSync(path.dirname(database));
+        fs.renameSync(path.join(root,'.admin-password.json'),file);
+        fs.renameSync(path.join(root,'pabu.db'),database);
+        fs.writeFileSync(path.join(root,'server-config.json'),JSON.stringify({
+            security:{adminPasswordFile:'private/admin.json'},paths:{database}
+        }));
+    }
+    const old=prefix+crypto.randomUUID()+'aZ1!'+suffix;
+    const next=crypto.randomUUID()+'aZ1!';
+    const hash=await bcrypt.hash(old,4);
+    fs.writeFileSync(file,JSON.stringify({passwordHash:hash}));
+    const run=(values,expected,extra=[],env={})=>{
+        const child=require('node:child_process').spawnSync(process.execPath,['lib/migrate-admin-password.js',...extra],
+            {cwd:f.app.dir,env:{...process.env,...env},input:values.join('\n')+'\n',encoding:'utf8',timeout:8000});
+        const output=child.stdout+child.stderr;
+        for(const secret of [old,next,hash,cookie,device.deviceToken,...values])assert.ok(!output.includes(secret),'输出须脱敏');
+        assert.equal(child.status,expected);
+        assert.ok(output.includes(expected?'迁移未完成':'迁移完成'));
+    };
+    const checkRows=count=>{
+        const db=new (require('better-sqlite3'))(database,{readonly:true});
+        try{
+            for(const table of ['sessions','sync_receipts'])assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,count);
+        }finally{db.close();}
+    };
+    const verify=async()=>{
+        checkRows(0);
+        assert.equal(fs.statSync(file).mode&0o777,0o600);
+        assert.equal((await f.app.request('/api/admin/navigation',{cookie})).status,401);
+        assert.equal((await f.read(device.deviceToken)).status,200);
+        const login=await f.app.request('/api/verify-password',{password:next,body:{}});
+        assert.equal((await login.json()).valid,true);
+        assert.equal((await f.app.request('/api/admin/navigation',{cookie:login.headers.get('set-cookie').split(';')[0]})).status,200);
+        assert.equal(await bcrypt.compare(old,JSON.parse(fs.readFileSync(file)).passwordHash),false);
+    };
+    checkRows(1);
+    return {f,old,next,run,verify,checkRows,file,cookie,database};
+}
+
+test('PAB28 历史非 ASCII 原值通过已有会话改密',async t=>{
+    const {f,old,next,verify,cookie}=await historicalAdmin(t,'甲🌱 ');
+    await f.app.start();
+    const change=currentPassword=>f.app.request('/api/change-password',{cookie,body:{currentPassword,newPassword:next}});
+    assert.equal((await change(old.trim())).status,401);
+    assert.equal((await change(old)).status,200);
+    await verify();
+});
+
+for(const suffix of ['甲','🌱'])test('PAB28 停服迁移成功并保留同步设备 '+suffix,async t=>{
+    const {f,old,next,run,verify}=await historicalAdmin(t,suffix);
+    run([old,next,next],0);
+    await f.app.start();
+    await verify();
+});
+
+for(const mode of ['运行中','原值不符','ASCII','不合规','确认不符','附带参数','缺文件','损坏配置','权限过宽','临时文件占用','事务中止'])
+test('PAB28 停服迁移拒绝 '+mode,async t=>{
+    const {f,old,next,run,file,checkRows}=await historicalAdmin(t,mode==='ASCII'?'':'甲');
+    const before=fs.readFileSync(file);
+    if(mode==='运行中')await f.app.start();
+    if(mode==='缺文件')fs.unlinkSync(file);
+    if(mode==='损坏配置')fs.writeFileSync(path.join(f.app.dir,'server-config.json'),'{');
+    if(mode==='权限过宽')fs.chmodSync(file,0o644);
+    if(mode==='临时文件占用')fs.writeFileSync(file+'.tmp','occupied');
+    if(mode==='事务中止'){
+        const db=f.rwdb();
+        db.exec("CREATE TRIGGER fail_clear BEFORE DELETE ON sync_receipts BEGIN SELECT RAISE(ABORT,'fixture'); END");
+        db.close();
+    }
+    const replacement=mode==='不合规'?next+'🌱':next;
+    run([mode==='原值不符'?old+'x':old,replacement,mode==='确认不符'?old:replacement],1,mode==='附带参数'?['extra']:[]);
+    checkRows(1);
+    if(mode==='缺文件')assert.equal(fs.existsSync(file),false);
+    else assert.ok(before.equals(fs.readFileSync(file)));
+    if(mode==='临时文件占用')assert.equal(fs.readFileSync(file+'.tmp','utf8'),'occupied');
+    else assert.equal(fs.existsSync(file+'.tmp'),false);
+    if(mode==='事务中止'){
+        const db=f.rwdb();db.exec('DROP TRIGGER fail_clear');db.close();
+        run([old,next,next],0);
+        checkRows(0);
+    }
+});
+
+// 只传递合成原值，断言使用布尔值，失败输出不含密码和设备凭据。
+for(const [kind,prefix,suffix,encoded=false] of [
+    ['前空格',' ',''],['后空格','',' '],['前制表符','\t',''],['后制表符','','\t'],
+    ['两端混合',' \t','\t '],['行内换行','','a\nb',true],['回车','','a\rb',true],
+    ['双换行','\r\n','a\r\nb',true],['控制字符','','a\x01b',true],
+    ['删除字符','','a\x7fb',true],['零字符','','a\0b',true],['转义混合','\t','"\\n\n🌱 ',true]
+])test('PAB28R1 原值无损 '+kind,async t=>{
+    const {f,old,next,run,verify,checkRows,file,database}=await historicalAdmin(t,suffix,{prefix});
+    let faithful=false;
+    // Headers 可能暂存 HTTP 发送层拒绝的控制字符。两层都须保真。
+    try{
+        const header=new Headers({'X-Admin-Password':old}).get('X-Admin-Password');
+        require('node:http').validateHeaderValue('X-Admin-Password',header);
+        faithful=header===old;
+    }catch{}
+    assert.equal(faithful,false);
+    const credential=fs.readFileSync(file),state=fs.readFileSync(database);
+    const args=encoded?['--json-current']:[];
+    const encode=value=>encoded?JSON.stringify(value):value;
+    const wrong=old.trim()===old?old+' ':old.trim();
+    run([encode(wrong),next,next],1,args);
+    assert.ok(credential.equals(fs.readFileSync(file))&&state.equals(fs.readFileSync(database)));
+    checkRows(1);
+    run([encode(old),next,next],0,args);
+    await f.app.start();
+    await verify();
+});
+
+for(const [kind,suffix] of [['内部空格',' a'],['内部制表符','\tb'],['字面转义','\\n']])
+test('PAB28R1 可登录 ASCII 拒绝迁移 '+kind,async t=>{
+    const {f,old,next,run,file,database}=await historicalAdmin(t,suffix);
+    const credential=fs.readFileSync(file),state=fs.readFileSync(database);
+    run([old,next,next],1);
+    run([JSON.stringify(old),next,next],1,['--json-current']);
+    assert.ok(credential.equals(fs.readFileSync(file))&&state.equals(fs.readFileSync(database)));
+    await f.app.start();
+    const login=await f.app.request('/api/verify-password',{password:old,body:{}});
+    assert.ok((await login.json()).valid);
+});
+
+for(const custom of [false,true])test('PAB28R1 文件替换失败后精确重试 custom='+custom,async t=>{
+    const {f,old,next,run,checkRows,file,verify}=await historicalAdmin(t,'\n甲',{custom});
+    const root=f.app.dir;
+    const credential=fs.readFileSync(file);
+    fs.writeFileSync(path.join(root,'replace-gate.cjs'),`
+        const fs=require('node:fs'),rename=fs.renameSync;
+        fs.renameSync=(src,dest)=>{
+            if(src===dest+'.tmp'){
+                fs.writeFileSync('replace-reached','1');
+                throw new Error('模拟替换失败');
+            }
+            return rename(src,dest);
+        };
+    `);
+    const values=[JSON.stringify(old),next,next],args=['--json-current'];
+    run(values,1,args,{NODE_OPTIONS:'--require=./replace-gate.cjs'});
+    assert.ok(fs.existsSync(path.join(root,'replace-reached')),'已到达凭据原子替换');
+    assert.ok(credential.equals(fs.readFileSync(file))&&!fs.existsSync(file+'.tmp'));
+    checkRows(0);
+    run(values,0,args);
+    await f.app.start();
+    await verify();
+    if(custom)for(const name of ['.admin-password.json','pabu.db'])assert.equal(fs.existsSync(path.join(root,name)),false);
+});
+
+test('PAB28R1 隐藏原值模式拒绝异常编码和错误原值',async t=>{
+    const {old,next,file,database,run,checkRows}=await historicalAdmin(t,'\n甲');
+    const credential=fs.readFileSync(file),state=fs.readFileSync(database);
+    const encoded=JSON.stringify(old);
+    for(const value of [encoded.slice(1),JSON.stringify([old]),'null','"\\ud800"',JSON.stringify(old.replace('\n','\\n'))]){
+        run([value,next,next],1,['--json-current']);
+        assert.ok(credential.equals(fs.readFileSync(file))&&state.equals(fs.readFileSync(database)));
+    }
+    checkRows(1);
+});

@@ -1,74 +1,319 @@
 ((root) => {
     'use strict';
 
+    const passwordRule = '新密码须为 12 至 72 位可见 ASCII 字符，包含大写、小写、数字、符号中至少三类，禁止空格、中文和表情';
+    const preferenceFields = ['displayName', 'guestEditing', 'showClock', 'canLogoutAll'];
+
+    // 与服务端共用同一组边界测试，仅约束新管理密码。
+    function strongPassword(value) {
+        return typeof value === 'string' && /^[!-~]{12,72}$/.test(value) &&
+            [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(re => re.test(value)).length >= 3;
+    }
+
+    function validPreferences(data, saved, changes) {
+        // 正常回执直接返回快照。即使字段齐全，带错误的快照也不能作为确认依据。
+        if (!data || data.error || !Number.isSafeInteger(data.revision) || data.revision < 1 ||
+            typeof data.displayName !== 'string' || !data.displayName.trim() ||
+            [...data.displayName.trim()].length > 40 || /[\p{Cc}\p{Cs}]/u.test(data.displayName) ||
+            typeof data.guestEditing !== 'boolean' || typeof data.showClock !== 'boolean' ||
+            typeof data.canLogoutAll !== 'boolean') return false;
+        if (!saved) return true;
+        // 保存只能确认本次提交的下一版。重读可以接受其他会话推进的完整版本。
+        if (changes) {
+            if (data.revision !== saved.revision + 1) return false;
+        } else if (data.revision !== saved.revision) {
+            return data.revision > saved.revision;
+        }
+        return preferenceFields.every(key => data[key] === (changes?.[key] ?? saved[key]));
+    }
+
+    function differences(before, after, panel) {
+        const rows = [];
+        if (!before || !after) return rows;
+        const describe = item => item.title || item.name || item.id;
+        function compare(kind, left, right, fields, order = true) {
+            const old = new Map(left.map(x => [x.id, x]));
+            const next = new Map(right.map(x => [x.id, x]));
+            for (const [id, item] of old) {
+                if (!next.has(id)) rows.push({ kind, id, action: '移除', label: '移除' + kind + '「' + describe(item) + '」' });
+            }
+            for (const [id, item] of next) {
+                const prev = old.get(id);
+                if (!prev) {
+                    rows.push({ kind, id, action: '新增', label: '新增' + kind + '「' + describe(item) + '」' });
+                    continue;
+                }
+                const edits = Object.entries(fields).filter(([key]) => prev[key] !== item[key]).map(([key, name]) => {
+                    const value = (source, row) => key === 'category'
+                        ? source.categories.find(c => c.id === row[key])?.name : row[key] ?? '未设置';
+                    return name + ' ' + value(before, prev) + ' → ' + value(after, item);
+                });
+                if (edits.length) rows.push({ kind, id, action: '修改', label: kind + '「' + describe(prev) + '」' + edits.join('，') });
+            }
+            if (order) compareOrder(kind, left, right);
+        }
+        function compareOrder(kind, left, right) {
+            const a = new Set(left.map(x => x.id)), b = new Set(right.map(x => x.id));
+            const shared = [...a].filter(id => b.has(id));
+            if ([...b].filter(id => a.has(id)).some((id,i) => shared[i] !== id)) {
+                rows.push({ kind, action: '排序', label: kind + '顺序调整' });
+            }
+        }
+        if (panel !== 'settings') {
+            const links = cfg => cfg.categories.flatMap(c => c.bookmarks.map(link => ({ ...link, category: c.id })));
+            compare('分类', before.categories, after.categories, { name: '名称' });
+            compare('书签', links(before), links(after), { title: '标题', url: '地址', iconUrl: '图标', category: '分类' }, false);
+            for (const group of before.categories) {
+                const next = after.categories.find(c => c.id === group.id);
+                if (next) compareOrder('「' + group.name + '」内书签', group.bookmarks, next.bookmarks);
+            }
+        }
+        if (panel === 'site') return rows;
+        compare('引擎', before.searchEngines || [], after.searchEngines || [], { name: '名称', url: '地址' });
+        for (const [key, label] of Object.entries({ theme: '明暗', themeStyle: '主题', showBookmarkIcons: '图标', searchEngine: '默认引擎' })) {
+            if (before[key] === after[key]) continue;
+            const value = cfg => key === 'searchEngine' ? cfg.searchEngines.find(e => e.id === cfg[key])?.name :
+                key === 'showBookmarkIcons' ? (cfg[key] ? '显示' : '隐藏') : cfg[key] ?? '默认';
+            rows.push({ kind: '设置', id: key, action: '修改', label: label + ' ' + value(before) + ' → ' + value(after) });
+        }
+        return rows;
+    }
+
     root.createAdminMethods = ({ $, $$, html, uid, API, SYNC_PAGE_SIZE }) => {
         class AdminPanel {
             async openAdmin() {
+                let epoch = this.privateEpoch;
                 if (this.themeStyleSaving) return;
                 this.adminReturnFocus = document.activeElement;
                 if (!this.authenticated) {
-                    const values = await this.showUiDialog({ title: '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
+                    // 等待输入或回执期间，普通探测可能已经恢复了有效会话。
+                    const loginSignal = this.beginLoginInteraction();
+                    const loginCurrent = () => !loginSignal.aborted && epoch === this.privateEpoch && !this.authenticated;
+                    const retryLogin = async (message, title) => {
+                        await this.notice(message, title, loginSignal);
+                        if (this.adminPage && loginCurrent()) return this.openAdmin();
+                    };
+                    const values = await this.showUiDialog({ loginSignal, title: '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
+                    if (!loginCurrent()) return;
                     if (!values?.values[0]) { if (this.adminPage) location.href = '/'; return; }
-                    const res = await API.request('/api/verify-password', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Password': values.values[0] }, body: '{}' });
-                    if (!res.data?.valid) {
-                        await this.notice(res.data?.code === 'locked' ? '登录已暂时锁定' : '密码错误', res.data?.error || '无法进入管理');
-                        if (this.adminPage) return this.openAdmin();
-                        return;
+                    const unconfirmed = () => retryLogin('登录结果未确认，请检查网络后重新输入密码。', '登录未完成');
+                    let response;
+                    try {
+                        response = await this.boundedAdminRequest(signal => API.request('/api/verify-password', {
+                            signal, method: 'POST', body: '{}',
+                            headers: { 'Content-Type': 'application/json', 'X-Admin-Password': values.values[0] }
+                        }));
+                    } catch (error) {
+                        if (!loginCurrent()) return;
+                        if (!this.adminPage) throw error;
+                        return unconfirmed();
                     }
-                    if (res.data.passwordChangeRequired) {
+                    if (!loginCurrent()) return;
+                    const { res: { status }, data } = response;
+                    const { valid, passwordChangeRequired, code, error } = data || {};
+                    if (status === 429) {
+                        if (code === 'locked') return retryLogin('登录已暂时锁定', error || '无法进入管理');
+                        if (code === 'global_limited' && Number.isSafeInteger(data.retryAfter) && data.retryAfter > 0) {
+                            return retryLogin(`全站登录请求过于频繁，请在 ${data.retryAfter} 秒后再试。`, '登录受限');
+                        }
+                        if (!code && error === '请求过于频繁，请稍后再试') return retryLogin(error, '登录受限');
+                        return unconfirmed();
+                    }
+                    if (status === 200 && valid === false) return retryLogin('密码错误', '无法进入管理');
+                    if (status !== 200 || valid !== true || typeof passwordChangeRequired !== 'boolean' || code || error) {
+                        return unconfirmed();
+                    }
+                    this.endLoginInteraction();
+                    if (passwordChangeRequired) {
                         this.passwordChangeRequired = true;
                         await this.changePassword();
-                        if (this.adminPage && !this.authenticated) location.href = '/';
+                        if (epoch === this.privateEpoch && this.adminPage && !this.authenticated) location.href = '/';
                         return;
                     }
                     this.privateEpoch = (this.privateEpoch || 0) + 1;
+                    if (this.adminOpening && this.adminOpening.epoch === epoch) this.adminOpening.epoch = this.privateEpoch;
+                    epoch = this.privateEpoch;
+                    this.administratorChecking = false;
                     this.authenticated = true;
                     this.sessionTrusted = false;
                     this.notifyIdentityChanged();
                     API.envChangeNotified = false;
-                    if (values.choices.trustDevice) this.sessionTrusted = await this.trustDevice();
+                    if (values.choices.trustDevice) await this.trustDevice();
+                    if (epoch !== this.privateEpoch) return;
                 }
-                if (!this.siteLoaded) await this.loadSiteEditor();
+                if (!this.siteLoaded) {
+                    const probe = this.administratorChecking = {};
+                    try {
+                        await this.loadSiteEditor(probe);
+                        if (this.administratorChecking !== probe) return;
+                    } catch (error) {
+                        if (epoch === this.privateEpoch && this.administratorChecking === probe) {
+                            this.reopenAdmin = true;
+                            this.showToast('站点导航读取失败，稍后重新核对登录并加载', 'error');
+                        }
+                        return;
+                    } finally {
+                        if (this.administratorChecking === probe) this.administratorChecking = false;
+                    }
+                }
+                if (epoch !== this.privateEpoch) return;
                 this.renderAdminPanel();
                 if (this.adminPage) {
                     $('#adminTitle').textContent = 'Pabu 管理后台';
                     $('#cancelBtn').textContent = '返回首页';
                 }
-                $('#modal').hidden = false; $('#cancelBtn').focus();
+                $('#modal').hidden = false;
+                // 接管认证只结束登录流程。仍有独立编辑层时，键盘操作留在最上层。
+                const layer = [...document.querySelectorAll('.ui-dialog-overlay')].at(-1);
+                if (!layer) {
+                    $('#cancelBtn').focus();
+                } else if (!layer.contains(document.activeElement)) {
+                    const controls = layer.querySelectorAll('input, select, textarea, button, a[href], summary');
+                    [...controls].find(el => !el.disabled && el.getClientRects().length)?.focus();
+                }
+            }
+
+            siteCandidate(panel = this.adminTab) {
+                const baseline = JSON.parse(this.configSnapshot);
+                if (panel === 'site') baseline.categories = structuredClone(this.siteConfig.categories);
+                if (panel === 'settings') {
+                    for (const key of window.NavigationSchema.FIELDS) {
+                        if (key === 'categories') continue;
+                        if (Object.hasOwn(this.siteConfig, key)) baseline[key] = structuredClone(this.siteConfig[key]);
+                        else delete baseline[key];
+                    }
+                }
+                return baseline;
+            }
+
+            async readSiteConflict() {
+                const epoch = this.privateEpoch;
+                const state = this.siteConflict = { remote: null, decisions: {} };
+                const remote = await API.get('/api/admin/navigation', { signal: AbortSignal.timeout(20000) });
+                if (!this.authenticated || this.privateEpoch !== epoch || this.siteConflict !== state) return;
+                window.NavigationSchema.validate(remote.config);
+                state.remote = remote;
+                state.panels = ['site', 'settings'].filter(panel => this.sectionDirty(panel));
+            }
+
+            sectionDirty(panel, baseline) {
+                return !!this.configSnapshot && differences(baseline || JSON.parse(this.configSnapshot), this.siteConfig, panel).length > 0;
+            }
+
+            resolveSiteConflict(panel, choice) {
+                const conflict = this.siteConflict;
+                if (!conflict?.panels?.includes(panel) || !['keep', 'remote'].includes(choice)) return;
+                conflict.decisions[panel] = choice;
+                if (conflict.panels.some(key => !conflict.decisions[key])) return;
+                const { config, revision } = conflict.remote;
+                const draft = structuredClone(conflict.decisions.settings === 'keep' ? this.siteConfig : config);
+                draft.categories = structuredClone(conflict.decisions.site === 'keep' ? this.siteConfig.categories : config.categories);
+                this.siteConfig = draft;
+                this.configSnapshot = JSON.stringify(config);
+                this.navigationRevision = revision;
+                this.siteConflict = null;
+                this.markConfigDirty();
+            }
+
+            sectionChanges() {
+                const baseline = this.configSnapshot && JSON.parse(this.configSnapshot);
+                return { site: this.sectionDirty('site', baseline), settings: this.sectionDirty('settings', baseline) };
             }
 
             markConfigDirty() {
-                this.configDirty = this.siteDirty();
-                this.updateConfigStatus();
+                const changes = this.sectionChanges();
+                this.configDirty = changes.site || changes.settings;
+                this.updateConfigStatus(null, '', changes);
             }
 
-            updateConfigStatus(message = null, state = '') {
+            updateConfigStatus(message = null, state = '', changes = this.sectionChanges()) {
+                const active = ['site', 'settings'].includes(this.adminTab);
+                const dirty = active && changes[this.adminTab];
+                const button = $('#saveBtn');
+                if (button) {
+                    button.hidden = !active;
+                    button.disabled = !!this.loggingOut || !!this.logoutUnknown || !dirty || !!this.siteConflict || !!this.configSaving ||
+                        (!!this.pendingNavigation && this.pendingNavigation.panel !== this.adminTab);
+                    button.textContent = this.configSaving ? '保存中…' : this.adminTab === 'settings' ? '保存设置' : '保存并发布';
+                }
+                for (const [panel, name] of [['site','Site'], ['settings','Settings']]) {
+                    const tab = $('#adminTab' + name);
+                    const discard = $('#' + panel + 'Discard');
+                    const changed = changes[panel];
+                    if (tab) tab.dataset.dirty = String(changed);
+                    if (discard) discard.disabled = !changed || !!this.pendingNavigation;
+                }
+                const original = $('#siteOriginal');
+                if (original) original.hidden = !this.originalSiteDraft;
                 const status = $('#configSaveStatus');
                 if (!status) return;
-                status.textContent = message || (this.configDirty ? '有未保存的修改' : '保存后立即发布');
-                status.dataset.state = state || (this.configDirty ? 'pending' : '');
+                status.hidden = !active;
+                status.textContent = message || (dirty ? '导航配置有未保存修改' : '导航配置已保存 · 版本 ' + this.navigationRevision);
+                status.dataset.state = state || (dirty ? 'pending' : '');
+            }
+
+            discardSiteSection(panel) {
+                this.siteConfig = this.siteCandidate(panel === 'site' ? 'settings' : 'site');
+                this.markConfigDirty();
+                if (this.siteSurface) { this.renderSiteEditor(); this.renderSiteControls(); }
+            }
+
+            paintSiteConflict() {
+                const host = $('#siteConflict');
+                if (!host) return;
+                const state = this.siteConflict;
+                host.hidden = !state || !['site','settings'].includes(this.adminTab);
+                for (const id of ['#adminPanelSite','#adminPanelSettings']) $(id).inert = !!state || !!this.pendingNavigation;
+                if (!state) { host.replaceChildren(); return; }
+                if (!state.remote) {
+                    host.innerHTML = '<p>站点版本已变化，当前草稿保留。</p><button class="btn" type="button">重新读取版本</button>';
+                    host.querySelector('button').onclick = async () => {
+                        try { await this.readSiteConflict(); } catch { this.showToast('读取失败，请重试', 'error'); }
+                        this.paintSiteConflict();
+                    };
+                    return;
+                }
+                const changes = differences(JSON.parse(this.configSnapshot), state.remote.config);
+                const panel = state.panels.find(key => !state.decisions[key]);
+                const label = panel === 'site' ? '站点导航' : '系统设置';
+                host.innerHTML = `<strong>远端已更新至版本 ${state.remote.revision}</strong>
+                    <p>请核对${label}。保留将用该区草稿替换远端同区内容，仍需重新确认发布。</p>
+                    <details open><summary>远端变更 · ${changes.length} 项</summary>
+                    ${changes.map(row => '<p>' + this.esc(row.label) + '</p>').join('')}</details>
+                    <button class="btn" data-choice="keep">保留本区草稿</button>
+                    <button class="btn" data-choice="remote">放弃本区草稿，采用远端</button>`;
+                host.onclick = async event => {
+                    const choice = event.target.dataset.choice;
+                    if (!choice) return;
+                    if (choice === 'remote' && !await this.showUiDialog({ title: '放弃' + label + '草稿？', danger: true, confirmText: '采用远端' })) return;
+                    if (this.siteConflict !== state) return;
+                    this.resolveSiteConflict(panel, choice);
+                    this.paintSiteConflict();
+                    if (!this.siteConflict) { this.renderSiteEditor(); this.renderSiteControls(); }
+                };
             }
 
             async closeAdmin(force = false) {
-                // ⚠️ 保存进行中**必须允许关闭**：配置已经在提交了，没有「未保存的修改」要放弃。
-                // 原先这里是无条件的 `if (this.configSaving && !force) return false;`，而「取消」
-                // 按钮并没有被禁用（点遮罩、按 Esc 走的是同一条路），于是保存请求慢或卡住时，
-                // 右上角那一对看着完好却什么都点不动——用户报的正是这个。
-                //
-                // ⚠️ 但**只跳过「放弃修改」这一步**，绝不把 `force` 拨成 true 一路放行：
-                // `configDirty` 在保存期间仍为 true，走进去就会把内存里的 `config` 回滚成
-                // 提交前的快照，保存成功后页面反而显示旧配置，直到刷新才恢复。
-                const saving = this.configSaving;
-                if (!saving && this.configDirty) {
-                    if (!force && !await this.confirmAction('站点导航有未保存的修改，确定放弃吗？', '放弃修改')) return false;
-                    if (this.configSnapshot) this.siteConfig = JSON.parse(this.configSnapshot);
-                    if (this.siteSurface) this.renderSiteEditor();
+                if (!force && (this.policySaving || this.adminPreferences?.saving)) {
+                    this.showToast('管理设置或全站策略正在保存，请等待结果后离开', 'error');
+                    return false;
                 }
-                this.configDirty = false;
-                this.updateConfigStatus();
+                if (this.loggingOut) return false;
+                const epoch = this.privateEpoch;
+                const pending = this.configSaving || this.pendingNavigation;
+                if (!force && (this.adminPreferences?.dirty || pending || this.policyUnconfirmed || this.syncPolicyDraft || this.configDirty || this.originalSiteDraft || this.siteConflict)) {
+                    const message = (this.policyUnconfirmed ? '全站策略结果未确认，请重新读取核对。' : '') + (pending ? '发布结果待确认，离开后请重新进入后台核对。' : '') +
+                        '离开后清除未保存的站点导航、系统设置、同步策略、显示名称、站点行为和暂存原稿。';
+                    if (!await this.showUiDialog({ title: '离开后台？', message, danger: true, confirmText: '确认离开' })) return false;
+                }
+                if (epoch !== this.privateEpoch) return false;
+                if (!force && (this.policySaving || this.adminPreferences?.saving)) return false;
+                const focus = this.adminReturnFocus;
+                this.privateEpoch = (epoch || 0) + 1;
+                this.resetSiteEditorState();
                 this.applyTheme();
                 $('#modal').hidden = true;
-                if (this.adminReturnFocus?.isConnected) this.adminReturnFocus.focus();
+                if (focus?.isConnected) focus.focus();
                 return true;
             }
 
@@ -84,8 +329,8 @@
                     const current = tabs.findIndex(t => t.getAttribute('aria-selected') === 'true');
                     if (current < 0) return;
                     let next = null;
-                    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
-                    else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+                    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % tabs.length;
+                    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + tabs.length) % tabs.length;
                     else if (event.key === 'Home') next = 0;
                     else if (event.key === 'End') next = tabs.length - 1;
                     if (next === null) return;
@@ -99,26 +344,194 @@
              * 切换管理分区并同步键盘焦点状态。
              */
             selectAdminTab(panel) {
+                if (this.adminTab === 'invites' && panel !== 'invites') this.clearInviteDisplay();
                 this.adminTab = panel;
+                if (panel === 'overview') this.renderAdminOverview();
+                if ((panel === 'settings' || panel === 'account') && $('#accountPreferences')) this.loadAdminPreferences();
+                if (this.siteSurface && panel === 'site') this.renderSiteEditor();
+                this.updateConfigStatus();
+                this.paintSiteConflict();
                 for (const tab of $$('.admin-tab')) {
                     const active = tab.dataset.panel === panel;
                     tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1;
                     tab.classList.toggle('is-active', active);
                 }
                 for (const el of $$('.admin-panel')) el.hidden = el.id !== `adminPanel${panel[0].toUpperCase()}${panel.slice(1)}`;
-                if (panel === 'sync') {
+                if (panel === 'invites') {
+                    this.paintSyncPolicy();
+                    if (!this.syncPolicy) this.renderSyncSpaces();
                     if (!this.syncInvitesRendered) this.renderSyncInvites();
+                }
+                if (panel === 'sync') {
                     if (!this.syncSpacesRendered) this.renderSyncSpaces();
                 }
             }
 
+            exportSiteSnapshot() {
+                try {
+                    const data = this.siteSnapshot();
+                    this.downloadNavigation(JSON.stringify(data), 'application/json', 'pabu-site-v' + data.revision + '-' + data.savedAt + '.json');
+                } catch (error) { this.showToast(error.message, 'error'); }
+            }
+
+            siteSnapshot() {
+                if (!this.authenticated || !this.siteLoaded || this.siteConflict || this.pendingNavigation) {
+                    throw new Error('请先确认站点版本');
+                }
+                const config = window.NavigationSchema.validate(JSON.parse(this.configSnapshot));
+                return { kind: 'pabu-site', schemaVersion: 1, revision: this.navigationRevision, savedAt: Date.now(), config };
+            }
+
+            async restoreSiteSnapshot(file) {
+                if (!file) return;
+                const baseline = this.siteSnapshot();
+                const epoch = this.privateEpoch;
+                const original = JSON.stringify(this.siteConfig);
+                const check = () => {
+                    if (epoch !== this.privateEpoch || !this.authenticated || this.navigationRevision !== baseline.revision ||
+                        this.navigationSaving || this.configSaving || this.pendingNavigation || this.siteConflict || JSON.stringify(this.siteConfig) !== original) {
+                        throw new Error('草稿、站点版本或登录状态已变化，请重新选择文件');
+                    }
+                    if (this.originalSiteDraft) throw new Error('请先取回或放弃上次恢复前的原稿');
+                };
+                check();
+                if (file.size > 1024 * 1024 + 1024) throw new Error('站点快照超过大小限制');
+                const text = await file.text();
+                check();
+                const data = JSON.parse(text);
+                if (data?.kind !== 'pabu-site' || data.schemaVersion !== 1 ||
+                    !Number.isSafeInteger(data.revision) || data.revision < 1 ||
+                    !Number.isSafeInteger(data.savedAt) || data.savedAt < 1 || data.savedAt > 8640000000000000 ||
+                    Object.keys(data).some(key => !Object.hasOwn(baseline, key))) throw new Error('站点快照格式无效');
+                const config = window.NavigationSchema.validate(window.NavigationSchema.normalizeLegacy(data.config));
+                if (!await this.showUiDialog({
+                    title: '将站点快照恢复为草稿？', confirmText: '恢复为草稿',
+                    message: '版本 ' + data.revision + ' · ' + new Date(data.savedAt).toLocaleString('zh-CN') +
+                        ' · ' + this.navigationCounts(config) + '。两区现有原稿保留至离开后台，恢复后请分区核对并保存。',
+                    preview: config, sitePreview: true
+                })) return;
+                check();
+                this.originalSiteDraft = JSON.parse(original);
+                this.replaceSiteDraft(config);
+            }
+
+            replaceSiteDraft(config) {
+                this.siteConfig = config;
+                this.markConfigDirty();
+                if (this.siteSurface) {
+                    this.renderSiteEditor();
+                    this.renderSiteControls();
+                }
+            }
+
+            async reinstateSiteDraft(discard = false) {
+                const draft = this.originalSiteDraft;
+                const epoch = this.privateEpoch, revision = this.navigationRevision;
+                const current = JSON.stringify(this.siteConfig);
+                if (!draft || !await this.showUiDialog({
+                    title: discard ? '放弃恢复前的原稿？' : '用原稿替换当前两区草稿？',
+                    message: '已发布版本保持不变。', confirmText: discard ? '放弃原稿' : '取回原稿', danger: true
+                })) return;
+                if (draft !== this.originalSiteDraft || !this.authenticated || this.privateEpoch !== epoch) return;
+                if (revision !== this.navigationRevision || this.navigationSaving || this.configSaving ||
+                    this.pendingNavigation || this.siteConflict || current !== JSON.stringify(this.siteConfig)) {
+                    this.showToast('当前草稿或发布状态已变化，请重新核对原稿', 'error');
+                    return;
+                }
+                this.originalSiteDraft = null;
+                this.replaceSiteDraft(discard ? this.siteConfig : draft);
+            }
+
+            setSiteView(view) {
+                $('#siteCanvas').dataset.view = view;
+                for (const button of $$('[data-site-view]')) {
+                    button.setAttribute('aria-pressed', String(button.dataset.siteView === view));
+                }
+            }
+
+            renderSitePreview(host, candidate) {
+                const appearance = window.NavigationSchema.appearance(candidate);
+                host.dataset.themeStyle = appearance.style;
+                if (appearance.mode !== 'auto') host.dataset.theme = appearance.mode;
+                if (appearance.style === 'liquid') host.dataset.pabuScene = 'night';
+                const grid = host.querySelector('.grid');
+                const surface = this.gridSurface({ host: grid, isEditing: () => false, getConfig: () => candidate });
+                surface.preview = true;
+                this.renderSiteHeader(host.querySelector('.header'), candidate);
+                this.renderGrid(surface);
+                for (const section of grid.querySelectorAll('.category')) {
+                    const links = section.querySelector('.bookmarks');
+                    if (!links.textContent) {
+                        links.textContent = section.querySelector('h2').textContent + ' · 空分类';
+                        links.className = 'bookmarks preview-empty';
+                    }
+                }
+                for (const link of grid.querySelectorAll('a.bookmark')) link.title += ' · ' + link.href;
+            }
+
+            mountSitePreview(details, candidate) {
+                const frame = document.createElement('iframe');
+                frame.title = '访客首页预览';
+                frame.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+                frame.referrerPolicy = 'no-referrer';
+                const preview = document.implementation.createHTMLDocument('访客首页预览');
+                preview.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/themes.css">');
+                preview.body.innerHTML = '<div class="app"><div class="backboard"><div class="home-theme-toolbar"><div class="home-theme-switcher"><span class="home-theme-trigger"><span class="home-theme-trigger-label"></span></span></div></div><header class="header"></header><main id="grid" class="grid site-preview-grid"></main></div></div>';
+                const style = window.NavigationSchema.appearance(candidate).style;
+                preview.querySelector('.home-theme-trigger-label').textContent = window.NavigationSchema.THEMES[style].name;
+                const board = preview.querySelector('.backboard');
+                const canvas = $('#siteCanvas');
+                for (const selector of ['.search-caption', '.site-footer']) {
+                    const copy = canvas.querySelector(selector).cloneNode(true);
+                    for (const node of copy.querySelectorAll('canvas,svg,[data-glass-layer]')) node.remove();
+                    if (selector === '.search-caption') board.querySelector('.header').after(copy);
+                    else board.append(copy);
+                }
+                this.renderSitePreview(preview.documentElement, candidate);
+                if (preview.documentElement.dataset.themeStyle === 'liquid') {
+                    preview.querySelector('.search-input').id = 'searchInput';
+                    frame.addEventListener('load', async () => {
+                        const grid = frame.contentDocument?.querySelector('#grid');
+                        if (!grid) return;
+                        try {
+                            const glass = await import('/liquid-glass.js');
+                            if (grid.isConnected && frame.isConnected) glass.mountPreviewDirectory(grid);
+                        } catch { this.showToast('玻璃组件加载失败，预览使用分类目录', 'error'); }
+                    }, { once: true });
+                }
+                frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
+                details.append(frame);
+            }
+
             renderAdminPanel() {
                 $('#modalBody').innerHTML = `<div class="admin-tabs" role="tablist" aria-label="管理分区">
+                    <button type="button" class="admin-tab" role="tab" id="adminTabOverview" aria-controls="adminPanelOverview" data-panel="overview">概览</button>
                     <button type="button" class="admin-tab" role="tab" id="adminTabSite" aria-controls="adminPanelSite" data-panel="site">站点导航</button>
-                    <button type="button" class="admin-tab" role="tab" id="adminTabSync" aria-controls="adminPanelSync" data-panel="sync">用户与数据</button>
-                    <button type="button" class="admin-tab" role="tab" id="adminTabAccount" aria-controls="adminPanelAccount" data-panel="account">账户</button></div><div class="admin-panels">
+                    <button type="button" class="admin-tab" role="tab" id="adminTabSync" aria-controls="adminPanelSync" data-panel="sync">同步用户</button>
+                    <button type="button" class="admin-tab" role="tab" id="adminTabData" aria-controls="adminPanelData" data-panel="data">数据管理</button>
+                    <button type="button" class="admin-tab" role="tab" id="adminTabSettings" aria-controls="adminPanelSettings" data-panel="settings">系统设置</button>
+                    <button type="button" class="admin-tab" role="tab" id="adminTabInvites" aria-controls="adminPanelInvites" data-panel="invites">邀请码与策略</button>
+                    <button type="button" class="admin-tab" role="tab" id="adminTabAccount" aria-controls="adminPanelAccount" data-panel="account">账户安全</button></div><div class="admin-panels">
+                    <div id="siteConflict" class="section" role="alert" hidden></div>
+                    <section class="admin-panel" role="tabpanel" id="adminPanelOverview" aria-labelledby="adminTabOverview" hidden>
+                        <div class="section"><h2>概览</h2>
+                            <nav class="sync-toolbar" id="overviewLinks" aria-label="管理快捷入口">
+                                <button class="btn btn-sm" type="button" data-overview-panel="site">站点导航</button>
+                                <button class="btn btn-sm" type="button" data-overview-panel="settings">系统设置</button>
+                                <button class="btn btn-sm" type="button" data-overview-panel="sync">同步用户</button>
+                                <button class="btn btn-sm" type="button" data-overview-panel="data">数据管理</button>
+                                <button class="btn btn-sm" type="button" data-overview-panel="invites">邀请码与策略</button>
+                                <button class="btn btn-sm" type="button" data-overview-panel="account">账户安全</button>
+                            </nav>
+                            <div id="adminOverview" aria-live="polite"></div><button type="button" class="btn btn-sm" id="refreshOverview">刷新概览</button></div>
+                    </section>
                     <section class="admin-panel" role="tabpanel" id="adminPanelSite" aria-labelledby="adminTabSite">
-                        <div class="section"><div class="section-title">站点默认导航</div><p class="fav-hint">一比一复刻访客默认首页。直接拖拽分类与链接，点 ＋ 增删，编辑后点右上角「保存并发布」生效。</p>
+                        <div class="section"><div class="section-title">站点默认导航</div><button type="button" class="btn" id="siteDiscard">放弃导航修改</button><p class="fav-hint">列表中核对地址，画布中拖动排序。两种视图共用一份草稿。</p>
+                            <div class="site-tools"><div class="site-views" role="group" aria-label="编辑视图">
+                                <button class="btn" type="button" data-site-view="list">列表</button>
+                                <button class="btn" type="button" data-site-view="canvas">画布</button>
+                            </div>
+                            </div>
                             <div class="site-canvas" id="siteCanvas"><div class="backboard">
                                 <div class="home-theme-toolbar"><div class="home-theme-switcher" id="siteThemeSwitcher" role="group" aria-label="视觉主题"></div></div>
                                 <header class="header" id="siteHeader"></header>
@@ -127,7 +540,32 @@
                                 <footer class="site-footer" aria-label="页面操作" aria-hidden="true"><nav class="site-footer-links"><span class="site-footer-link">说明</span><span class="site-footer-sep">·</span><span class="site-footer-link">同步</span><span class="site-footer-sep">·</span><span class="site-footer-link">编辑</span></nav></footer>
                             </div></div>
                         </div>
-                        <div class="section"><div class="section-title">站点外观与搜索</div><p class="fav-hint">保存的是所有访客默认看到的外观和搜索引擎。</p>
+                    </section>
+                    <section class="admin-panel" role="tabpanel" id="adminPanelData" aria-labelledby="adminTabData" hidden>
+                            <div class="section site-snapshots"><h2>站点快照</h2>
+                                <p class="fav-hint">只导出已发布的站点默认值，含书签网址。请妥善保管文件。</p>
+                                <button type="button" class="btn" id="siteSnapshotExport">导出已发布快照</button>
+                                <button type="button" class="btn" id="siteSnapshotChoose">从文件恢复为草稿</button>
+                                <input type="file" accept=".json,application/json" id="siteSnapshotFile" hidden>
+                            </div>
+                            <div id="siteOriginal" hidden><p>已保留恢复前的两区原稿。</p>
+                                <button type="button" class="btn" id="siteReinstate">取回原稿</button>
+                                <button type="button" class="btn" id="siteForget">放弃原稿</button></div>
+                    </section>
+                    <section class="admin-panel" role="tabpanel" id="adminPanelSettings" aria-labelledby="adminTabSettings" hidden>
+                        <div class="section" id="behaviorPreferences" hidden>
+                            <h2 class="section-title">站点行为</h2>
+                            <div class="setting-row"><label><span>允许访客本地编辑</span><span class="toggle-switch"><input type="checkbox" id="guestEditing"><span class="toggle-slider"></span></span></label></div>
+                            <div class="setting-row"><label><span>默认显示时钟</span><span class="toggle-switch"><input type="checkbox" id="showClock"><span class="toggle-slider"></span></span></label></div>
+                            <p class="fav-hint">访客编辑开关仅控制首页编辑入口，已有数据保留。液态主题的时钟优先使用设备偏好。以下操作只保存站点行为。</p>
+                            <p class="fav-hint" role="status" id="statusBehavior"></p>
+                            <button class="btn" id="retryBehavior" hidden>重新核对</button>
+                            <button class="btn" id="saveBehavior">保存站点行为</button>
+                            <button class="btn" id="discardBehavior">放弃行为修改</button>
+                        </div>
+                        <button type="button" class="btn" id="settingsDiscard">放弃设置修改</button>
+                        <div class="section"><div class="section-title">站点外观与搜索</div><p class="fav-hint">未自定义的访客刷新后跟随站点默认。已有个人配置及来源不明的旧记录保留。保存设置不会发布导航草稿。</p>
+                            <div class="setting-row"><label><span>默认显示书签图标</span><input type="checkbox" id="siteIconsToggle"></label></div>
                             <div class="setting-row"><label><span>视觉主题</span><select id="themeStyleSelect"></select></label></div>
                             <div class="setting-row"><label><span>明暗模式</span><select id="themeModeSelect"><option value="auto">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select></label></div>
                             <div class="setting-row"><label><span>默认搜索引擎</span><select id="defaultEngineSelect"></select></label></div>
@@ -136,24 +574,76 @@
                     </section>
                     <section class="admin-panel" role="tabpanel" id="adminPanelSync" aria-labelledby="adminTabSync" hidden>
                         <div class="section"><div class="section-title">用户与数据概览</div><div class="sync-overview" id="syncOverview"><div class="sync-stat"><b>—</b><span>用户数</span></div><div class="sync-stat"><b>—</b><span>存储占用</span></div><div class="sync-stat"><b>—</b><span>活跃设备</span></div><div class="sync-stat"><b>—</b><span>服务状态</span></div></div>
-                        <div class="sync-policy-row"><label class="sync-policy-item"><span>需要邀请码</span><div class="toggle-switch"><input type="checkbox" id="syncInviteRequired"><span class="toggle-slider"></span></div></label><label class="sync-policy-item"><span>暂停新建</span><div class="toggle-switch"><input type="checkbox" id="syncCreatingPaused"><span class="toggle-slider"></span></div></label><label class="sync-policy-item"><span>总暂停</span><div class="toggle-switch"><input type="checkbox" id="syncTotalPaused"><span class="toggle-slider"></span></div></label></div><p id="syncPolicyHint" class="fav-hint"></p></div>
-                        <div class="section" id="syncInvitesSection"><div class="section-title">邀请码</div><p class="fav-hint" id="syncInviteHint">邀请码一次性使用，有效期 48 小时。</p><div class="sync-toolbar"><input id="syncInviteNote" maxlength="100" placeholder="备注" aria-label="邀请码备注"><button type="button" class="btn btn-sm" id="createSingleInviteBtn">单个生成</button><select id="syncInviteCount" aria-label="生成数量"><option value="1">1 张</option><option value="5">5 张</option><option value="10" selected>10 张</option><option value="custom">自定义</option></select><input type="number" id="syncInviteCustomCount" min="1" max="20" step="1" value="20" hidden aria-label="自定义张数"><button type="button" class="btn btn-sm btn-primary" id="createInviteBtn">批量生成</button></div><p class="sync-error" id="syncInviteError" hidden></p><div id="syncInviteBatch" hidden></div><div class="sync-toolbar"><select id="syncInviteState" aria-label="邀请码状态"><option value="all">全部</option><option value="unused">未使用</option><option value="used">已使用</option><option value="expired">已过期</option><option value="revoked">已撤销</option></select><button type="button" class="btn btn-sm" id="revokeSelectedInvites" disabled>撤销选中</button><span id="syncInviteCounts" class="sync-toolbar-note"></span></div><div class="sync-invite-list" id="syncInviteList"></div><div class="sync-pager" id="syncInvitePager" hidden></div></div>
-                        <div class="section" id="syncSpacesSection"><div class="section-title">同步空间（用户）</div><p class="fav-hint">用户以同步空间表示。管理端只展示元数据，可以编辑备注、停用、删除和重置设备，不读取空间正文或设备凭据。</p><div class="sync-toolbar"><input type="search" id="syncSpaceSearch" placeholder="搜索备注" aria-label="搜索备注"><select id="syncSpaceState" aria-label="空间状态"><option value="all">全部状态</option><option value="active">正常</option><option value="disabled">已停用</option><option value="deleted">已删除</option></select><select id="syncSpaceSort" aria-label="排序方式"><option value="updated">最近更新</option><option value="bytes">体积</option><option value="devices">设备数</option></select></div><div class="sync-toolbar"><button type="button" class="btn btn-sm" id="disableSelectedSpaces" disabled>批量停用</button><span id="syncSpacesSelection" class="sync-toolbar-note"></span><span id="syncSpacesSummary" class="sync-toolbar-note"></span></div><div class="sync-space-host" id="syncSpacesList"></div><p class="sync-scroll-hint">表格可以左右滑动查看更多列</p><div class="sync-pager" id="syncSpacesPager" hidden></div></div>
+                        </div>
+                        <div class="section" id="syncSpacesSection"><div class="section-title">同步空间（用户）</div><p class="fav-hint">用户以同步空间表示。管理端只展示元数据，可以编辑备注、停用、删除和重置设备，不读取空间正文或设备凭据。</p><div class="sync-toolbar"><input type="search" id="syncSpaceSearch" placeholder="搜索备注或 ID 前缀" aria-label="搜索备注或 ID 前缀"><select id="syncSpaceState" aria-label="空间状态"><option value="all">全部状态</option><option value="active">正常</option><option value="disabled">已停用</option><option value="deleted">已删除</option></select><select id="syncSpaceSort" aria-label="排序方式"><option value="updated">最近更新</option><option value="bytes">体积</option><option value="devices">设备数</option></select></div><div class="sync-toolbar"><button type="button" class="btn btn-sm" id="disableSelectedSpaces" disabled>批量停用</button><span id="syncSpacesSelection" class="sync-toolbar-note"></span><span id="syncSpacesSummary" class="sync-toolbar-note"></span></div><button type="button" class="btn btn-sm" id="retryFailedSpaces" hidden>重新核对失败项</button><div role="status" id="syncBulkResults"></div><div class="sync-space-host" id="syncSpacesList"></div><div class="sync-pager" id="syncSpacesPager" hidden></div></div>
                     </section>
-                    <section class="admin-panel" role="tabpanel" id="adminPanelAccount" aria-labelledby="adminTabAccount" hidden><div class="section"><div class="section-title">登录安全</div><div class="setting-row"><label><span>信任此设备</span><div class="toggle-switch"><input type="checkbox" id="trustDeviceToggle"><span class="toggle-slider"></span></div></label></div><p class="fav-hint" id="trustDeviceHint"></p></div><div class="section"><button class="btn btn-danger" id="logoutBtn" style="width:100%">退出登录</button></div></section></div>`;
+                    <section class="admin-panel" role="tabpanel" id="adminPanelInvites" aria-labelledby="adminTabInvites" hidden>
+                        <div class="section"><h2 class="section-title">全站同步策略</h2>
+                        <p class="fav-hint">暂停新建仅限制创建空间，总暂停限制全部空间的连接和读写。已有邀请码保留，单用户停用单独管理。</p>
+                        <div class="sync-policy-row"><label class="sync-policy-item"><span>需要邀请码</span><div class="toggle-switch"><input type="checkbox" id="syncInviteRequired"><span class="toggle-slider"></span></div></label><label class="sync-policy-item"><span>暂停新建</span><div class="toggle-switch"><input type="checkbox" id="syncCreatingPaused"><span class="toggle-slider"></span></div></label><label class="sync-policy-item"><span>总暂停</span><div class="toggle-switch"><input type="checkbox" id="syncTotalPaused"><span class="toggle-slider"></span></div></label></div><p id="syncPolicyHint" class="fav-hint"></p>
+                        <div class="sync-toolbar"><span role="status" id="syncPolicyStatus"></span><button class="btn btn-sm" type="button" id="retrySyncPolicy" hidden>重新读取策略</button>
+                        <button type="button" id="discardSyncPolicy" class="btn btn-sm" disabled>放弃修改</button>
+                        <button type="button" id="saveSyncPolicy" class="btn btn-sm btn-primary" disabled>保存策略</button></div></div>
+                        <div class="section" id="syncInvitesSection"><div class="section-title">邀请码</div><p class="fav-hint" id="syncInviteHint">邀请码一次性使用，有效期 48 小时。</p><div class="sync-toolbar"><input id="syncInviteNote" maxlength="100" placeholder="备注" aria-label="邀请码备注"><button type="button" class="btn btn-sm" id="createSingleInviteBtn">单个生成</button><select id="syncInviteCount" aria-label="生成数量"><option value="1">1 张</option><option value="5">5 张</option><option value="10" selected>10 张</option><option value="custom">自定义</option></select><input type="number" id="syncInviteCustomCount" min="1" max="20" step="1" value="20" hidden aria-label="自定义张数"><button type="button" class="btn btn-sm btn-primary" id="createInviteBtn">批量生成</button></div><p class="sync-error" id="syncInviteError" hidden></p><div id="syncInviteBatch" hidden></div><div class="sync-toolbar"><select id="syncInviteState" aria-label="邀请码状态"><option value="all">全部</option><option value="unused">未使用</option><option value="used">已使用</option><option value="expired">已过期</option><option value="revoked">已撤销</option></select><button type="button" class="btn btn-sm" id="revokeSelectedInvites" disabled>撤销选中</button><span id="syncInviteCounts" class="sync-toolbar-note"></span></div><div class="sync-invite-list" id="syncInviteList"></div><div class="sync-pager" id="syncInvitePager" hidden></div></div>
+                    </section>
+                    <section class="admin-panel" role="tabpanel" id="adminPanelAccount" aria-labelledby="adminTabAccount" hidden>
+                        <div class="section" id="accountPreferences" hidden>
+                            <h2 class="section-title">管理员账户</h2>
+                            <p class="fav-hint">当前名称 <bdi id="savedDisplayName"></bdi></p>
+                            <label>管理员显示名称<input class="input" id="adminDisplayName" autocomplete="off"></label>
+                            <p class="fav-hint">限 1 至 40 个字符，仅用于后台显示。登录仍使用原管理密码。</p>
+                            <p class="fav-hint" role="status" id="statusName"></p>
+                            <button class="btn" id="retryName" hidden>重新核对</button>
+                            <button class="btn" id="saveName">保存名称</button>
+                            <button class="btn" id="discardName">放弃名称修改</button>
+                        </div>
+                        <div class="section"><div class="section-title">登录安全</div><div class="setting-row"><label><span>信任此设备</span><div class="toggle-switch"><input type="checkbox" id="trustDeviceToggle"><span class="toggle-slider"></span></div></label></div><p class="fav-hint" id="trustDeviceHint"></p></div><div class="section"><button class="btn" id="changePasswordBtn">修改管理密码</button></div><div class="section"><button class="btn btn-danger" id="logoutBtn" style="width:100%">退出登录</button></div>
+                        <button type="button" class="btn btn-danger" id="logoutAllBtn" hidden>退出全部后台会话</button>
+                    </section></div>`;
+                for (const panel of ['site','settings']) {
+                    $('#' + panel + 'Discard').onclick = async () => {
+                        const epoch = this.privateEpoch, revision = this.navigationRevision;
+                        const draft = JSON.stringify(this.siteConfig);
+                        if (!await this.showUiDialog({ title: '放弃当前分区的修改？', message: '其他分区草稿保留。', danger: true, confirmText: '放弃修改' })) return;
+                        if (!this.authenticated || this.privateEpoch !== epoch || this.navigationRevision !== revision ||
+                            this.loggingOut || this.logoutUnknown || this.navigationSaving || this.configSaving ||
+                            this.pendingNavigation || this.siteConflict || JSON.stringify(this.siteConfig) !== draft) return;
+                        this.discardSiteSection(panel);
+                    };
+                }
+                for (const button of $$('[data-site-view]')) button.onclick = () => this.setSiteView(button.dataset.siteView);
+                this.setSiteView('canvas');
+                $('#siteSnapshotExport').onclick = () => this.exportSiteSnapshot();
+                $('#siteSnapshotChoose').onclick = () => $('#siteSnapshotFile').click();
+                $('#siteSnapshotFile').onchange = async event => {
+                    const file = event.target.files[0];
+                    event.target.value = '';
+                    try { await this.restoreSiteSnapshot(file); }
+                    catch (error) { if (this.authenticated) this.showToast(error instanceof SyntaxError ? '无法解析站点快照' : error.message, 'error'); }
+                };
+                $('#siteReinstate').onclick = () => this.reinstateSiteDraft();
+                $('#siteForget').onclick = () => this.reinstateSiteDraft(true);
                 this.bindAdminTabs();
                 $('#saveBtn').textContent = '保存并发布';
+                $('#overviewLinks').onclick = event => {
+                    const panel = event.target.dataset.overviewPanel;
+                    if (!panel) return;
+                    this.selectAdminTab(panel);
+                    $('.admin-tab[aria-selected="true"]')?.focus();
+                };
+                $('#refreshOverview').onclick = () => this.renderAdminOverview();
                 this.syncInvitesRendered = false;
+                this.syncBulkBusy = false;
                 this.syncSpacesRendered = false;
-                this.syncInviteBatch = null;
-                this.selectAdminTab(this.adminTab || 'site');
+                this.clearInviteDisplay();
+                this.selectAdminTab(this.adminTab || 'sync');
                 if (this.siteLoaded) this.mountSiteEditor();
                 this.renderSiteControls();
                 $('#createSingleInviteBtn').onclick = () => this.createSyncInvites(true);
                 $('#createInviteBtn').onclick = () => this.createSyncInvites();
                 $('#syncInviteList').addEventListener('click', event => { if (event.target.dataset.action === 'revoke-invite') this.revokeSyncInvite(event.target.dataset.id); if (event.target.dataset.action === 'retry-invites') { this.syncInvites = null; this.syncInvitesRendered = false; this.renderSyncInvites(); } });
                 $('#syncInviteList').addEventListener('change', event => { const id = event.target.dataset.selectInvite; if (id) this.toggleSyncInviteSelection(id, event.target.checked); });
-                $('#syncInviteBatch').addEventListener('click', event => { if (event.target.dataset.action === 'copy-invite-batch') this.copySyncInviteBatch(); if (event.target.dataset.action === 'download-invite-batch') this.downloadSyncInviteBatch(); });
+                $('#syncInviteBatch').addEventListener('click', event => { if (event.target.dataset.action === 'clear-invite-batch') this.clearInviteDisplay(); if (event.target.dataset.action === 'copy-invite-batch') this.copySyncInviteBatch(); if (event.target.dataset.action === 'download-invite-batch') this.downloadSyncInviteBatch(); });
                 $('#syncInvitePager').addEventListener('click', event => { const step = this.syncInvitesFilter.limit || SYNC_PAGE_SIZE; if (event.target.dataset.action === 'invites-prev') { this.syncInvitesFilter.offset = Math.max(0, this.syncInvitesFilter.offset - step); this.renderSyncInvites(); } if (event.target.dataset.action === 'invites-next') { this.syncInvitesFilter.offset += step; this.renderSyncInvites(); } });
                 $('#syncInviteCount').onchange = event => { $('#syncInviteCustomCount').hidden = event.target.value !== 'custom'; this.showSyncInviteError(''); };
                 $('#syncInviteState').onchange = event => { this.syncInvitesFilter.state = event.target.value; this.syncInvitesFilter.offset = 0; this.syncInviteSelected.clear(); this.renderSyncInvites(); };
@@ -166,27 +656,219 @@
                     if (action === 'reset-devices') this.resetSyncSpaceDevices(event.target.dataset.id);
                     if (action === 'retry-spaces') { this.syncSpacesRendered = false; this.renderSyncSpaces(); }
                 });
-                $('#syncInviteRequired').onchange = $('#syncCreatingPaused').onchange = $('#syncTotalPaused').onchange = () => this.saveSyncPolicy();
+                $('#syncInviteRequired').onchange = $('#syncCreatingPaused').onchange = $('#syncTotalPaused').onchange = () => this.editSyncPolicy();
+                $('#retrySyncPolicy').onclick = () => this.renderSyncSpaces();
+                $('#discardSyncPolicy').onclick = () => this.discardSyncPolicy();
+                $('#saveSyncPolicy').onclick = () => this.saveSyncPolicy();
                 $('#syncSpacesList').addEventListener('change', event => { if (event.target.id === 'syncSpacesSelectAll') this.toggleAllSyncSpaces(event.target.checked); else if (event.target.dataset.selectSpace) this.toggleSyncSpaceSelection(event.target.dataset.selectSpace, event.target.checked); });
                 $('#syncSpacesPager').addEventListener('click', event => { const step = this.syncSpacesFilter.limit || SYNC_PAGE_SIZE; if (event.target.dataset.action === 'spaces-prev') { this.syncSpacesFilter.offset = Math.max(0, this.syncSpacesFilter.offset - step); this.renderSyncSpaces(); } if (event.target.dataset.action === 'spaces-next') { this.syncSpacesFilter.offset += step; this.renderSyncSpaces(); } });
                 $('#syncInviteState').value = this.syncInvitesFilter.state; $('#syncSpaceState').value = this.syncSpacesFilter.state; $('#syncSpaceSort').value = this.syncSpacesFilter.sort; $('#syncSpaceSearch').value = this.syncSpacesFilter.q;
+                $('#retryFailedSpaces').onclick = () => this.retryFailedSpaces();
                 $('#disableSelectedSpaces').onclick = () => this.disableSelectedSyncSpaces();
-                $('#syncSpaceSearch').oninput = event => { clearTimeout(this.syncSpacesSearchTimer); const value = event.target.value.trim(); this.syncSpacesSearchTimer = setTimeout(() => { this.syncSpacesFilter.q = value; this.syncSpacesFilter.offset = 0; this.syncSpacesSelected.clear(); this.renderSyncSpaces(); }, 300); };
+                $('#syncSpaceSearch').oninput = event => { clearTimeout(this.syncSpacesSearchTimer); this.syncSpacesFilter.q = event.target.value.trim(); this.syncSpacesFilter.offset = 0; this.syncSpacesSelected.clear(); this.beginSpaceQuery(); this.syncSpacesSearchTimer = setTimeout(() => { this.renderSyncSpaces(); }, 300); };
                 $('#syncSpaceState').onchange = event => { this.syncSpacesFilter.state = event.target.value; this.syncSpacesFilter.offset = 0; this.syncSpacesSelected.clear(); this.renderSyncSpaces(); };
                 $('#syncSpaceSort').onchange = event => { this.syncSpacesFilter.sort = event.target.value; this.syncSpacesFilter.offset = 0; this.renderSyncSpaces(); };
                 this.paintSyncPolicy(); this.paintSyncSpacesBulk(); this.paintSyncInviteBatch();
                 this.syncAdminSelects();
-                $('#trustDeviceToggle').checked = this.sessionTrusted;
-                $('#trustDeviceToggle').onchange = async event => { const toggle = event.target, wanted = toggle.checked; toggle.disabled = true; const ok = await this.setDeviceTrust(wanted); toggle.disabled = false; if (ok !== wanted) { toggle.checked = !wanted; this.sessionTrusted = !wanted; } this.updateTrustDeviceHint(); };
-                this.updateTrustDeviceHint();
-                $('#logoutBtn').onclick = async () => {
-                    if (this.navigationSaving || this.configSaving) { this.showToast('正在保存，请等待结果后退出', 'error'); return; }
-                    if (this.pendingNavigation) { this.showToast('上次保存结果尚未确认，请重试保存后再退出', 'error', 8000); return; }
-                    if (!await this.closeAdmin()) return;
-                    try { const result = await API.post('/api/logout', {}); if (!result.success) throw new Error(); } catch { this.showToast('退出请求失败，请检查网络后重试', 'error'); return; }
-                    this.clearPrivateState(); this.notifyIdentityChanged(); await this.refreshLocalNavigation();
-                    if (this.adminPage) location.href = '/';
+                this.bindAccountControls();
+            }
+
+            async loadAdminPreferences() {
+                if (!this.authenticated || this.loggingOut || this.logoutUnknown) return;
+                if (this.adminPreferences) return this.adminPreferences.retry?.();
+                const state = this.adminPreferences = { changes: {} };
+                const epoch = this.privateEpoch;
+                const current = () => this.privateEpoch === epoch && this.adminPreferences === state && this.authenticated;
+                const read = () => this.boundedAdminRequest(signal => API.get('/api/admin/preferences', { signal }));
+                try {
+                    const data = await read();
+                    if (!current() || !validPreferences(data)) return;
+                    state.saved = data;
+                } catch {
+                    // 旧服务或暂时无法读取时保留原控件。
+                    return;
+                } finally {
+                    if (current() && !state.saved) this.adminPreferences = null;
+                }
+                const fields = { displayName: $('#adminDisplayName'), showClock: $('#showClock'), guestEditing: $('#guestEditing') };
+                const groups = { Name: ['displayName'], Behavior: ['showClock', 'guestEditing'] };
+                const paint = (reset = false) => {
+                    state.dirty = Object.keys(state.changes).length > 0;
+                    const display = $('#savedDisplayName');
+                    if (display) display.textContent = state.unconfirmed ? '待核对' : state.saved.displayName;
+                    $('#logoutAllBtn').hidden = state.saved.canLogoutAll !== true;
+                    for (const [key, input] of Object.entries(fields)) {
+                        input.disabled = !!state.saving || !!state.unconfirmed;
+                        if (reset) input[key === 'displayName' ? 'value' : 'checked'] = state.changes[key] ?? state.saved[key];
+                    }
+                    for (const [group, keys] of Object.entries(groups)) {
+                        const changed = keys.some(key => Object.hasOwn(state.changes, key));
+                        const disabled = !!state.saving || !!state.unconfirmed || !changed;
+                        const status = $('#status' + group);
+                        if (status) status.textContent = state.unconfirmed ? '保存结果未确认，请重新核对' : changed ? '待保存' : '已保存';
+                        const retry = $('#retry' + group);
+                        if (retry) {
+                            retry.hidden = !state.unconfirmed;
+                            retry.disabled = !!state.saving;
+                            retry.onclick = state.retry;
+                        }
+                        $('#save' + group).disabled = $('#discard' + group).disabled = disabled;
+                    }
                 };
+                const reconcile = async () => {
+                    const latest = await read().catch(() => null);
+                    if (!current() || !validPreferences(latest, state.saved)) return;
+                    state.saved = latest;
+                    for (const key of Object.keys(state.changes)) {
+                        if (state.changes[key] === latest[key]) delete state.changes[key];
+                    }
+                    state.unconfirmed = false;
+                };
+                state.retry = async () => {
+                    if (!current() || !state.unconfirmed || state.saving || this.loggingOut || this.logoutUnknown) return;
+                    state.saving = true;
+                    paint();
+                    try { await reconcile(); }
+                    finally {
+                        if (current()) { state.saving = false; paint(true); }
+                    }
+                };
+                for (const [key, input] of Object.entries(fields)) {
+                    const name = key === 'displayName';
+                    input[name ? 'oninput' : 'onchange'] = () => {
+                        if (!current() || state.saving || state.unconfirmed) return;
+                        const value = name ? input.value.trim() : input.checked;
+                        if (value === state.saved[key]) delete state.changes[key];
+                        else state.changes[key] = value;
+                        paint();
+                    };
+                }
+                for (const [group, keys] of Object.entries(groups)) {
+                    $('#discard' + group).onclick = () => {
+                        if (!current() || state.saving || state.unconfirmed) return;
+                        for (const key of keys) delete state.changes[key];
+                        paint(true);
+                    };
+                    $('#save' + group).onclick = () => this.saveAdminPreferences(state, keys, paint, reconcile);
+                }
+                paint(true);
+                $('#accountPreferences').hidden = $('#behaviorPreferences').hidden = false;
+                $('#logoutAllBtn').onclick = () => current() && this.logoutAdmin(true);
+            }
+
+            async saveAdminPreferences(state, keys, paint, reconcile) {
+                const epoch = this.privateEpoch;
+                const current = () => this.privateEpoch === epoch && this.adminPreferences === state && this.authenticated;
+                if (!current() || state.saving || state.unconfirmed || this.loggingOut || this.logoutUnknown || this.changingPassword) return;
+                const changes = Object.fromEntries(Object.entries(state.changes).filter(([key]) => keys.includes(key)));
+                if (!Object.keys(changes).length) return;
+                const revision = state.saved.revision;
+                state.saving = true;
+                paint();
+                try {
+                    const result = await this.boundedAdminRequest(signal => API.post('/api/admin/preferences', { revision, changes }, { signal }));
+                    if (!current()) return;
+                    if (!validPreferences(result, state.saved, changes)) throw new Error('保存结果未确认');
+                    state.saved = result;
+                    for (const key of keys) delete state.changes[key];
+                    this.showToast(keys.includes('displayName') ? '显示名称已保存' : '站点行为已保存，首页下次加载生效');
+                } catch (error) {
+                    if (!current()) return;
+                    if (error.status === 400) return this.showToast(error.message, 'error');
+                    state.unconfirmed = true;
+                    paint();
+                    await reconcile();
+                    if (!current()) return;
+                    if (state.unconfirmed) this.showToast('保存结果未确认，联网后请重新核对', 'error');
+                    else this.showToast('已重新读取站点设置，请核对剩余修改。');
+                } finally {
+                    if (current()) { state.saving = false; paint(true); }
+                }
+            }
+
+            bindAccountControls() {
+                $('#changePasswordBtn').onclick = () => this.changePassword();
+                $('#trustDeviceToggle').checked = this.sessionTrusted;
+                $('#trustDeviceToggle').onchange = async event => {
+                    const epoch = this.privateEpoch, toggle = event.target, wanted = toggle.checked;
+                    if (toggle.disabled || wanted === this.sessionTrusted) return;
+                    toggle.disabled = true;
+                    const ok = await this.setDeviceTrust(wanted);
+                    if (epoch !== this.privateEpoch) return;
+                    if (ok !== wanted) {
+                        toggle.checked = !wanted;
+                    }
+                    toggle.disabled = false;
+                    this.updateTrustDeviceHint();
+                };
+                this.updateTrustDeviceHint();
+                $('#logoutBtn').onclick = () => this.logoutAdmin();
+            }
+
+            setLogoutUnknown(unknown) {
+                this.logoutUnknown = unknown;
+                if (!unknown && this.logoutAllPending) {
+                    this.logoutAllPending = false;
+                    this.showToast('全部会话撤销结果未确认，本机仍处于登录状态，请重试。', 'error');
+                }
+                this.updateConfigStatus();
+                const body = $('#modalBody');
+                if (body) body.hidden = body.inert = unknown;
+            }
+
+            async logoutAdmin(all = false) {
+                if (all && this.adminPreferences?.saved?.canLogoutAll !== true) return;
+                if (this.loggingOut || this.logoutUnknown || this.changingPassword) return;
+                if (this.adminPreferences?.saving || this.policySaving || this.navigationSaving || this.configSaving) { this.showToast('正在保存，请等待结果后退出', 'error'); return; }
+                const epoch = this.privateEpoch;
+                this.loggingOut = true;
+                this.lockAccountActions(true);
+                try {
+                    const message = (this.pendingNavigation ? '上次保存结果待确认，退出后请重新登录核对。' : '') +
+                        '退出后清除未保存的管理草稿、暂存原稿和筛选选择，已保存内容保留。';
+                    const action = all ? '退出全部后台会话' : '退出登录';
+                    const scope = all ? '本机及其他设备的全部管理员会话将失效，可信设备也需重新登录。' : '';
+                    if (!await this.showUiDialog({ title: action + '？', message: scope + message, confirmText: action, danger: true })) return;
+                    if (this.privateEpoch !== epoch || !this.authenticated) return;
+                    const body = $('#modalBody');
+                    this.logoutAllPending = all;
+                    this.administratorChecking = false; // 退出确认前的探测不能裁决此次退出。
+                    if (body) body.inert = true;
+                    this.updateConfigStatus();
+                    try {
+                        const result = all
+                            ? await API.post('/api/admin/sessions/revoke-all', { confirm: true }, {signal: AbortSignal.timeout(20000)})
+                            : await API.post('/api/logout', {}, {signal: AbortSignal.timeout(20000)});
+                        if (all && (result.success !== true || !Number.isSafeInteger(result.revoked) || result.revoked < 1)) throw new Error();
+                        if (epoch !== this.privateEpoch) return;
+                        if (result.success === false) {
+                            if (body) body.inert = false;
+                            this.showToast('退出请求失败，请重试', 'error');
+                            return;
+                        }
+                        if (!result.success) throw new Error();
+                    } catch {
+                        if (epoch !== this.privateEpoch) return;
+                        const session = await API.get('/api/session', {signal: AbortSignal.timeout(20000)}).catch(() => null);
+                        if (epoch !== this.privateEpoch) return;
+                        if (session?.authenticated !== false) {
+                            this.setLogoutUnknown(session?.authenticated !== true);
+                            if (this.logoutUnknown) this.showToast(all ? '全部会话撤销结果未确认，联网后核对本机登录状态' : '退出结果待确认，联网后自动核对', 'error');
+                            else if (!all) this.showToast('仍处于登录状态，请重试退出', 'error');
+                            return;
+                        }
+                        if (all) return this.expirePrivateState();
+                    }
+                    this.clearPrivateState();
+                    this.notifyIdentityChanged();
+                    if (this.adminPage) location.href = '/';
+                } finally {
+                    if (epoch === this.privateEpoch) {
+                        this.loggingOut = false;
+                        this.lockAccountActions(false);
+                        this.updateConfigStatus();
+                    }
+                }
             }
 
             toggleSection(sectionId) {
@@ -203,11 +885,15 @@
                 if (!config) return;
                 this.renderEnginesEditor();
 
+                const icons = $('#siteIconsToggle');
+                icons.checked = config.showBookmarkIcons;
+                icons.onchange = () => { config.showBookmarkIcons = icons.checked; this.markConfigDirty(); };
                 const styleSelect = $('#themeStyleSelect');
                 if (styleSelect) {
                     this.renderThemeStyleSelect(styleSelect, config);
                     styleSelect.onchange = event => {
                         config.themeStyle = event.target.value;
+                        this.renderSiteControls();
                         this.applySitePreviewTheme();
                         this.renderSiteThemeSwitcher();
                         this.renderSiteHeader();
@@ -241,7 +927,7 @@
                 const addEngine = $('#addEngine');
                 if (addEngine) addEngine.onclick = () => {
                     config.searchEngines.push({ id: uid(), name: '新引擎', url: 'https://' });
-                    this.renderEnginesEditor();
+                    this.renderSiteControls();
                     this.renderSiteHeader();
                     this.markConfigDirty();
                 };
@@ -269,6 +955,11 @@
                     const field = e.target.dataset.field;
                     if (field) {
                         config.searchEngines[idx][field] = e.target.value;
+                        if (field === 'name') {
+                            $('#defaultEngineSelect').options[idx].text = e.target.value;
+                            this.syncAdminSelects();
+                            this.renderSiteHeader();
+                        }
                         this.markConfigDirty();
                     }
                 };
@@ -281,57 +972,43 @@
                         if (config.searchEngine === deleted.id) {
                             config.searchEngine = config.searchEngines[0].id;
                         }
-                        this.renderEnginesEditor();
+                        this.renderSiteControls();
                         this.renderSiteHeader();
                         this.markConfigDirty();
                     }
                 };
             }
 
-            sitePublishSummary(previous = this.configSnapshot ? JSON.parse(this.configSnapshot) : null, next = this.siteConfig) {
-                if (!previous || !next) return { added: 0, removed: 0, changed: 0, reordered: false, total: 0 };
-                const flatten = config => (config.categories || []).flatMap(category =>
-                    (category.bookmarks || []).map(bookmark => ({ category: category.id, ...bookmark })));
-                const oldItems = flatten(previous), newItems = flatten(next);
-                const oldById = new Map(oldItems.map(item => [item.id, item]));
-                const newById = new Map(newItems.map(item => [item.id, item]));
-                const oldCategories = new Map((previous.categories || []).map(category => [category.id, category.name]));
-                const newCategories = new Map((next.categories || []).map(category => [category.id, category.name]));
-                let added = 0, removed = 0, changed = 0;
-                for (const [id, item] of newById) {
-                    const old = oldById.get(id);
-                    if (!old) { added++; continue; }
-                    if (old.title !== item.title || old.url !== item.url || old.iconUrl !== item.iconUrl
-                        || old.category !== item.category || oldCategories.get(old.category) !== newCategories.get(item.category)) changed++;
-                }
-                for (const id of oldById.keys()) if (!newById.has(id)) removed++;
-                const order = (categories, others, otherItems) => categories
-                    .filter(cat => others.has(cat.id))
-                    .map(cat => [cat.id, cat.bookmarks.filter(item => otherItems.get(item.id)?.category === cat.id).map(item => item.id)]);
-                const reordered = JSON.stringify(order(previous.categories, newCategories, newById))
-                    !== JSON.stringify(order(next.categories, oldCategories, oldById));
-                return { added, removed, changed, reordered, total: newItems.length };
+            siteDifferences(previous, next) {
+                return differences(previous, next);
             }
 
-            async confirmSitePublish() {
+            sitePublishSummary(previous = this.configSnapshot ? JSON.parse(this.configSnapshot) : null, next = this.siteConfig) {
+                const rows = differences(previous, next);
+                const count = action => rows.filter(row => row.kind === '书签' && row.action === action).length;
+                return { added: count('新增'), removed: count('移除'), changed: count('修改'),
+                    reordered: rows.some(row => row.action === '排序'),
+                    total: next?.categories.reduce((n, c) => n + c.bookmarks.length, 0) || 0 };
+            }
+
+            async confirmSitePublish(candidate = this.siteConfig) {
                 if (!this.configDirty) return false;
-                const summary = this.sitePublishSummary();
+                const previous = this.configSnapshot ? JSON.parse(this.configSnapshot) : null;
+                const summary = this.sitePublishSummary(previous, candidate);
+                const rows = differences(previous, candidate);
+                const settings = this.adminTab === 'settings';
                 const lines = [
-                    '发布后将更新 ' + summary.total + ' 个站点默认书签。',
-                    summary.added ? '新增 ' + summary.added + ' 项' : '',
-                    summary.removed ? '移除 ' + summary.removed + ' 项' : '',
-                    summary.changed ? '修改 ' + summary.changed + ' 项' : '',
-                    summary.reordered ? '调整了分类或书签顺序' : '',
-                    '个人导航不会改变。'
-                ].filter(Boolean);
+                    summary.total + ' 个站点默认书签 · ' + rows.length + ' 项变更',
+                    ...rows.map(row => row.label),
+                    '仅更新站点默认值，已有个人导航保持不变。'
+                ];
                 if (!await this.showUiDialog({
-                    title: '发布站点导航',
-                    message: lines.join('\n'),
-                    preview: this.siteConfig,
-                    confirmText: '确认发布'
+                    title: settings ? '保存系统设置' : '发布站点导航',
+                    message: lines.join('\n'), preview: candidate, sitePreview: true,
+                    confirmText: settings ? '确认保存' : '确认发布'
                 })) return false;
                 if (!this.siteConfig || !this.configDirty) return false;
-                if (summary.total) return true;
+                if (summary.total || settings) return true;
                 return !!(await this.showUiDialog({
                     title: '确认发布空导航？',
                     message: '尚未自定义导航的访客将看不到任何默认书签。',
@@ -341,8 +1018,17 @@
 
             async save() {
                 const button = $('#saveBtn');
-                if (button.disabled) return;
-                if (!await this.confirmSitePublish()) return;
+                if (this.loggingOut || this.logoutUnknown || button.disabled || !this.sectionDirty(this.adminTab) || this.siteConflict) return;
+                const panel = this.adminTab, revision = this.navigationRevision, epoch = this.privateEpoch;
+                const candidate = this.siteCandidate(panel);
+                try { window.NavigationSchema.validate(candidate); }
+                catch (error) { this.showToast(error.message, 'error'); return; }
+                if (!await this.confirmSitePublish(candidate)) return;
+                if (this.loggingOut || this.logoutUnknown || !this.authenticated || this.privateEpoch !== epoch || !this.siteLoaded || this.adminTab !== panel ||
+                    revision !== this.navigationRevision || JSON.stringify(candidate) !== JSON.stringify(this.siteCandidate(panel))) {
+                    this.showToast('草稿或站点版本已变化，请重新预览', 'error');
+                    return;
+                }
                 this.configSaving = true;
                 button.disabled = true;
                 $('#modalBody').inert = true;
@@ -356,46 +1042,78 @@
                 };
                 try {
                     const res = await this.saveSiteNavigation({ signal });
+                    if (epoch !== this.privateEpoch) return;
                     if (res.success) {
                         this.renderSiteEditor();
                         this.updateConfigStatus('已发布', 'success');
-                        this.showToast('站点导航已保存并发布');
+                        this.showToast(panel === 'settings' ? '系统设置已保存' : '站点导航已保存并发布');
                     } else {
-                        reportFailure(res.error || '保存失败，请重试');
+                        reportFailure(this.siteConflict ? '站点版本已变化，请核对远端变更，当前草稿已保留' : res.error || '保存失败，请重试');
                     }
                 } catch (e) {
+                    if (epoch !== this.privateEpoch) return;
                     const aborted = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
                     const locked = e && (e.code === 'busy' || e.code === 'restore_halted');
                     reportFailure(aborted ? '保存超时，请检查连接后重试'
                         : locked ? '正在执行另一项管理操作，请稍后重试'
                             : '保存失败，请检查连接后重试');
                 } finally {
+                    if (epoch !== this.privateEpoch) return;
                     this.configSaving = false;
                     $('#modalBody').inert = false;
-                    button.disabled = false;
-                    button.textContent = '保存并发布';
+                    this.paintSiteConflict();
+                    const status = $('#configSaveStatus');
+                    this.updateConfigStatus(status?.textContent, status?.dataset.state);
+                }
+            }
+
+            lockAccountActions(locked) {
+                for (const id of ['#changePasswordBtn', '#logoutBtn', '#logoutAllBtn']) {
+                    const button = $(id);
+                    if (button) button.disabled = locked;
                 }
             }
 
             async changePassword() {
+                if (this.adminPreferences?.saving || this.loggingOut || this.logoutUnknown || this.changingPassword) return;
+                const epoch = this.privateEpoch;
+                this.changingPassword = true;
+                this.lockAccountActions(true);
+                try {
+                    await this.runPasswordChange();
+                } finally {
+                    if (epoch === this.privateEpoch) {
+                        this.changingPassword = false;
+                        this.lockAccountActions(false);
+                    }
+                }
+            }
+
+            async runPasswordChange() {
+                const epoch = this.privateEpoch;
                 if (!this.authenticated && !this.passwordChangeRequired) { await this.notice('请先进入管理模式'); return; }
                 // 必须填当前密码：服务端只凭会话不放行改密码，
                 // 这是为了防止拿到会话的人直接改掉密码完成接管。
                 const values = await this.showUiDialog({
+                    message: passwordRule + '。改密后全部设备（含本机和可信设备）须重新登录。页面将刷新并清除站点导航、系统设置、同步策略、显示名称和站点行为的未保存草稿，以及暂存原稿和邀请码明文。',
                     title: this.passwordChangeRequired ? '密码强度不足，请修改密码；取消将退出' : '修改管理密码',
                     fields: [
                         { label: '当前密码', type: 'password' },
                         { label: '新密码', type: 'password' },
                         { label: '再次输入新密码', type: 'password' }
                     ],
-                    validate: ([cur, newPwd, repeated]) =>
-                        !cur ? '请输入当前密码'
-                            : !(newPwd.length >= 12 && new TextEncoder().encode(newPwd).length <= 72 && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9\s]/].filter(re => re.test(newPwd)).length >= 3) ? '密码至少12个字符，包含大写、小写、数字、符号中至少三类，且不超过72字节'
-                            : newPwd !== repeated ? '两次输入不一致' : ''
+                    validate: ([cur, newPwd, repeated]) => {
+                        if (!cur) return '请输入当前密码';
+                        if (!strongPassword(newPwd)) return passwordRule;
+                        if (cur === newPwd) return '请更换为不同的新密码';
+                        return newPwd !== repeated ? '两次输入不一致' : '';
+                    }
                 });
+                if (epoch !== this.privateEpoch) return;
                 if (!values) {
                     if (this.passwordChangeRequired) {
                         await API.post('/api/logout', {});
+                        if (epoch !== this.privateEpoch) return;
                         this.passwordChangeRequired = false;
                     }
                     return;
@@ -403,14 +1121,21 @@
                 const currentPwd = values.values[0];
                 const newPwd = values.values[1];
 
-                const res = await API.post('/api/change-password', {
-                    currentPassword: currentPwd,
-                    newPassword: newPwd
-                });
+                let res;
+                try {
+                    res = await API.post('/api/change-password', {
+                        currentPassword: currentPwd,
+                        newPassword: newPwd
+                    });
+                } catch (error) {
+                    if (epoch === this.privateEpoch) this.showToast(error.message || '修改失败', 'error');
+                    return;
+                }
+                if (epoch !== this.privateEpoch) return;
                 if (res.success) {
                     this.passwordChangeRequired = false;
                     this.clearPrivateState();
-                    try { localStorage.setItem('pabu-auth-reset', String(Date.now())); } catch {}
+                    this.notifyIdentityChanged();
                     location.reload();
                 } else {
                     this.showToast(res.error || '修改失败', 'error');

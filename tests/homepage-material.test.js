@@ -731,7 +731,7 @@ function mountGridEdit(editLayout = true) {
     // 于是测试读起来像「代码没生效」，其实是桩自己丢了监听。
     // ⚠️ listeners 建在 vm 沙箱**内**，挂到宿主对象上再回读是拿不到的
     // （跨上下文属性不可见），所以由方法体自己 return 出来。
-    const grid = { querySelectorAll: () => [] };
+    const grid = { querySelectorAll: () => [], contains: node => !!node };
     const surface = { host: grid, getConfig: () => config, isEditing: () => editLayout, changed: () => {} };
     const mount = vm.runInNewContext(`(function (grid, surface) {
         const $ = () => grid;
@@ -764,7 +764,7 @@ function mountGridEdit(editLayout = true) {
         bookmark: (cat, bm) => node('bookmark', { cat: String(cat), bm: String(bm) },
             { '.category': { dataset: { cat: String(cat) } } }),
         dragstart: target => fire('dragstart', { target, dataTransfer }),
-        dragover: target => fire('dragover', { target, dataTransfer }),
+        dragover: target => fire('dragover', { target, preventDefault(){}, dataTransfer }),
         drop: target => fire('drop', { target, preventDefault() {}, dataTransfer })
     };
 }
@@ -956,8 +956,11 @@ function mountTouchDrag({ editLayout = true, hit: initialHit } = {}) {
         moveBookmark: (fc, fb, tc, tb) => calls.push(['bm', fc, fb, tc, tb]),
         renderGrid() {}, markConfigDirty() {}
     };
-    const surface = { host: grid, getConfig: () => config, isEditing: () => editLayout, changed: () => {} };
-
+    const surface = { host: grid, getConfig: () => config, isEditing: () => app.editLayout, changed: () => {} };
+    app.homeSurface = surface;
+    app.syncEditLayoutUI = () => {};
+    grid.contains = node => grid.nodes.includes(node);
+    grid.replaceChildren = () => {};
     const mount = vm.runInNewContext(`(function (deps) {
         const $ = () => deps.grid;
         const $$ = (sel, root) => (root || deps.grid).querySelectorAll(sel);
@@ -997,7 +1000,12 @@ function mountTouchDrag({ editLayout = true, hit: initialHit } = {}) {
     });
 
     return {
-        calls, config, grid, timers, gridListeners,
+        calls, config, grid, timers, gridListeners, app,
+        exit: () => vm.runInNewContext(`(function(){${methodBody(appSource,'exitEditLayout')}})`,{$:()=>grid}).call(app),
+        repaint: () => vm.runInNewContext(`(function(surface){${methodBody(appSource,'renderGrid')}})`,{
+            document:{createDocumentFragment:()=>({appendChild(){}})},html:()=>({dataset:{}}),$:()=>({appendChild(){}})
+        }).call({...app,esc:String,createBookmark(){}},surface),
+        lost: (target,pointerId=1) => fireWindow('lostpointercapture',evt({type:'lostpointercapture',target,pointerId})),
         sections: dom.sections,
         setHit: node => { hit = node; },
         // 推进定时器：只触发到期的
@@ -1016,7 +1024,7 @@ function mountTouchDrag({ editLayout = true, hit: initialHit } = {}) {
             x => x.fn(evt({ ...opts, target }))),
         move: (opts = {}) => fireWindow('pointermove', evt(opts)),
         up: (opts = {}) => fireWindow('pointerup', evt(opts)),
-        cancel: (opts = {}) => fireWindow('pointercancel', evt(opts))
+        cancel: (opts = {}) => fireWindow('pointercancel', evt({...opts,type:'pointercancel'}))
     };
 }
 
@@ -1460,3 +1468,242 @@ test('引擎行的事件委托锚点与模板标记同源', () => {
     assert.ok(!fn.includes("closest('fieldset')"), '旧的 fieldset 锚点不得残留');
     assert.ok(fn.includes('.local-engine-item:last-child input'), '新增后聚焦新行用的是同一类名');
 });
+
+test('H05 桌面插入指示区分卡前、末尾、空分类与间隙',()=>{
+    const g=mountGridEdit(),target=g.bookmark(0,1),end=g.category(0),empty=g.category(1);
+    g.press(false);g.dragstart(g.bookmark(0,0));
+    for(const [node,edge] of [[target,'before'],[end,'end'],[empty,'end']]){
+        g.dragover(node);
+        assert.equal(node.dataset.insert,edge);
+        g.dragover({closest:()=>null});
+        assert.equal(node.dataset.insert,undefined);
+    }
+    g.dragover(empty);g.drop(empty);
+    assert.equal(empty.dataset.insert,undefined);
+    assert.ok(stylesCss.includes('[data-insert="before"]'));
+});
+test('H05 分类向下插入目标之后',()=>{
+    const g=mountGridEdit(),target=g.category(1);
+    g.press(true);g.dragstart(g.header(0));g.dragover(target);
+    assert.equal(target.dataset.insert,'after');
+    g.drop(target);
+    assert.equal(target.dataset.insert,undefined);
+});
+test('H05 系统取消已命中目标的手势仅清理',()=>{
+    const t=mountTouchDrag();
+    t.down(t.sections[0].card);t.advance(400);t.setHit(t.sections[1].cards);t.move();t.cancel();
+    assert.deepEqual(t.calls,[]);
+    assert.equal(t.sections[1].section.dataset.insert,undefined);
+});
+test('H05 长按超过一秒松手仍抑制关联点击',()=>{
+    const t=mountTouchDrag(),target=t.sections[0].card;
+    t.down(target);t.advance(400);t.advance(1000);t.up();
+    let blocked=0;
+    for(const entry of t.gridListeners.click||[])entry.fn({target,stopPropagation(){},preventDefault(){blocked++}});
+    assert.equal(blocked,1);
+});
+test('H05 触摸插入指示跟随目标和离开',()=>{
+    const t=mountTouchDrag(),target=t.sections[1];
+    t.down(t.sections[0].card);t.advance(400);
+    t.setHit(target.card);t.move();
+    assert.equal(target.card.dataset.insert,'before');
+    t.setHit(target.cards);t.move();
+    assert.equal(target.card.dataset.insert,undefined);
+    assert.equal(target.section.dataset.insert,'end');
+    t.setHit(null);t.move();
+    assert.equal(target.section.dataset.insert,undefined);
+    t.up();assert.deepEqual(t.calls,[]);
+});
+
+test('H05 触摸移到空分类的添加卡按末尾落位',()=>{
+    const t=mountTouchDrag(),dest=t.sections[1];
+    dest.card.classes.add('bookmark-add');
+    delete dest.card.dataset.bm;
+    t.down(t.sections[0].card);t.advance(400);
+    t.setHit(dest.card);t.move();
+    assert.equal(dest.section.dataset.insert,'end');
+    t.up();
+    assert.deepEqual(t.calls,[['bm',0,0,1,0]]);
+});
+
+for(const stage of ['hold','active','move']){
+    test('H60 双指拖动只接受原指针 '+stage,()=>{
+        const t=mountTouchDrag(),a=t.sections[0].card,b=t.sections[1].card,captures=[];
+        for(const node of [a,b]){
+            node.setPointerCapture=id=>captures.push(id);
+            node.releasePointerCapture=id=>captures.push(-id);
+        }
+        t.down(a);
+        t.setHit(b);
+        if(stage==='active'){t.advance(400);t.move();}
+        if(stage!=='move')t.down(b,{pointerId:2,isPrimary:false});
+        if(stage==='move')t.move({pointerId:2,clientX:200});
+        t.advance(400);
+        t.cancel({pointerId:2});
+        t.move();t.up();t.up({pointerId:2});
+        assert.deepEqual(t.calls,[['bm',0,0,1,0]]);
+        assert.deepEqual(captures,[1,-1]);
+        for(const node of [a,b]){
+            assert.equal(node.dataset.insert,undefined);
+            assert.ok(!node.classes.has('is-arming')&&!node.classes.has('is-dragging'));
+        }
+    });
+}
+
+for(const kind of ['card','header']) for(const reason of ['exit','repaint','lost','swap','detach','hold']){
+    test('H73-02 旧指针结束 '+kind+' '+reason,()=>{
+        const t=mountTouchDrag(), node=t.sections[0][kind], captures=[];
+        node.setPointerCapture=id=>captures.push(id);
+        node.releasePointerCapture=id=>captures.push(-id);
+        t.down(node);
+        t.setHit(t.sections[1].cards);
+        if(reason==='hold'){
+            t.exit();
+            t.advance(400);
+        }else{
+            t.advance(400);
+            t.move();
+            assert.ok(t.sections[1].section.dataset.insert);
+            if(reason==='exit')t.exit();
+            if(reason==='lost')t.lost(node);
+            if(reason==='detach')t.grid.nodes=t.grid.nodes.filter(n=>n!==node);
+            if(reason==='swap'||reason==='repaint'){
+                (kind==='card'?t.config.categories[0].bookmarks:t.config.categories).reverse();
+                if(reason==='repaint')t.repaint();
+            }
+        }
+        const before=structuredClone(t.config);
+        const released=captures.slice();
+        t.up();
+        assert.deepEqual(t.calls,[]);
+        assert.deepEqual(t.config,before);
+        if(!['swap','detach'].includes(reason))assert.deepEqual(released,reason==='hold'?[]:[1,-1]);
+        assert.deepEqual(captures,reason==='hold'?[]:[1,-1]);
+        for(const n of [node,...t.grid.nodes]){
+            assert.equal(n.dataset.insert,undefined);
+            for(const cls of ['is-arming','is-dragging','drop-target'])assert.equal(n.hasClass(cls),false);
+        }
+        if(reason==='swap'||reason==='repaint')(kind==='card'?t.config.categories[0].bookmarks:t.config.categories).reverse();
+        if(reason==='detach')t.grid.nodes.push(node);
+        t.app.editLayout=true;
+        t.down(node);t.advance(400);t.move();t.up();
+        assert.deepEqual(t.calls,kind==='card'?[['bm',0,0,1,0]]:[['cat',0,1]]);
+    });
+}
+
+function nativeDragPage() {
+    let dom=makeDom(), saves=0;
+    const listeners={}, moves=[];
+    const grid={
+        addEventListener(type,fn){(listeners[type] ||= []).push(fn);},
+        querySelectorAll:s=>dom.grid.querySelectorAll(s),
+        contains:node=>dom.grid.nodes.includes(node),
+        replaceChildren(){dom=makeDom();}
+    };
+    const document={
+        readyState:'loading',addEventListener(){},querySelector:()=>grid,
+        createDocumentFragment:()=>({appendChild(){}}),
+        createElement:()=>({content:{firstChild:{dataset:{},querySelector:()=>({appendChild(){}})}}})
+    };
+    const window={addEventListener(){}};
+    vm.runInNewContext(appSource.replace('    let app;', '    window.App=App; let app;'),{window,document});
+    const app=Object.assign(Object.create(window.App.prototype),{
+        editLayout:true,syncEditLayoutUI(){},createBookmark(){},
+        config:{categories:['A','B','C'].map(name=>({name,bookmarks:[{title:name+'1'},{title:name+'2'}]}))}
+    });
+    for (const method of ['moveBookmark','moveCategory']) {
+        const move=app[method].bind(app);
+        app[method]=(...args)=>{moves.push(method);move(...args);};
+    }
+    app.homeSurface=app.gridSurface({host:grid,getConfig:()=>app.config,isEditing:()=>app.editLayout,changed:()=>saves++});
+    app.bindGridEdit();
+    const dataTransfer={setData(){}};
+    const fire=(type,target)=>{
+        target.focus=()=>{};
+        for(const fn of listeners[type]) fn({target,button:0,pointerType:'mouse',dataTransfer,preventDefault(){}});
+    };
+    return {app,moves,saves:()=>saves,dom:()=>dom,fire};
+}
+
+for(const kind of ['card','header']) for(const change of ['换位','换配置','删除','重绘','退出重入','移除节点']){
+    for(const hover of [false,true]) test('H73-02-A 桌面 '+kind+' '+change+' 再次悬停='+hover,()=>{
+        const {app,moves,saves,dom,fire}=nativeDragPage();
+        const start=()=>{
+            const node=dom().sections[0][kind];
+            fire('pointerdown',node);
+            fire('dragstart',node);
+            fire('dragover',dom().sections[1].section);
+            assert.ok(dom().sections[1].section.dataset.insert);
+            return node;
+        };
+        const original=dom(), node=start();
+        const items=kind==='card'?app.config.categories[0].bookmarks:app.config.categories;
+        if(change==='换位') items.reverse();
+        if(change==='换配置') app.config=structuredClone(app.config);
+        if(change==='删除') items.shift();
+        if(change==='重绘') app.renderGrid();
+        if(change==='退出重入'){app.exitEditLayout();app.editLayout=true;}
+        if(change==='移除节点') original.grid.nodes=original.grid.nodes.filter(n=>n!==node);
+        const before=structuredClone(app.config);
+        if(hover){
+            fire('dragover',dom().sections[1].section);
+            assert.equal(dom().sections[1].section.dataset.insert,undefined);
+        }
+        fire('drop',dom().sections[1].section);
+        assert.deepEqual(moves,[]);
+        assert.equal(saves(),0);
+        assert.deepEqual(app.config,before);
+        for(const n of [node,...original.grid.nodes,...dom().grid.nodes]){
+            assert.equal(n.dataset.insert,undefined);
+            assert.ok(!n.hasClass('is-dragging')&&!n.hasClass('drop-target'));
+        }
+        app.renderGrid();
+        const item=kind==='card'?app.config.categories[0].bookmarks[0]:app.config.categories[0];
+        start();
+        fire('drop',dom().sections[1].section);
+        assert.deepEqual(moves,[kind==='card'?'moveBookmark':'moveCategory']);
+        assert.equal(saves(),1);
+        assert.equal(kind==='card'?app.config.categories[1].bookmarks.at(-1):app.config.categories[1],item);
+    });
+}
+
+for(const kind of ['card','header']) for(const phase of ['宿主丢失','子节点丢失','激活前转交','激活后转交','其他指针']){
+    test('H73-02-B 长按捕获 '+kind+' '+phase,()=>{
+        const t=mountTouchDrag(), node=t.sections[0][kind], child=node.children[0];
+        const cancel=phase.endsWith('丢失');
+        const moves=kind==='card'?[['bm',0,0,1,0]]:[['cat',0,1]];
+        const captures=[];
+        let owner;
+        node.hasPointerCapture=id=>owner===node && id===1;
+        node.setPointerCapture=id=>{captures.push(id);owner=node;};
+        node.releasePointerCapture=id=>{captures.push(-id);owner=null;};
+        owner=phase==='宿主丢失'?node:child;
+        t.down(owner);
+        t.setHit(t.sections[1].cards);
+        t.advance(399);
+        if(cancel){
+            const old=owner;
+            owner=null;
+            t.lost(old);
+        }
+        if(phase==='激活前转交'){owner=node;t.lost(child);}
+        if(phase==='其他指针')t.lost(child,2);
+        assert.equal(t.pendingTimers(),cancel?0:1);
+        assert.equal(node.hasClass('is-arming'),!cancel);
+        t.advance(1);
+        if(phase==='激活后转交')t.lost(child);
+        assert.equal(node.hasClass('is-arming'),false);
+        assert.deepEqual(captures,cancel?[]:[1]);
+        t.move();t.up();
+        assert.deepEqual(t.calls,cancel?[]:moves);
+        assert.deepEqual(captures,cancel?[]:[1,-1]);
+        for(const n of t.grid.nodes){
+            assert.equal(n.dataset.insert,undefined);
+            assert.ok(!n.hasClass('is-dragging')&&!n.hasClass('drop-target'));
+        }
+        t.calls.length=0;
+        t.down(node);t.advance(400);t.move();t.up();
+        assert.deepEqual(t.calls,moves);
+        assert.deepEqual(captures.slice(-2),[1,-1]);
+    });
+}

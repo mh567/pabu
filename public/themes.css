@@ -614,7 +614,7 @@
     & .liquid-clock { text-align: center; margin-bottom: 28px; color: white; text-shadow: 0 2px 16px #091d4866; }
     & .liquid-clock time { display: block; font-size: clamp(56px,9vh,82px); line-height: 1.14; font-weight: 500; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
     & .liquid-clock span { display: block; margin-top: 6px; font-size: 15px; letter-spacing: .06em; }
-    & :is(.liquid-brand,.site-footer-link,.home-theme-trigger,.home-theme-trigger-label,.search-input,.search-engine,.engine-name,.search-mode,.caption-action,.liquid-category,.bookmark,.bookmark-title,.liquid-directory-tools) { color: #fff; }
+    & .app :is(.liquid-brand,.site-footer-link,.home-theme-trigger,.home-theme-trigger-label,.search-input,.search-engine,.engine-name,.search-mode,.caption-action,.liquid-category,.bookmark,.bookmark-title,.liquid-directory-tools) { color: #fff; }
     & :is(.home-theme-trigger,.search,.caption-action,.liquid-rail,.liquid-category) {
         background: var(--mist); border: var(--edge); backdrop-filter: blur(22px) saturate(145%);
         box-shadow: inset 0 1px #ffffff24, 0 6px 20px #020a2017;
@@ -632,7 +632,7 @@
     & .engine-option { justify-content: flex-start; text-align: left; overflow-wrap: anywhere; color: white; min-height: 44px; padding: 0 12px; border-radius: 15px; font-size: 14px; }
     & .engine-option:is(.active,:hover) { background: #ffffff20; color: white; }
     & .engine-option.active::after { content: '✓'; display: block; margin-left: auto; color: #bde4ff; }
-    & .liquid-directory-tools { flex-direction: column; margin: clamp(24px,5vh,54px) 0 20px; gap: 6px; }
+    & .liquid-directory-tools { flex-direction: column; margin: clamp(24px,5vh,54px) 0 20px; }
     & .liquid-rail {
         display: flex; gap: 3px; padding: 4px; max-width: 100%; position: relative;
         border-radius: 32px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
@@ -649,6 +649,7 @@
     & .liquid-rail button[aria-pressed=true] { background: #f5faffef; color: #142341; font-weight: 600; }
     & .liquid-directory-tools span[role=status]:empty { display: none; }
     & #grid { border-bottom: none; }
+    & #grid.site-preview-grid .category-title { color: #fff; text-shadow: 0 1px 4px #091229; }
     & #grid .category { border-color: #ffffff30; }
     & #grid.liquid-tiles { display: grid; grid-template-columns: repeat(min(6,var(--visible-links)),minmax(0,1fr)); gap: 22px 8px; width: min(100%,840px,calc(var(--visible-links) * 140px)); margin: auto; }
     & .liquid-tiles :is(.category,.bookmarks):not([hidden]) { display: contents; }
@@ -677,4 +678,30 @@
         & .caption-action { padding-inline: 8px; }
     }
     @media (prefers-reduced-transparency: reduce) { --mist: #243653; }
+}
+
+.site-preview-grid .bookmarks:empty::before { content: "空分类"; color: inherit; font-size: 14px; }
+:root[data-pabu-scene] .site-preview-grid .bookmarks:empty::before { color: #fff; }
+
+.site-preview-grid .bookmarks.preview-empty { overflow-wrap: anywhere; min-width: 0; font-size: 14px; }
+:root[data-pabu-scene] #grid.site-preview-grid .bookmarks.preview-empty:not([hidden]) {
+    display: block;
+    grid-column: 1 / -1;
+    color: #fff;
+}
+
+/* home controls */
+:root[data-theme-style="liquid"] .liquid-find {
+    width: min(100%, 20rem); min-height: 44px; padding: 0 16px; border-radius: 24px;
+    border: 1px solid #ffffff55; background: #11203799; color: white; font-size: 16px;
+}
+:root[data-theme-style="liquid"] .liquid-find::placeholder { color: #e3ebfa; }
+:root[data-theme-style="liquid"] .liquid-category::before { content: attr(data-count); font-size: 13px; }
+:root[data-theme-style="liquid"] .liquid-directory-tools { gap: 8px; }
+
+@media (max-width: 768px) {
+    :root #engineBtn { flex: 0 0 108px; width: 108px; height: 44px; padding-inline: 4px; gap: 2px; }
+    :root #engineBtn .engine-name { max-width: none; min-width: 0; line-height: 1.3; font-size: 12px; }
+    :root #engineBtn .engine-arrow { flex: none; width: 10px; }
+    :root #searchInput { min-width: 0; }
 }

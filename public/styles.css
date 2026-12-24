@@ -1077,6 +1077,9 @@ img.bookmark-icon {
 
 .help-content {
     position: relative;
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -2087,7 +2090,9 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 .section-toggle-label { color: var(--text-muted); font-size: 12px; }
 .section-header:hover .section-toggle-label { color: var(--accent); }
 .section-header:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.help-close { width: auto; min-width: 42px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass); color: var(--text-secondary); font-size: 12px; }
+.help-content summary { min-height: 44px; line-height: 44px; cursor: pointer; }
+.help-content [role="status"] { overflow-wrap: anywhere; position: sticky; top: 0; padding: 8px 54px 8px 8px; background: var(--bg-card); z-index: 1; }
+.help-close { position: sticky; float: right; top: 0; right: 0; z-index: 2; width: auto; height: 44px; min-width: 44px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass); color: var(--text-secondary); font-size: 12px; }
 .help-close:hover { border-color: var(--focus); background: var(--bg-hover); color: var(--text); }
 .help-close:active { background: var(--control-pressed-top); box-shadow: var(--press-shadow); }
 .help-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -2101,6 +2106,14 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 .category-header { margin-bottom: 10px; padding-bottom: 7px; border-bottom: 0; background: linear-gradient(90deg,transparent 0%,rgba(var(--divider-rgb),.08) 18%,rgba(var(--divider-rgb),.18) 50%,rgba(var(--divider-rgb),.08) 82%,transparent 100%) center bottom / 100% 1px no-repeat; }
 .category-title { color: var(--text-secondary); font-size: 11px; font-weight: 600; letter-spacing: .07em; }
 .bookmarks { grid-template-columns: repeat(auto-fill,96px); gap: 8px; }
+/* 桌面常规正文每行 42px，行距 8px。编辑、预览、图标及液态目录沿用完整布局。 */
+@media screen and (min-width: 1024px) {
+    :root:is([data-theme-style="classic"],[data-theme-style="prism"]) #grid:not(.is-editing) .bookmarks.text-grid {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto var(--text-grid-height);
+        overflow-clip-margin: 12px;
+    }
+}
 .bookmark,.bookmark-text-only { --glow-x: 50%; --glow-y: 0%; position: relative; display: grid; place-items: center; min-height: 42px; padding: 6px 8px; overflow: hidden; border: 1px solid var(--bookmark-border); border-radius: 7px; background: var(--bookmark-face); box-shadow: var(--bookmark-idle-shadow); transition: transform var(--bookmark-motion) cubic-bezier(.2,.8,.25,1),border-color var(--bookmark-motion),box-shadow var(--bookmark-motion),background var(--bookmark-motion); }
 .bookmark::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; }
 /* 顶边微弱受光边缘：左右各内缩 12px */
@@ -2174,7 +2187,15 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 .caption-action:active { transform: translateY(1px); }
 .caption-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .search-caption kbd { padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--glass); font: inherit; }
-@media (max-width: 600px) { .app { padding: 25px 12px 48px; } .header { margin-bottom: 0; } .search-caption { flex-wrap: wrap; margin: 10px 0 22px; } .search-caption kbd { display: none; } .caption-action { min-height: 36px; padding: 6px 12px; font-size: 12px; } .bookmarks { grid-template-columns: repeat(auto-fill,96px); gap: 8px; } .bookmark,.bookmark-text-only { min-height: 44px; padding: 6px 8px; } /* 底栏在窄屏就是手指在点：相邻两条入口必须各自撑到 44px 触控下限。 */ .site-footer-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; } .toast { bottom: calc(28px + env(safe-area-inset-bottom)); max-width: calc(100% - 24px); } .paste-result { padding: 15px 14px 13px; margin-top: 12px; } .paste-qr img { width: 132px; height: 132px; } }
+@media (max-width: 600px) { .app { padding: 25px 12px 48px; } .header { margin-bottom: 0; } .search-caption { flex-wrap: wrap; margin: 10px 0 22px; } .search-caption kbd { display: none; } .caption-action { min-height: 36px; padding: 6px 12px; font-size: 12px; } .bookmarks { grid-template-columns: repeat(auto-fill,96px); gap: 8px; }
+/* 桌面常规正文每行 42px，行距 8px。编辑、预览、图标及液态目录沿用完整布局。 */
+@media screen and (min-width: 1024px) {
+    :root:is([data-theme-style="classic"],[data-theme-style="prism"]) #grid:not(.is-editing) .bookmarks.text-grid {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto var(--text-grid-height);
+        overflow-clip-margin: 12px;
+    }
+} .bookmark,.bookmark-text-only { min-height: 44px; padding: 6px 8px; } /* 底栏在窄屏就是手指在点：相邻两条入口必须各自撑到 44px 触控下限。 */ .site-footer-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; } .toast { bottom: calc(28px + env(safe-area-inset-bottom)); max-width: calc(100% - 24px); } .paste-result { padding: 15px 14px 13px; margin-top: 12px; } .paste-qr img { width: 132px; height: 132px; } }
 /* 三列铺满可用宽度：原先的 max-width:304px 在 390px 宽的机型上右侧留出大片空白，
    且使上一条 ≤600px 规则里的 auto-fill 96px 变成死代码（同为 ≤480px 且同特异性，后者在后）。 */
 @media (max-width: 480px) { .bookmarks { max-width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } }
@@ -2267,6 +2288,7 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
     -webkit-touch-callout: none;
 }
 .grid.is-editing .category-header {
+    flex-wrap: wrap;
     cursor: grab;
     -webkit-user-select: none;
     user-select: none;
@@ -2290,6 +2312,9 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 /* 分类落点提示：与 .category.is-dragging 配对（拖到谁头上谁就压暗）。
    这条规则此前不存在——分类拖拽整个不可用，也就没人写过它。 */
 .grid.is-editing .category.drop-target { opacity: .55; }
+.grid.is-editing .bookmark[data-insert="before"] { box-shadow: inset 4px 0 currentColor; }
+.grid.is-editing .category[data-insert="before"] { box-shadow: inset 0 4px currentColor; }
+.grid.is-editing .category:is([data-insert="after"],[data-insert="end"]) { box-shadow: inset 0 -4px currentColor; }
 
 /* 书签删除按钮：压在卡右上角，常态隐藏，编辑态悬停才显形。
    不写 hidden 属性，交给 .grid.is-editing + :hover 控制。 */
@@ -2475,4 +2500,66 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 }
 @media (prefers-reduced-motion: reduce) {
     .home-theme-trigger,.home-theme-trigger svg { transition: none; }
+}
+
+/* 首页与独立链接共用收发面板，取件正文留在原上下文。 */
+.share-shell {
+    position: fixed; inset: 0; z-index: 980; display: grid; place-items: center;
+    padding: 12px; background: rgba(5,14,30,.48); color: #f6f9ff;
+    font: 14px/1.55 system-ui,sans-serif; color-scheme: dark;
+}
+.share-shell.standalone { background: radial-gradient(ellipse at top left,#375673,#14213a 72%); }
+.share-desk {
+    width: min(564px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto;
+    box-sizing: border-box; padding: clamp(16px,4vw,22px); border-radius: 24px;
+    border: 1px solid #ffffff42; background: linear-gradient(145deg,#263e5cef,#101f37f5);
+    box-shadow: inset 0 1px #ffffff25,0 24px 72px #04112c55; backdrop-filter: blur(22px);
+}
+.share-desk [hidden] { display: none !important; }
+.share-desk :is(header,nav,form) { display:flex; align-items:center; gap:8px; }
+.share-desk header { justify-content:space-between; font-size:18px; }
+.share-desk nav { margin:14px 0 18px; padding:4px; border-radius:16px; background:#030d203b; }
+.share-desk :is(input,textarea,button) {
+    min-width:0; box-sizing:border-box; border:1px solid #ffffff2b; border-radius:12px;
+    padding:10px 14px; min-height:44px; background:#ffffff12; color:inherit; font:14px/1.4 system-ui;
+}
+.share-desk button { cursor:pointer; }
+.share-desk button:hover { background:#ffffff26; }
+.share-desk :focus-visible { outline:2px solid #93dbff; outline-offset:1px; }
+.share-desk nav button { flex:1; border:0; background:transparent; }
+.share-desk :is(button[aria-pressed=true],button[data-send],button[data-file],form button) { background:#ceebff; color:#132944; }
+.share-desk form input { flex:1; font-size:16px; }
+.share-desk textarea { display:block; width:100%; resize:vertical; margin-bottom:12px; font-size:16px; }
+.share-desk :is(p,[data-output]) { margin:12px 0; overflow-wrap:anywhere; }
+.share-desk iframe { width:100%; border:0; height:min(360px,50dvh); max-height:65dvh; display:block; }
+.share-desk .paste-result { color:var(--text); overflow-wrap:anywhere; }
+.share-desk .paste-close { padding:0; width:44px; min-height:44px; }
+.share-desk .paste-label { padding-inline:36px; min-height:32px; }
+.share-desk .paste-secret-note { margin-bottom:12px; }
+.share-desk [data-output] .container,html.receipt-frame body .container {
+    --text:#f6f9ff; --text-secondary:#c9d9ed; --text-muted:#c9d9ed; --accent:#acd9ff;
+    --input-top:#182b43; --input-bottom:#0d213a; --control-top:#34506f; --control-bottom:#243e60;
+    padding:4px; border:none; box-shadow:none; background:transparent; color:var(--text); max-width:100%; filter:none;
+}
+.share-desk [data-output] .content,html.receipt-frame .content { max-height:350px; overflow-wrap:anywhere; }
+.share-desk [data-output] .pin-form,html.receipt-frame .pin-form { flex-wrap:wrap; }
+@media (prefers-reduced-motion:no-preference) {
+    .share-desk { animation:share-in 160ms ease-out; }
+    @keyframes share-in { from { opacity:0; } to { opacity:1; } }
+}
+@supports not (backdrop-filter:blur(1px)) { .share-desk { background:#172942; } }
+html.receipt-frame body { display:block; background:#172942; padding:6px; min-height:0; }
+html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:none; }
+@media (prefers-reduced-transparency:reduce) { .share-desk { backdrop-filter:none; background:#172942; } }
+
+/* home touch */
+.ui-dialog-field select { width: 100%; min-height: 44px; padding-inline: 10px; }
+.grid.is-editing .category-action:disabled { opacity: .45; cursor: default; }
+.grid.is-editing .bookmark:focus-within .bookmark-del { display: inline-flex; }
+@media (pointer: coarse), (max-width: 600px) {
+    .grid.is-editing .category-action { min-width: 44px; min-height: 44px; }
+    .grid.is-editing .category-header .category-title { flex: 1 0 100%; }
+    .grid.is-editing .bookmark-del { display: inline-flex; justify-content: center; align-items: center; width: 44px; height: 44px; top: 0; right: 0; }
+    .grid.is-editing .bookmark[data-bm] { min-height: 48px; padding-right: 46px; }
+    .local-engine-actions .btn { min-width: 44px; min-height: 44px; }
 }

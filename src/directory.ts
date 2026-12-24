@@ -1,8 +1,10 @@
 // 只维护显示状态。分类与链接节点继续归原编辑器和图标加载器管理。
-export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElement) => () => void) {
+export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElement) => () => void, preview = false) {
+    const document = grid.ownerDocument;
     const tools = document.createElement('div');
     tools.className = 'liquid-directory-tools';
     tools.innerHTML = `
+        <input class="liquid-find" type="search" placeholder="查找分类" aria-label="查找分类" hidden>
         <nav class="liquid-rail" aria-label="书签分类"></nav>
         <div class="liquid-options">
             <button type="button" class="liquid-layout"></button>
@@ -13,6 +15,27 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
     grid.before(tools);
     const search = document.querySelector<HTMLTextAreaElement>('#searchInput')!;
     const rail = tools.querySelector('nav')!;
+    const finder = tools.querySelector<HTMLInputElement>('.liquid-find')!;
+    function findGroups() {
+        const term = finder.value.trim().toLowerCase();
+        for (const button of rail.querySelectorAll('button')) {
+            button.hidden = !!term && !button.textContent?.toLowerCase().includes(term);
+        }
+    }
+    finder.oninput = findGroups;
+    finder.onkeydown = event => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            finder.value = '';
+            findGroups();
+        } else if (event.key === 'Enter') {
+            event.preventDefault();
+            const first = [...rail.querySelectorAll('button')].find(button => !button.hidden);
+            first?.click();
+            first?.focus();
+        }
+    };
     const layout = tools.querySelector<HTMLButtonElement>('.liquid-layout')!;
     const fold = tools.querySelector<HTMLButtonElement>('.liquid-fold')!;
     const scene = tools.querySelector<HTMLButtonElement>('.liquid-scene')!;
@@ -29,13 +52,18 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         clock.querySelector('span')!.textContent = now.toLocaleDateString('zh-CN', {month:'long', day:'numeric', weekday:'long'});
     }
     tick();
-    const timer = window.setInterval(tick, 10000);
+    const timer = preview ? 0 : window.setInterval(tick, 10000);
     function setting(key: string, value?: boolean) {
+        if (preview) return value ?? false;
+        const fallback = key === 'hideClock' && document.documentElement.dataset.showClock === 'false';
         try {
-            if (value === undefined) return localStorage.getItem('pabu.view.' + key) === '1';
+            if (value === undefined) {
+                const stored = localStorage.getItem('pabu.view.' + key);
+                return stored === '1' || (stored !== '0' && fallback);
+            }
             localStorage.setItem('pabu.view.' + key, value ? '1' : '0');
         } catch { /* 禁用存储时仅本次页面有效 */ }
-        return value === true;
+        return value ?? fallback;
     }
     let directory = setting('directory'), lake = setting('lake'), hideClock = setting('hideClock');
     let selected = '', collapsed = new Set<string>();
@@ -51,7 +79,7 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
     clockToggle.onclick = () => { hideClock = setting('hideClock', !hideClock); appearance(); };
     layout.onclick = () => { directory = setting('directory', !directory); filter(); };
     fold.onclick = () => {
-        collapsed = collapsed.size ? new Set() : new Set(groups.map(group => group.id));
+        collapsed = groups.every(group => collapsed.has(group.id)) ? new Set() : new Set(groups.map(group => group.id));
         filter();
     };
     function tab(name: string, id: string) {
@@ -61,6 +89,8 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         button.dataset.group = id;
         button.onclick = () => {
             selected = id;
+            finder.value = '';
+            findGroups();
             if (query()) {
                 search.value = '';
                 search.dispatchEvent(new Event('input', {bubbles:true}));
@@ -113,6 +143,8 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
                 button.disabled = !!q || !items.length;
                 button.setAttribute('aria-expanded', String(!links.hidden));
                 button.title = name + ' · ' + count + ' 个链接';
+                button.dataset.count = String(count);
+                button.setAttribute('aria-label', button.title);
                 return section.hidden ? 0 : count;
             },
             dispose() {
@@ -125,7 +157,7 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
     }
     function query() {
         const text = search.value.trim();
-        return search.closest('.paste-mode') || /^[>》]|^\d{5,6}$/.test(text) ? '' : text.toLowerCase();
+        return search.dataset.searchMode === 'share' ? '' : text.toLowerCase();
     }
     function filter() {
         if (tools.hidden) return;
@@ -135,7 +167,8 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         grid.style.setProperty('--visible-links', String(Math.max(1, count)));
         layout.textContent = directory ? '切换网格' : '分类目录';
         fold.hidden = !directory || !!q;
-        fold.textContent = collapsed.size ? '展开全部' : '折叠全部';
+        fold.disabled = !groups.length;
+        fold.textContent = groups.length && groups.every(group => collapsed.has(group.id)) ? '展开全部' : '折叠全部';
         status.textContent = !count ? (q ? '没有匹配的书签，回车搜索网页' : '暂无书签，编辑时可以添加') : q ? '全部分类 · ' + count + ' 个匹配' : '';
         for (const button of rail.querySelectorAll('button')) {
             const active = button.dataset.group === (q ? '' : selected);
@@ -159,23 +192,22 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         if (tools.hidden) return;
         tab('全部', '');
         groups = [...grid.querySelectorAll<HTMLElement>('.category')].map(category);
+        finder.hidden = preview || groups.length <= 8;
+        if (finder.hidden) finder.value = '';
+        findGroups();
         if (!groups.some(group => group.id === selected)) selected = '';
         filter();
         disposeLayer = attachLayer(rail);
     }
+    if (preview) { refresh(); return () => {}; }
     search.addEventListener('input', filter, {signal: events.signal});
     search.addEventListener('pabu-search-change', filter, {signal: events.signal});
     document.addEventListener('keydown', event => {
-        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || tools.hidden ||
+        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || tools.hidden ||
             document.querySelector(':popover-open, #modal:not([hidden]), .ui-dialog-overlay, .help-overlay, .fav-overlay')) return;
         if (event.key === 'Escape' && event.target === search && query() && !document.querySelector('#engineDropdown:not([hidden])')) {
             search.value = '';
             search.dispatchEvent(new Event('input', {bubbles:true}));
-        }
-        if (event.key === '/' && !(event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) {
-            event.preventDefault();
-            search.focus();
-            search.select();
         }
     }, {signal: events.signal});
     const changes = new MutationObserver(refresh);
