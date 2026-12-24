@@ -1,0 +1,6 @@
+Pabu design prototype. Local demonstration only.
+Wallpapers (Unsplash):
+https://images.unsplash.com/photo-1519681393784-d120267933ba
+https://images.unsplash.com/photo-1470770841072-f978cf4d019e
+Brand marks: https://simpleicons.org/ (Simple Icons v13; trademarks belong to their respective owners).
+Liquid Glass UI: https://github.com/bilalgursen/liquid-glass (see LICENSE.txt).

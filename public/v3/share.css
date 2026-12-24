@@ -1,0 +1,20 @@
+.share-shell.standalone { background:linear-gradient(#061125bb,#08162bdc),url(/v3/night.jpg) center/cover fixed; }
+.share-shell .share-desk {
+    width:min(688px,94vw); padding:clamp(20px,4vw,36px); color:#f4f8ff;
+    background:linear-gradient(135deg,#d8ecff29,#081a3682); border:1px solid #e5f4ff44;
+    border-radius:25px; box-shadow:0 24px 80px #0005,inset 0 1px #fff5; backdrop-filter:blur(24px);
+    font:15px/1.6 system-ui;
+}
+.share-desk > header strong { font-size:26px; }
+.share-shell .share-desk > nav { margin-top:32px; background:#08182d99; padding:5px; border-radius:25px; }
+.share-shell .share-desk :is(nav,header) button {
+    border:1px solid #deedff44; background:#ffffff12; border-radius:23px; padding:10px 16px; min-height:44px; color:inherit;
+}
+.share-shell .share-desk nav button[aria-pressed=true] { background:#dceeff35; }
+.share-shell .share-desk > [data-panel] > textarea,
+.share-shell .share-desk > [data-panel] > form > input {
+    padding:12px; color:white; background:#07172bbd; border:1px solid #d8eaff44; border-radius:12px; font:inherit;
+}
+.share-shell .share-desk :is([data-send],[data-file]) {
+    width:100%; padding:13px; border:0; border-radius:13px; background:linear-gradient(#c9e7ff,#92caff); color:#10284a; font-weight:700;
+}

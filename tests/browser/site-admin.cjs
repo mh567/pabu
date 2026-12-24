@@ -31,7 +31,7 @@ async function setup(t) {
     await page.waitForFunction(() => !app.localPending && !app.editLayout);
     const personal = await page.evaluate(async () => (await app.localStore.read()).config);
     assert.ok(personal.categories.some(c => c.name === '个人导航样本'));
-    await page.goto(app.base + '/admin');
+    await page.goto(app.base + '/v3/admin/');
     await page.locator('.ui-dialog input[type="password"]').fill('StrongPass123!');
     await page.locator('.ui-dialog button[type="submit"]').click();
     await sitePanel(page);
@@ -49,7 +49,7 @@ test('browser: remote site update preserves another administrator draft', async 
     const { context, page } = await setup(t);
     const other = await context.newPage();
     other.setDefaultTimeout(12000);
-    await other.goto(new URL('/admin', page.url()).href);
+    await other.goto(new URL('/v3/admin/', page.url()).href);
     await sitePanel(other);
 
     await addSiteCategory(page, '远端分类');

@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v96');
+            assert.equal((await res.json()).cache,'pabu-v101');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -651,4 +651,36 @@ test('PAB37P3 静态玻璃保留目录和原表单，构建不挂载动态折射
     assert.equal(/webgl2|WebGL2RenderingContext|liquid-submit/.test(bundle),false);
     assert.match(index,/<button[^>]*type="submit"[^>]*class="search-btn"/);
     assert.match(read('themes.css'),/backdrop-filter: blur/);
+});
+
+test('双版本引擎菜单只在新版提供临时选择和管理入口',()=>{
+    for(const classic of [true,false]){
+        const {app,document}=home();
+        app.classic=classic;
+        document.querySelector('#engineBtn').removeAttribute=()=>{};
+        app.renderEngines();
+        const markup=document.querySelector('#engineDropdown').innerHTML;
+        assert.equal(markup.includes('role="option"'),classic);
+        assert.equal(markup.includes('role="switch"'),!classic);
+        assert.equal(markup.includes('data-manage-engines'),!classic);
+    }
+});
+
+test('新版分类调整进入保存候选和离页保护，旧版仍以已落盘分类为准',()=>{
+    for (const v3 of [false,true]) {
+        const {app}=home();
+        app.v3=v3;
+        app.editLayout=true;
+        app.localSettingsDraft=structuredClone(app.config);
+        const key=app.localDraftKey();
+        assert.equal(app.localSettingsChanged(),false);
+        app.localSettingsDraft.categories[0].bookmarks.reverse();
+        assert.equal(app.localSettingsChanged(),v3);
+        assert.equal(app.localDraftKey()!==key,v3);
+        const candidate=app.localNavigationCandidate();
+        assert.equal(candidate.categories[0].bookmarks[0].id,v3?'onec':'onea');
+        assert.equal(app.config.categories[0].bookmarks[0].id,'onea');
+        app.localSettingsDraft=null;
+        assert.equal(app.localNavigationCandidate().categories[0].bookmarks[0].id,'onea');
+    }
 });

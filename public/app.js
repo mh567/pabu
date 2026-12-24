@@ -26,6 +26,7 @@
     let glassModule;
     function syncGlassControls() {
         if (window.__pabuBasicHome) return;
+        if (document.documentElement?.dataset?.edition === 'v3') return;
         if (!glassModule && document.documentElement.dataset.themeStyle !== 'liquid') return;
         glassModule ??= homeVersion ? import('/liquid-glass.js' + homeVersion) : import('/liquid-glass.js');
         glassModule.then(module => module.updateGlass()).catch(error => {
@@ -280,8 +281,10 @@
 
     class App {
         constructor() {
-            this.adminPage = location.pathname === '/admin' || location.pathname === '/admin/';
-            try { this.temporaryEngineMode = !this.adminPage && localStorage.getItem('pabu.engine.once') === '1'; } catch {}
+            this.v3 = document.documentElement?.dataset?.edition === 'v3';
+            this.classic = document.documentElement?.dataset?.edition === 'classic';
+            this.adminPage = location.pathname === '/admin' || location.pathname === '/admin/' || /^\/v3\/admin\/?$/.test(location.pathname);
+            try { this.temporaryEngineMode = !this.classic && !this.adminPage && localStorage.getItem('pabu.engine.once') === '1'; } catch {}
             this.config = null;
             this.authenticated = false;
             // 当前会话是否被信任（可信=30 天，否则 24 小时）
@@ -407,12 +410,14 @@
             this._gridEditing = false;
             // 同一帧内多次纵向重排请求合并成一个（见 requestWidgetStack）。
             // 与 _gridEditing 同理显式初始化，不靠 undefined 的隐式比较。
-            // 首页网格的编辑表面，配置来自用户本机导航；每次变更都自动落本机。
+            // 旧首页即时保存。新版编辑期内分类与设置共用本机草稿。
             this.homeSurface = this.gridSurface({
-                getConfig: () => this.config,
+                getConfig: () => this.v3 && this.editLayout && this.localSettingsDraft || this.config,
                 isEditing: () => this.editLayout,
                 host: $('#grid'),
-                changed: this.saveLocalNavigation.bind(this)
+                changed: () => {
+                    if (!this.v3 || !this.editLayout) return this.saveLocalNavigation();
+                }
             });
             if (typeof this.initBookmarkIcons === 'function') this.initBookmarkIcons();
             this.init();
@@ -566,7 +571,7 @@
 
         async cancelEditSession() {
             if (this.localSettingsSaving) return;
-            if (this.localSettingsChanged() && !await this.confirmAction('放弃尚未保存的导航设置？已保存的分类与链接调整会保留。', '取消设置')) return;
+            if (this.localSettingsChanged() && !await this.confirmAction(this.v3 ? '放弃尚未保存的分类、书签和设置？' : '放弃尚未保存的导航设置？已保存的分类与链接调整会保留。', '取消设置')) return;
             this.localSettingsDraft = null;
             this.setLocalStatus(this.localError || '仅保存在本机', !!this.localError);
             this.exitEditLayout();
@@ -756,8 +761,12 @@
             return task;
         }
 
+        localDraftFields() {
+            return this.v3 ? [...LOCAL_SETTINGS_FIELDS, 'categories'] : LOCAL_SETTINGS_FIELDS;
+        }
+
         localDraftKey() {
-            return JSON.stringify([this.editLayout, ...LOCAL_SETTINGS_FIELDS.map(key => this.localSettingsDraft?.[key])]);
+            return JSON.stringify([this.editLayout, ...this.localDraftFields().map(key => this.localSettingsDraft?.[key])]);
         }
 
         async refreshLocalNavigation(adopt = false, draft = this.localDraftKey()) {
@@ -916,7 +925,7 @@
         localNavigationCandidate() {
             const candidate = window.NavigationSchema.publicConfig(structuredClone(this.config));
             if (this.localSettingsDraft) {
-                for (const key of LOCAL_SETTINGS_FIELDS) candidate[key] = structuredClone(this.localSettingsDraft[key]);
+                for (const key of this.localDraftFields()) candidate[key] = structuredClone(this.localSettingsDraft[key]);
                 for (const engine of candidate.searchEngines) {
                     if (engine.url.endsWith('{q}')) engine.url = engine.url.slice(0, -3);
                 }
@@ -4393,7 +4402,7 @@
         }
 
         localSettingsChanged() {
-            return !!this.localSettingsDraft && LOCAL_SETTINGS_FIELDS.some(key => JSON.stringify(this.localSettingsDraft[key]) !== JSON.stringify(this.config[key]));
+            return !!this.localSettingsDraft && this.localDraftFields().some(key => JSON.stringify(this.localSettingsDraft[key]) !== JSON.stringify(this.config[key]));
         }
 
         setLocalSettingsVisible(visible) {
@@ -4706,6 +4715,10 @@
                 } else {
                     $('#loader').remove();
                     $('#app').hidden = false;
+                    if (this.v3 && !window.__pabuBasicHome) {
+                        import('/v3/home.js').then(module => module.mount(this))
+                            .catch(() => this.showToast('新版组件加载失败，已保留基础入口', 'error'));
+                    }
                 }
                 requestAnimationFrame(() => {
                     if (this.adminPage) this.openAdminPage();
@@ -4770,11 +4783,11 @@
             const disabled = this.editLayout || this.themeStyleSaving;
             host.setAttribute('aria-busy', String(!!this.themeStyleSaving));
             this.renderThemeDropdown(host, {
-                style: window.NavigationSchema.appearance(this.config).style,
+                style: this.classic && this.config.themeStyle === 'liquid' ? 'prism' : window.NavigationSchema.appearance(this.config).style,
                 disabled,
                 disabledTitle: '请先完成当前编辑或保存',
                 optionAttr: 'data-home-theme',
-                onSelect: id => this.setThemeStyle(id)
+                onSelect: id => this.classic && id === 'liquid' ? location.assign('/v3/') : this.setThemeStyle(id)
             });
             // 这里不再重量模块区顶端：主题入口在宽屏是绝对定位，在窄屏是常规流的
             // 一行，而窄屏模块区本就回到文档流、不参与定位，两种情况都不会挪动
@@ -4920,13 +4933,14 @@
 
         applyTheme() {
             if (this.adminPage) {
-                document.documentElement.dataset.themeStyle = 'liquid';
+                document.documentElement.dataset.themeStyle = this.classic ? 'classic' : 'liquid';
                 document.documentElement.dataset.theme = 'light';
                 syncGlassControls();
                 return;
             }
             const appearance = window.NavigationSchema.appearance({ ...this.config, theme: this.resolveTheme(),
-                themeStyle: window.__pabuBasicHome ? 'classic' : this.config.themeStyle });
+                themeStyle: window.__pabuBasicHome ? 'classic' : this.v3 ? 'liquid' :
+                    this.classic && this.config.themeStyle === 'liquid' ? 'prism' : this.config.themeStyle });
             const theme = appearance.mode;
             const root = document.documentElement;
             root.dataset.themeStyle = appearance.style;
@@ -4975,6 +4989,12 @@
             button.title = current.name + (temporary ? ' · 仅下次网页搜索' : ' · 切换搜索引擎');
             button.setAttribute('aria-label', '选择搜索引擎，当前为' + button.title);
             const dropdown = $('#engineDropdown');
+            if (this.classic) {
+                dropdown.innerHTML = this.config.searchEngines.map((e, i) =>
+                    `<button type="button" role="option" aria-selected="${e.id === this.config.searchEngine}" class="engine-option${e.id === this.config.searchEngine ? ' active' : ''}" style="--option-index:${i}" data-id="${this.esc(e.id)}">${this.esc(e.name)}</button>`
+                ).join('');
+                return;
+            }
             dropdown.setAttribute('role', 'group');
             button.removeAttribute('aria-haspopup');
             dropdown.innerHTML = this.config.searchEngines.map((e, i) =>
@@ -5164,7 +5184,7 @@
                 });
                 $('#modalBackdrop').onclick = () => $('#cancelBtn').click();
                 $('#cancelBtn').onclick = async () => {
-                    if ((await this.closeAdmin()) && this.adminPage) location.href = '/';
+                    if ((await this.closeAdmin()) && this.adminPage) location.href = this.v3 ? '/v3/' : '/';
                 };
                 $('#saveBtn').onclick = () => this.save();
                 $('#modal .modal-content').addEventListener('keydown', event => {
@@ -5257,7 +5277,7 @@
             $('#layoutBtn').onclick = () => this.toggleEditLayout();
             this.syncFooterEntries();
             document.addEventListener('keydown', event => {
-                if (event.key !== 'Escape' || !this.editLayout || $('.ui-dialog-overlay')) return;
+                if (event.key !== 'Escape' || !this.editLayout || $('#v3Home')?.shadowRoot?.querySelector('dialog[open]') || $('.ui-dialog-overlay')) return;
                 event.preventDefault(); this.cancelEditSession();
             });
             window.addEventListener('resize', () => this.closeLocalSelects());
@@ -5266,12 +5286,13 @@
                 event.stopPropagation();
                 const rect = engineBtn.getBoundingClientRect();
                 const wrapperRect = dropdown.parentElement.getBoundingClientRect();
-                const width = Math.min(window.innerWidth <= 560 ? 172 : 184, window.innerWidth - 24);
+                const width = Math.min(this.classic ? rect.width : window.innerWidth <= 560 ? 172 : 184, window.innerWidth - 24);
                 dropdown.style.width = `${width}px`;
                 dropdown.style.left = `${rect.left - wrapperRect.left}px`;
                 dropdown.hidden = !dropdown.hidden;
                 engineBtn.setAttribute('aria-expanded', String(!dropdown.hidden));
                 if (!dropdown.hidden) {
+                    if (this.classic) return dropdown.querySelector('.engine-option.active')?.focus();
                     const below = window.innerHeight - rect.bottom - 20;
                     const above = rect.top - 20;
                     const upward = below < 300 && above > below;
@@ -5330,6 +5351,7 @@
                 if (!event.target.closest('.search-wrapper')) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); }
             };
             document.onkeydown = event => {
+                if (event.target.id === 'v3Home') return;
                 if (event.key === '/' && !event.defaultPrevented && !event.isComposing &&
                     !event.ctrlKey && !event.metaKey && !event.altKey && !this.editLayout && !this.pasteMode &&
                     !event.target.closest('input, textarea, select, [contenteditable]') &&
@@ -5342,7 +5364,7 @@
                 if (event.key !== 'Escape' || event.defaultPrevented) return;
                 if (!dropdown.hidden) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); engineBtn.focus(); }
                 else if (!$('#modal').hidden) {
-                    this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = '/'; });
+                    this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = this.v3 ? '/v3/' : '/'; });
                 }
                 else if (this.pasteMode) this.exitPasteMode();
                 else {
@@ -6177,7 +6199,7 @@
             this.siteConfig = this.siteSurface = this.originalSiteDraft = this.siteConflict = null;
             this.configDirty = this.configSaving = this.navigationSaving = false;
             this.navigationRevision = this.configSnapshot = this.pendingNavigation = null;
-            this.adminTab = 'sync';
+            this.adminTab = this.classic ? 'site' : 'sync';
             this.adminReturnFocus = null;
             try { sessionStorage.removeItem('pabu-pending-site'); } catch {}
         }
@@ -6203,7 +6225,7 @@
                 const login = await this.showUiDialog({ loginSignal, title: '登录已失效', message: warning + '未发布草稿已清除，请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
                 if (loginSignal.aborted || epoch !== this.privateEpoch || this.authenticated) return;
                 if (login) await this.openAdmin();
-                else location.href = '/';
+                else location.href = this.v3 ? '/v3/' : '/';
             } else this.showToast(warning || '管理员登录已失效', 'error');
         }
 
@@ -6393,7 +6415,8 @@
             if (!this.siteConfig) return;
             const appearance = window.NavigationSchema.appearance(this.adminTab === 'settings' ? this.siteConfig : this.siteCanvasConfig());
             const root = document.documentElement;
-            root.dataset.themeStyle = appearance.style;
+            if (this.v3) return;
+            root.dataset.themeStyle = this.classic && appearance.style === 'liquid' ? 'prism' : appearance.style;
             if (appearance.mode === 'auto') root.removeAttribute('data-theme');
             else root.setAttribute('data-theme', appearance.mode);
             syncGlassControls();
@@ -6675,14 +6698,14 @@
             if (view) {
                 state?.discard?.();
                 output.replaceChildren();
-                if (this.shareOnly) history.replaceState(null, '', '/share.html');
+                if (this.shareOnly) history.replaceState(null, '', this.v3 ? '/v3/share/' : '/share.html');
             }
             $('form', root).reset();
             if (!close) return this.openShareWorkspace('receive');
             this.invalidatePasteRequest();
             if (this.shareOnly) {
                 $('textarea', root).value = '';
-                return location.assign('/');
+                return location.assign(this.v3 ? '/v3/' : '/');
             }
             root.remove();
             this.pickupAttempt = null;
@@ -7472,7 +7495,7 @@
                 $('#loader')?.remove();
                 const failedEpoch = this.privateEpoch;
                 await this.notice('无法进入管理后台：' + (error.message || '未知错误'));
-                if (failedEpoch === this.privateEpoch) location.href = '/';
+                if (failedEpoch === this.privateEpoch) location.href = this.v3 ? '/v3/' : '/';
             } finally {
                 if (this.adminOpening === attempt) this.adminOpening = null;
             }
@@ -7710,10 +7733,11 @@
             return;
         }
         app = Object.create(App.prototype);
+        app.v3 = /^\/v3\/share\/?$/.test(location.pathname);
         app.shareOnly = true;
         window.app = app;
         document.body.append(html('<div id="toast" class="toast" role="status" hidden></div>'));
-        app.openShareWorkspace('receive', null, $('.container'));
+        app.openShareWorkspace(app.v3 ? 'text' : 'receive', null, $('.container'));
         window.addEventListener('beforeunload', event => {
             if (app.transferActive || app.hasPasteDraft()) {
                 event.preventDefault();

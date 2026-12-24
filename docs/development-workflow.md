@@ -14,15 +14,17 @@
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
 
+新版首页组件变更后执行 `node scripts/build-v3.mjs`，原型样式和壁纸位于 `public/v3`。当前开发缓存代号为 101，回退与恢复演练使用 101-safe、101-compat 和 102。
+
 ### B09 回退演练
 
 在含有 7064d2a 完整 Git 对象的构建环境中，先生成开发清单并完成验证，再于同一隔离父目录生成三套副本。以下为本轮隔离演练命令。54、54-safe、54-compat、55 及本地候选 56、56-safe、56-compat、57 已使用。PAB37 本地去重批次使用 61、61-safe、61-compat、62。单载荷批次使用 66、66-safe、66-compat、67。上一轮使用 71、71-safe、71-compat、72。73 至 85 留给模拟和诊断。前次使用 86、86-safe、86-compat、87。88 至 90 用于模拟。本轮布局初测使用 91，92 至 95 保留给演练。布局修复使用 96，回退和恢复演练预留 96-safe、96-compat、97。生成器写入前拒绝小于 66 的根路径代号。后续构建须替换目录和代号。
 
 ```sh
 mkdir tmp/pabu-shell
-node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 96
-node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 96
-node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 97
+node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 101
+node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 101
+node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 102
 ```
 
 脚本在父目录创建 .pabu-v 开头的独占登记文件，已登记或构建中断的代号均需更换。跨构建机或跨目录仍需核对实际发布台账。归档每套目录外的 SHA-256 文件清单，逐项校验并确认兼容包与正常包的 app.js 和 local-navigation.js 一致。仅打包公开静态目录。保留历史只读包与本地数据库，禁止恢复旧写入器或强制刷新已有页面。演练覆盖离线中断、两级回退及恢复。真实工作线程切换和旧标签写入仍需授权隔离页验证。

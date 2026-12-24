@@ -117,8 +117,8 @@ async function connect(p, inviteCode) {
 
 /** 打开用户与数据，返回同时包含邀请码与策略分区的管理面板。 */
 async function adminPanel(p) {
-    if (!new URL(p.url()).pathname.startsWith('/admin')) {
-        await p.goto('/admin');
+    if (!new URL(p.url()).pathname.startsWith('/v3/admin/')) {
+        await p.goto('/v3/admin/');
     }
     await p.waitForFunction(() => document.querySelector('.ui-dialog input[type="password"]')?.getClientRects().length ||
         document.querySelector('#modal:not([hidden]) #adminTabSync')?.getClientRects().length);

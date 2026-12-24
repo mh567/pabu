@@ -93,9 +93,9 @@
                         await this.notice(message, title, loginSignal);
                         if (this.adminPage && loginCurrent()) return this.openAdmin();
                     };
-                    const values = await this.showUiDialog({ loginSignal, title: '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
+                    const values = await this.showUiDialog({ loginSignal, title: this.v3 ? '管理后台登录' : '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
                     if (!loginCurrent()) return;
-                    if (!values?.values[0]) { if (this.adminPage) location.href = '/'; return; }
+                    if (!values?.values[0]) { if (this.adminPage) location.href = this.v3 ? '/v3/' : '/'; return; }
                     const unconfirmed = () => retryLogin('登录结果未确认，请检查网络后重新输入密码。', '登录未完成');
                     let response;
                     try {
@@ -127,7 +127,7 @@
                     if (passwordChangeRequired) {
                         this.passwordChangeRequired = true;
                         await this.changePassword();
-                        if (epoch === this.privateEpoch && this.adminPage && !this.authenticated) location.href = '/';
+                        if (epoch === this.privateEpoch && this.adminPage && !this.authenticated) location.href = this.v3 ? '/v3/' : '/';
                         return;
                     }
                     this.privateEpoch = (this.privateEpoch || 0) + 1;
@@ -159,7 +159,7 @@
                 if (epoch !== this.privateEpoch) return;
                 this.renderAdminPanel();
                 if (this.adminPage) {
-                    $('#adminTitle').textContent = 'Pabu 管理后台';
+                    if (!this.v3) $('#adminTitle').textContent = 'Pabu 管理后台';
                     $('#cancelBtn').textContent = '返回首页';
                 }
                 $('#modal').hidden = false;
@@ -317,6 +317,43 @@
                 return true;
             }
 
+            arrangeAdminTabs() {
+                const list = $('.admin-tabs');
+                if (this.classic) {
+                    $('#adminTabSync').textContent = '用户与数据';
+                    $('#adminTabAccount').textContent = '账户';
+                    // 附加功能仍使用原分区及独立保存流程，避免混合两份草稿。
+                    const extras = document.createElement('nav');
+                    extras.className = 'admin-extras';
+                    extras.setAttribute('aria-label', '更多管理操作');
+                    for (const id of ['Settings', 'Data', 'Invites', 'Overview']) {
+                        const button = $('#adminTab' + id);
+                        button.className = 'btn btn-sm';
+                        button.removeAttribute('role');
+                        button.onclick = () => this.selectAdminTab(button.dataset.panel);
+                        extras.append(button);
+                    }
+                    $('.admin-panels').prepend(extras);
+                } else if (this.v3) {
+                    const rail = document.createElement('aside');
+                    rail.className = 'pa-rail';
+                    rail.innerHTML = `<button type="button" class="pa-wordmark"><b><svg width="27" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" stroke-width="4.6" stroke-linecap="round"/></svg></b><span>Pabu<small>管理控制台</small></span></button><div class="pa-caption">工作区</div>`;
+                    rail.querySelector('button').onclick = () => this.selectAdminTab('overview');
+                    list.before(rail);
+                    rail.append(list);
+                    list.classList.add('pa-nav');
+                    $('.admin-panels').classList.add('pa-main');
+                    $('#modalBody').classList.add('pa-admin');
+                    for (const [i, tab] of $$('.admin-tab').entries()) {
+                        const icon = document.createElement('i');
+                        icon.setAttribute('aria-hidden', 'true');
+                        icon.dataset.symbol = ['◫','⌘','⇄','▤','⚙','⌗','◇'][i];
+                        tab.prepend(icon);
+                    }
+                    $('#syncOverview').classList.add('pa-stats');
+                }
+            }
+
             bindAdminTabs() {
                 const tabs = $$('.admin-tab');
                 if (!tabs.length) return;
@@ -351,8 +388,16 @@
                 if (this.siteSurface && panel === 'site') this.renderSiteEditor();
                 this.updateConfigStatus();
                 this.paintSiteConflict();
+                const parent = this.classic && ({ settings: 'site', data: 'site', invites: 'sync', overview: 'sync' })[panel];
+                if (this.classic) for (const extra of $$('.admin-extras button')) {
+                    extra.setAttribute('aria-pressed', String(extra.dataset.panel === panel));
+                }
                 for (const tab of $$('.admin-tab')) {
-                    const active = tab.dataset.panel === panel;
+                    const active = tab.dataset.panel === (parent || panel);
+                    if (this.v3) {
+                        tab.classList.toggle('selected', active);
+                        if (active) $('#adminTitle').textContent = '管理控制台 / ' + tab.lastChild.textContent;
+                    }
                     tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1;
                     tab.classList.toggle('is-active', active);
                 }
@@ -623,6 +668,7 @@
                 };
                 $('#siteReinstate').onclick = () => this.reinstateSiteDraft();
                 $('#siteForget').onclick = () => this.reinstateSiteDraft(true);
+                if (this.classic || this.v3) this.arrangeAdminTabs();
                 this.bindAdminTabs();
                 $('#saveBtn').textContent = '保存并发布';
                 $('#overviewLinks').onclick = event => {
@@ -636,7 +682,7 @@
                 this.syncBulkBusy = false;
                 this.syncSpacesRendered = false;
                 this.clearInviteDisplay();
-                this.selectAdminTab(this.adminTab || 'sync');
+                this.selectAdminTab(this.adminTab || (this.classic ? 'site' : 'sync'));
                 if (this.siteLoaded) this.mountSiteEditor();
                 this.renderSiteControls();
                 $('#createSingleInviteBtn').onclick = () => this.createSyncInvites(true);
@@ -861,7 +907,7 @@
                     }
                     this.clearPrivateState();
                     this.notifyIdentityChanged();
-                    if (this.adminPage) location.href = '/';
+                    if (this.adminPage) location.href = this.v3 ? '/v3/' : '/';
                 } finally {
                     if (epoch === this.privateEpoch) {
                         this.loggingOut = false;

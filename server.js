@@ -479,6 +479,9 @@ app.use('/api', (req, res, next) => {
 const publicIndex = path.join(config.rootDir, 'public', 'index.html');
 app.get(['/admin', '/admin/'], (req, res) => res.sendFile(publicIndex));
 
+app.get(/^\/v3(?:\/admin)?\/?$/, (req, res) => res.sendFile(publicIndex));
+app.get(/^\/v3\/share\/?$/, (req, res) => res.sendFile(path.join(config.rootDir, 'public', 'share.html')));
+
 app.use(express.static(path.join(config.rootDir, 'public'), {
     index: 'index.html',
     extensions: ['html', 'htm'],

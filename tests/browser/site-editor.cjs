@@ -23,7 +23,7 @@ async function setup(t, count) {
 }
 
 async function loginAdmin(page) {
-    await page.goto('/admin');
+    await page.goto('/v3/admin/');
     await page.locator('.ui-dialog input[type="password"]').fill('StrongPass123!');
     await page.locator('.ui-dialog button[type="submit"]').click();
     await page.locator('#modal').waitFor({ state: 'visible' });

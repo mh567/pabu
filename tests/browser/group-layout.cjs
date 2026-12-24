@@ -85,34 +85,35 @@ async function liquidPage(t) {
     t.after(() => browser.close());
     const context = await browser.newContext({ locale: 'zh-CN' });
     const page = await context.newPage();
-    await page.goto(site.base);
-    await page.waitForSelector('.liquid-layout');
+    await page.goto(site.base+'/v3/');
+    await page.waitForSelector('#v3Home .layoutRow');
     await page.evaluate(() => document.fonts.ready.then(() => true));
     return page;
 }
 
 test('browser: PAB10 分类与结果间距', async t => {
     const page = await liquidPage(t);
-    await page.fill('#searchInput', '书签 red');
+    await page.fill('#v3Home .find input', 'red');
     const samples = [];
     for (const width of widths) {
         await page.setViewportSize({ width, height: 900 });
         samples.push(await page.evaluate(() => {
-            const box = s => document.querySelector(s).getBoundingClientRect();
-            const status = box('.liquid-directory-tools [role=status]');
-            const links = [...document.querySelectorAll('#grid a.bookmark')].filter(a => a.offsetWidth);
+            const root=document.querySelector('#v3Home').shadowRoot;
+            const box = s => root.querySelector(s).getBoundingClientRect();
+            const status = box('.layoutRow');
+            const links = [...root.querySelectorAll('a.site')].filter(a => a.offsetWidth);
             return {
-                width: innerWidth, group: document.querySelector('.liquid-rail [aria-pressed=true]').dataset.group,
-                count: links.length, rail: status.top - box('.liquid-rail').bottom,
-                tools: status.top - box('.liquid-options').bottom,
+                width: innerWidth, group: root.querySelector('.rail [aria-checked=true]').textContent.trim(),
+                count: links.length, rail: status.top - box('.rail').bottom,
+                tools: box('.rail').top - box('.query').bottom,
                 items: Math.min(...links.map(a => a.getBoundingClientRect().top)) - status.bottom
             };
         }));
     }
-    await page.press('#searchInput', 'Escape');
+    await page.press('#v3Home .find input', 'Escape');
     console.log('directory', JSON.stringify(samples));
     for (const row of samples) {
-        assert.equal(row.group, '');
+        assert.equal(row.group, '全部');
         assert.equal(row.count, 67);
         for (const key of ['rail', 'tools', 'items']) assert.ok(row[key] >= 8, row.width + ' ' + key);
     }
@@ -120,22 +121,23 @@ test('browser: PAB10 分类与结果间距', async t => {
 
 test('browser: PAB11 临时引擎名称与输入空间', async t => {
     const page = await liquidPage(t);
-    await page.click('#engineBtn');
-    await page.click('#engineDropdown [role=switch]');
+    await page.click('#v3Home .engine');
+    await page.click('#v3Home .engineOptions [role=switch]');
     const samples = [];
     for (const id of ['duck', 'long']) {
-        if (!await page.isVisible('#engineDropdown')) await page.click('#engineBtn');
-        await page.click('#engineDropdown [data-id=' + id + ']');
+        if (!await page.isVisible('#v3Home .picker')) await page.click('#v3Home .engine');
+        await page.locator('#v3Home .engineList button').nth(id==='duck'?1:2).click();
         for (const width of widths) {
             await page.setViewportSize({ width, height: 900 });
             samples.push(await page.evaluate(() => {
-                const name = document.querySelector('#engineName');
-                const button = document.querySelector('#engineBtn');
+                const root=document.querySelector('#v3Home').shadowRoot;
+                const name = root.querySelector('.engine span');
+                const button = root.querySelector('.engine');
                 const b = button.getBoundingClientRect(), r = name.getBoundingClientRect();
-                const input = document.querySelector('#searchInput').getBoundingClientRect();
+                const input = root.querySelector('.find input').getBoundingClientRect();
                 return {
-                    width: innerWidth, name: name.textContent, title: button.title, aria: button.ariaLabel,
-                    badge: getComputedStyle(name, '::after').content, overflow: getComputedStyle(name).textOverflow,
+                    width: innerWidth, name: name.firstChild.textContent, title: button.title, aria: button.ariaLabel,
+                    badge: name.querySelector('small')?.textContent, overflow: getComputedStyle(name).textOverflow,
                     clip: name.scrollWidth - name.clientWidth, input: input.width,
                     fits: r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom &&
                         name.scrollHeight <= name.clientHeight && b.right <= input.left && document.documentElement.scrollWidth <= innerWidth

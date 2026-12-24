@@ -1,0 +1,385 @@
+import {useState,useRef,useEffect,useMemo} from 'react'
+import {createRoot} from 'react-dom/client'
+const glyph={
+settings:'M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+share:'M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2',
+edit:'M4 16 16 4a2.9 2.9 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+sync:'M7 18a5 5 0 1 1-.7-10A6.4 6.4 0 0 1 18.8 10 4 4 0 0 1 18 18H7Z',
+image:'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 17l5-5 4 4 4-5 5 6M9 8a1 1 0 1 0-2 0 1 1 0 0 0 2 0',
+info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
+close:'M6 6l12 12M6 18 18 6',book:'M6 3h12v18l-6-4-6 4Z',web:'M3 12h18M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3Q4 12 12 21Q20 12 12 3',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',plus:'M12 4v16M4 12h16',check:'m4 13 5 5L20 6'
+}
+function Icon({id}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyph[id]}/></svg>}
+function Clock(){const [now,time]=useState(new Date());useEffect(()=>{let id=setInterval(()=>time(new Date()),15000);return()=>clearInterval(id)},[])
+return <div className="clock"><time>{now.toTimeString().slice(0,5)}</time><p>{now.getMonth()+1}月{now.getDate()}日　星期{'日一二三四五六'[now.getDay()]}</p></div>}
+import {GlassButton} from '../components/liquid-glass/glass-button'
+import {GlassTabs} from '../components/liquid-glass/glass-tabs'
+import {GlassSearch} from '../components/liquid-glass/glass-search'
+
+const byId = id => document.getElementById(id)
+function setting(key, fallback) {
+    try { return JSON.parse(localStorage.getItem('pabu.v3.' + key)) ?? fallback }
+    catch { return fallback }
+}
+
+// 图标请求、私网判定、失败回退和缓存仍由现有加载器负责。
+function Logo({app, site}) {
+    const host = useRef(null)
+    useEffect(() => {
+        const element = host.current
+        const bookmark = app.createBookmark(site, 0, 0)
+        const image = bookmark.querySelector('img')
+        if (!image) return
+        element.replaceChildren(image, image.nextElementSibling)
+        app.ensureBookmarkIcons().then(() => {
+            if (!image.isConnected) return
+            if (app.bookmarkIconObserver) app.bookmarkIconObserver.observe(image)
+            else app.queueBookmarkIcon(image, 0)
+        }).catch(() => {})
+        return () => {
+            app.bookmarkIconObserver?.unobserve(image)
+            app.cancelBookmarkIcon?.(image)
+            const url = app.bookmarkIconObjectUrls?.get(image)
+            if (url) URL.revokeObjectURL(url)
+            image.onload = image.onerror = null
+            element.replaceChildren()
+        }
+    }, [site.url, site.iconUrl, site.title])
+    return <span ref={host} className="logo"/>
+}
+
+function Home({app,root,revision}) {
+    const [panel,show] = useState('')
+    const [group,filter] = useState(null)
+    const [fold,collapse] = useState([])
+    const [match,find] = useState('')
+    const [term,search] = useState('')
+    const [hint,suggest] = useState('')
+    const [searchKey,resetSearch] = useState(0)
+    const [prefs,update] = useState(() => ({
+        dir:setting('dir',false),night:setting('night',true),
+        clock:setting('clock',document.documentElement.dataset.showClock !== 'false')
+    }))
+    function change(key,value) {
+        update(prev=>({...prev,[key]:value}))
+        try {localStorage.setItem('pabu.v3.'+key,JSON.stringify(value))} catch {}
+    }
+    const modal=useRef(null), input=useRef(null)
+    const editing=app.editLayout && !!app.localSettingsDraft
+    const [pick,select]=useState(null)
+    const drag=useRef(null)
+    const config=editing?app.localSettingsDraft:app.config, engine=app.selectedEngine(), quick=app.nextSearchEngine
+    const sync=byId('syncBtn').dataset.state
+    const data=useMemo(()=>({
+        ...prefs, engines:config.searchEngines,
+        sites:config.categories.flatMap(c=>c.bookmarks.map(b=>({...b,name:b.title,group:c.name,category:c.id})))
+    }),[config,revision,prefs])
+    const active=config.categories.some(c=>c.id===group)?group:null
+    const categories=config.categories.filter(c=>active===null||active===c.id)
+    const list=data.sites.filter(s=>(active===null||s.category===active)&&
+        (!match||[s.name,s.group,s.url].some(v=>v.toLowerCase().includes(match.toLowerCase()))))
+    const layers=useMemo(()=>[
+        {label:'本地书签',value:'local',icon:<Icon id="book"/>,items:data.sites.map(s=>({
+            value:s.id,label:s.name,description:s.group,keywords:[s.group,s.url]}))},
+        {label:engine.name,value:'web',icon:<Icon id="web"/>,search:async q=>[{label:'搜索网页「'+q+'」',value:q}]}
+    ],[data,engine])
+    function query(value) {
+        find(value.trim())
+        suggest(value.startsWith('>')?'text':value.startsWith('》')?'file':app.resolvePickup(value).active?'pickup':'')
+    }
+    function clear() { query(''); resetSearch(n=>n+1) }
+    function openShare(path) {
+        const raw=input.current.querySelector('input').value
+        const pickup=path==='pickup'?app.resolvePickup(raw).pickup:null
+        app.openShareWorkspace(pickup?'receive':path,pickup)
+        if(path==='text' && raw.startsWith('>')) {
+            const editor=app.workspace.querySelector('textarea')
+            if (editor.value) return
+            editor.value=raw.slice(1)
+        }
+        if(path===hint) clear()
+    }
+    function action(item,layer) {
+        if(hint) return openShare(hint)
+        if(layer.value==='web'){
+            byId('searchInput').value=item.value
+            app.search()
+        } else {
+            const site=data.sites.find(s=>s.id===item.value)
+            if(site) window.open(site.url,'_blank','noopener,noreferrer')
+        }
+        query('')
+    }
+    function switchGroup(id) {
+        if(match) clear()
+        filter(id)
+        show('')
+        requestAnimationFrame(()=>root.querySelector('.rail')?.scrollIntoView({block:'nearest'}))
+    }
+    function pickEngine(id) {
+        const option=[...byId('engineDropdown').querySelectorAll('.engine-option')].find(x=>x.dataset.id===id)
+        option?.click()
+        show('')
+        requestAnimationFrame(()=>input.current.querySelector('input')?.focus())
+    }
+    function edit(section='') {
+        if(!app.canEditHome()) return
+        modal.current.close()
+        show('')
+        if(!app.editLayout) {
+            clear()
+            select(null)
+            byId('layoutBtn').click()
+        }
+        if(section)root.host.hidden=true
+        if(section && app.editLayout) {
+            app.setLocalDrawerOpen(true)
+            const target=byId(section)
+            if(target.tagName==='DETAILS') target.open=true
+            requestAnimationFrame(()=>target.scrollIntoView({block:'center'}))
+        }
+    }
+    useEffect(()=>{
+        const d=modal.current
+        if(panel) { if(!d.open)d.showModal(); d.scrollTop=0 }
+        else d.close()
+    },[panel])
+    useEffect(()=>{
+        function shortcut(e){
+            if(panel||app.editLayout||e.defaultPrevented||e.key!=='/'||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||
+                document.querySelector('.ui-dialog-overlay,.help-overlay,.share-shell,.fav-dialog-overlay')||
+                /INPUT|TEXTAREA|SELECT/.test(e.composedPath()[0].tagName)) return
+            e.preventDefault()
+            input.current.querySelector('input')?.focus()
+        }
+        function protect(e){
+            if(input.current?.querySelector('input')?.value.startsWith('>') && match.length>1){
+                e.preventDefault()
+                e.returnValue=''
+            }
+        }
+        window.addEventListener('keydown',shortcut,true)
+        window.addEventListener('beforeunload',protect)
+        return ()=>{window.removeEventListener('keydown',shortcut,true);window.removeEventListener('beforeunload',protect)}
+    },[panel,match])
+ useEffect(()=>{
+ const list=input.current?.querySelector('[role=listbox]')
+ const box=input.current?.closest('.query')
+ if(!list||!box)return
+ const place=()=>{
+ const h=list.getBoundingClientRect()
+ box.style.marginBottom=list.offsetHeight?Math.ceil(h.bottom-box.getBoundingClientRect().bottom+16)+'px':''
+ }
+ const observer=new ResizeObserver(place)
+ window.addEventListener('resize',place)
+ observer.observe(list)
+ return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
+ },[searchKey,app.editLayout])
+ useEffect(()=>{
+ if(panel!=='切换引擎')return
+ const d=modal.current,trigger=root.querySelector('.query .engine')
+ function place(){
+ const r=trigger.getBoundingClientRect(), gap=8
+ const above=r.top-gap-10,below=innerHeight-r.bottom-gap-10
+ const up=below<Math.min(346,data.engines.length*40+100)&&above>below
+ d.style.maxHeight=Math.max(80,Math.min(346,up?above:below))+'px'
+ d.style.left=Math.max(10,Math.min(r.left,innerWidth-d.offsetWidth-10))+'px'
+ d.style.top=(up?r.top-gap-d.offsetHeight:r.bottom+gap)+'px'
+ }
+ place()
+ d.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
+ d.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
+ window.addEventListener('resize',place)
+ window.addEventListener('scroll',place)
+ return ()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place);for(const k of ['top','left','max-height'])d.style.removeProperty(k)}
+ },[panel])
+    const current=data.sites.find(s=>s.id===pick)
+    const cat=config.categories.findIndex(c=>c.id===current?.category)
+    const pos=config.categories[cat]?.bookmarks.findIndex(b=>b.id===pick) ?? -1
+    function move(delta){
+        if(cat>=0 && pos>=0 && !app.localSettingsSaving)app.moveBookmark(cat,pos,cat,pos+(delta>0?2:-1))
+    }
+    function drop(event,target){
+        event.preventDefault()
+        const from=drag.current
+        drag.current=null
+        if(!from||!editing||app.localSettingsSaving)return
+        const i=config.categories.findIndex(c=>c.id===from.category)
+        const j=config.categories.findIndex(c=>c.id===target.category)
+        if(i<0||j<0)return
+        if(from.id==null){if(i!==j)app.moveCategory(i,j);return}
+        const a=config.categories[i].bookmarks.findIndex(b=>b.id===from.id)
+        const b=target.id==null?config.categories[j].bookmarks.length:config.categories[j].bookmarks.findIndex(b=>b.id===target.id)
+        if(a>=0&&b>=0)app.moveBookmark(i,a,j,b)
+    }
+    function dragProps(item){
+        return {draggable:editing,onDragStart:e=>{drag.current=item;e.dataTransfer.setData('text/plain',item.id??item.category)},
+            onDragEnd:()=>drag.current=null,onDragOver:e=>{if(editing)e.preventDefault()},onDrop:e=>drop(e,item)}
+    }
+    function tile(s) {
+        if(editing)return <button key={s.id} className={'site '+(pick===s.id?'picked':'')} {...dragProps(s)} onClick={()=>select(s.id)}>
+            {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span><small>{s.group}</small>
+        </button>
+        return <a key={s.id} className="site" href={s.url} target="_blank" rel="noopener noreferrer" title={s.name+' · '+s.url}>
+            {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span>
+        </a>
+    }
+    function view(name) {
+        if(name==='多端同步') { modal.current.close(); show(''); app.openSyncDialog() }
+        else if(name==='搜索引擎') edit('localEnginesDetails')
+        else if(name==='导入、导出与恢复') edit('localDataDetails')
+        else if(name==='使用说明') { modal.current.close(); show(''); byId('helpBtn').click() }
+        else show(name)
+    }
+    const rows=[
+        ['外观与布局','壁纸、时钟、书签图标'],
+        ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
+        ['多端同步','设备、同步状态、冲突处理'],['使用说明','搜索、导航与分享']
+    ]
+    return <div className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid"
+        style={{backgroundImage:'linear-gradient(180deg,rgba(6,14,37,.42),rgba(8,13,38,.24) 25%,rgba(5,12,31,.56) 53%,rgba(4,11,24,.69)), url(/v3/'+(prefs.night?'night':'lake')+'.jpg)'}}>
+ <header><div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
+        {editing?<span>编辑导航 · {data.sites.length} 个书签</span>:<nav>
+            <button className="tool" title="多端同步" aria-label={'多端同步 · '+byId('syncBtn').title} onClick={()=>view('多端同步')}>
+                <Icon id="sync"/>{sync&&sync!=='local'&&<i className={sync==='synced'?'ok':'warn'}/>}
+            </button>
+            {app.canEditHome()&&<button className="tool" title="编辑导航" aria-label="编辑导航" onClick={()=>edit()}><Icon id="edit"/></button>}
+            <button className="tool" title="偏好设置" aria-label="偏好设置" onClick={()=>show('偏好设置')}><Icon id="settings"/></button>
+            <GlassButton size="md" icon={<Icon id="share"/>} className="text-white" onClick={()=>openShare('text')}>分享与取件</GlassButton>
+        </nav>}
+    </header>
+    <main className={editing?'editing':''}>
+        <div hidden={editing}>
+        {prefs.clock&&<Clock/>}
+        {hint&&<div className="shortcuts">
+            <button onMouseDown={e=>e.preventDefault()} onClick={()=>openShare(hint)}>{hint==='pickup'?'识别为取件信息 · 打开取件':hint==='file'?'选择文件分享':'编写加密文本'}</button>
+            <button onClick={()=>{suggest('');input.current.querySelector('input').focus()}}>忽略 · Esc</button>
+        </div>}
+        <div className="query">
+            <button className="engine" title={engine.name} aria-label={'切换搜索引擎，当前为'+engine.name} aria-haspopup="dialog" aria-expanded={panel==='切换引擎'} onClick={()=>show('切换引擎')}>
+                <span>{engine.name}{quick&&<small>仅下次</small>}</span><Icon id="right"/>
+            </button>
+            <div className="find" ref={input} onKeyDownCapture={e=>{
+                if(!hint||e.nativeEvent.isComposing||!['Escape','Enter'].includes(e.key))return
+                e.preventDefault();e.stopPropagation()
+                if(e.key==='Escape')suggest('')
+                else openShare(hint)
+            }}>
+                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+            </div>
+        </div>
+        </div>
+        <div className="rail"><div className="category">
+            <GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
+                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" highlightClassName="bg-white/35"/>
+        </div>{config.categories.length>4&&<button className="allCats" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
+        {editing&&<div className="manage">
+            <button onClick={()=>show('管理分类')}>管理分类</button>
+            <button onClick={()=>edit('localDataDetails')}>保存选项</button>
+            <button onClick={()=>show('添加书签')}>＋ 添加书签</button>
+        </div>}
+        <div className="layoutRow">
+            <button onClick={()=>change('dir',!prefs.dir)}>{prefs.dir?'切换网格':'分类目录'}</button>
+            {prefs.dir&&!match&&<button onClick={()=>collapse(fold.length?[]:config.categories.map(c=>c.id))}>{fold.length?'展开全部':'折叠全部'}</button>}
+        </div>
+        {prefs.dir?<div className="directory">{categories.map(c=>{
+            const links=list.filter(s=>s.category===c.id)
+            if(match&&!links.length)return null
+            const open=!!match||!fold.includes(c.id)
+            return <div key={c.id}><button {...dragProps({category:c.id})} className="catHead" disabled={!!match} aria-expanded={open}
+                onClick={()=>collapse(open?[...fold,c.id]:fold.filter(id=>id!==c.id))}>
+                {c.name}　<small>{links.length}</small><span>{open?'−':'＋'}</span>
+            </button>{open&&<section>{links.map(tile)}</section>}</div>
+        })}</div>:<section className={active?'subset':''} aria-label="我的书签">{list.map(tile)}</section>}
+        {!list.length&&<p className="empty">{match?'没有匹配的书签':'暂无书签，编辑时可以添加'}</p>}
+    </main>
+    {editing?<div className="edit">
+        <button onClick={()=>app.cancelEditSession()}>取消</button>
+        <button aria-label="前移" disabled={pos<=0} onClick={()=>move(-1)}><Icon id="left"/></button>
+        <button aria-label="后移" disabled={pos<0||pos===config.categories[cat]?.bookmarks.length-1} onClick={()=>move(1)}><Icon id="right"/></button>
+        <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
+        <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={()=>app.saveEditSession()}>保存</GlassButton>
+    </div>:<footer><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button></footer>}
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={()=>show('')} onClick={e=>{if(e.target===modal.current) show('')}}>
+        <article><div className="title"><h2>{panel}</h2><button onClick={()=>show('')} aria-label="关闭"><Icon id="close"/></button></div>
+        {panel==='修改书签'&&pos>=0&&<div className="rows">
+            <button onClick={()=>{modal.current.close();show('');app.editHomeBookmark(cat,pos)}}>修改名称、地址或所属分类</button>
+            <button onClick={()=>{modal.current.close();show('');app.deleteHomeBookmark(cat,pos)}}>删除书签</button>
+        </div>}
+        {panel==='添加书签'&&<div className="rows">{config.categories.map((c,i)=><button key={c.id} onClick={()=>{modal.current.close();show('');app.addHomeBookmark(i)}}>{c.name}</button>)}</div>}
+        {panel==='管理分类'&&<div className="stack">
+            {config.categories.map((c,i)=><div key={c.id} className="actions"><b>{c.name}</b>
+                <button disabled={!i} onClick={()=>app.moveCategory(i,i-1)}>前移</button>
+                <button disabled={i===config.categories.length-1} onClick={()=>app.moveCategory(i,i+1)}>后移</button>
+                <button onClick={()=>{modal.current.close();show('');app.renameHomeCategory(i)}}>改名</button>
+                <button onClick={()=>{modal.current.close();show('');app.deleteHomeCategory(i)}}>删除</button>
+            </div>)}
+            <button className="primary" onClick={()=>{modal.current.close();show('');app.addHomeCategory()}}>添加分类</button>
+        </div>}
+        {panel==='切换引擎'&&<>
+ <div className="engineList" onKeyDown={e=>{
+ if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
+ e.preventDefault()
+ const items=Array.from(e.currentTarget.querySelectorAll('button'))
+ const i=items.indexOf(e.target)
+ items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+ }}>
+ {data.engines.map(x=><button key={x.id} title={x.name} aria-pressed={x.id===engine.id} onClick={()=>pickEngine(x.id)}><span>{x.name}</span>{x.id===engine.id&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10l4 4 8-9"/></svg>}</button>)}
+ </div>
+ <div className="engineOptions">
+            <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
+            {app.canEditHome()&&<button onClick={()=>edit('localEnginesDetails')}>管理搜索引擎<span>›</span></button>}
+        </div></>}
+        {panel==='偏好设置'&&<div className="rows">{rows.map(([label,sub])=><button key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>}
+        {panel==='查找分类'&&<div className="stack">
+            <input aria-label="查找分类" placeholder="查找分类" value={term} onChange={e=>search(e.target.value)}/>
+            <div className="rows">{config.categories.filter(c=>c.name.toLowerCase().includes(term.toLowerCase())).map(c=><button key={c.id} onClick={()=>switchGroup(c.id)}>{c.name}</button>)}</div>
+        </div>}
+        {panel==='外观与布局'&&<div className="stack">
+            <label className="tick">可折叠分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
+            <div className="walls">{[[true,'山夜','night'],[false,'湖光','lake']].map(([n,label,f])=><button key={f} aria-pressed={prefs.night===n} onClick={()=>change('night',n)} style={{backgroundImage:'linear-gradient(transparent,#08132a90),url(/v3/'+f+'.jpg)'}}>{label}{prefs.night===n?' ✓':''}</button>)}</div>
+            <label className="tick">显示时钟和日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
+            {app.canEditHome()&&<button onClick={()=>edit('localIconsToggle')}>设置网站图标</button>}
+            <a href="/">返回旧版首页</a>
+            <div className="actions"><button onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={()=>show('')}>完成</button></div>
+        </div>}
+        </article>
+    </dialog>
+    </div>
+}
+
+export async function mount(app) {
+    const host=document.createElement('div')
+    host.id='v3Home'
+    host.className='dark'
+    const root=host.attachShadow({mode:'open'})
+    const styles=await Promise.all(['ui','surfaces'].map(async name=>{
+        const response=await fetch('/v3/'+name+'.css')
+        if(!response.ok)throw Error('样式读取失败')
+        return (await response.text()).replaceAll(':root',':host')
+    }))
+    const style=document.createElement('style')
+    style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
+    root.append(style)
+    const node=document.createElement('div')
+    root.append(node)
+    byId('app').prepend(host)
+    let revision=0
+    const observer=new MutationObserver(refresh)
+    const ui=createRoot(node,{onUncaughtError(){
+        observer.disconnect()
+        host.remove()
+        app.showToast('新版组件加载失败，已保留基础入口','error')
+    }})
+    function refresh(){
+        if (!app.editLayout) host.hidden=false
+        else if(!byId('localSettingsError').hidden)host.hidden=true
+        host.inert=byId('grid').inert
+        ui.render(<Home app={app} root={root} revision={++revision}/>)
+    }
+    observer.observe(byId('grid'),{childList:true,attributes:true,attributeFilter:['class','inert']})
+    observer.observe(byId('localSettingsError'),{attributes:true,attributeFilter:['hidden']})
+    observer.observe(byId('syncBtn'),{attributes:true,attributeFilter:['data-state']})
+    observer.observe(byId('engineDropdown'),{childList:true,subtree:true,attributes:true,attributeFilter:['aria-checked']})
+    refresh()
+}

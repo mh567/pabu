@@ -202,3 +202,38 @@ test('PAB28 凭据原子替换失败保留原文件，重登重试可恢复',asy
     const logs=await site.capturedLogs();
     assert.ok(![currentPassword,newPassword,cookie,JSON.parse(before).passwordHash].some(s=>logs.includes(s)));
 });
+
+test('双版本首屏按路径加载，管理入口跳过个人偏好与访客预取', async t => {
+    const site = await installation(t);
+    await site.start();
+    for (const pathname of ['/', '/admin', '/admin/', '/v3', '/v3/', '/v3/admin', '/v3/admin/']) {
+        const res = await site.request(pathname);
+        assert.equal(res.status, 200, pathname);
+        const html = await res.text();
+        const sheets = [], requests = [], keys = [], classes = [];
+        const documentElement = {dataset:{},classList:{add: name=>classes.push(name)}};
+        require('node:vm').runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {
+            location:{pathname}, window:{},
+            document:{documentElement,createElement:()=>({}),head:{append:link=>sheets.push(link.href)}},
+            localStorage:{getItem:key=>{keys.push(key)}},
+            fetch:async url=>{requests.push(url);return {ok:true,json:()=>({})}}
+        });
+        const admin = pathname.includes('admin'), v3 = pathname.startsWith('/v3');
+        assert.equal(documentElement.dataset.edition,v3?'v3':'classic');
+        assert.deepEqual(classes,admin?['admin-page']:[]);
+        assert.deepEqual(requests,admin?[]:['/api/config']);
+        assert.deepEqual(keys,admin?[]:['pabu-theme']);
+        assert.deepEqual(sheets,v3?[admin?'/v3/admin.css':'/v3/home.css']:[]);
+    }
+    for(const path of ['/v3/share','/v3/share/','/share.html']){
+        const res = await site.request(path);
+        assert.equal(res.status,200);
+        assert.match(await res.text(),/data-share src="\/app.js"/);
+    }
+    for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','lake.jpg','night.jpg']){
+        const res = await site.request('/v3/'+file);
+        assert.equal(res.status,200,file);
+        assert.ok((await res.arrayBuffer()).byteLength>0);
+    }
+    assert.equal((await site.request('/api/admin/navigation')).status,401);
+});

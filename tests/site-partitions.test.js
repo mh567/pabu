@@ -350,7 +350,7 @@ test('干净后台接收远端后重绑系统设置，旧会话响应不能替�
 test('管理页首屏和构造器跳过个人外观及临时引擎偏好', () => {
     const keys = [];
     const context = { window:{}, location:{pathname:'/admin'}, localStorage:{getItem:key => keys.push(key)},
-        document:{readyState:'loading', addEventListener(){}, querySelector(){}, documentElement:{classList:{add(){}}}},
+        document:{readyState:'loading', addEventListener(){}, querySelector(){}, documentElement:{dataset:{},classList:{add(){}}}},
         fetch:async()=>({ok:true,json:()=>({})}), console, AbortController, crypto };
     vm.runInNewContext(read('index.html').match(/<script>([\s\S]+?)<\/script>/)[1],context);
     vm.runInNewContext(read('app.js').replace('    let app;', '    App.prototype.init = () => {}; new App(); let app;'),context);
@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=96'));
+        assert.ok(assets.includes('core/app.js?v=101'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -768,7 +768,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         }
         const calls=[];
         vm.runInNewContext(markup.match(/<script>([\s\S]+?)<\/script>/)[1],{
-            window:{},location:origin,document:{documentElement:{classList:{add(){}}}},
+            window:{},location:origin,document:{documentElement:{dataset:{},classList:{add(){}}}},
             fetch:async path=>{calls.push(path);return {ok:true,json:()=>({})};}
         });
         assert.deepEqual(calls,[]);
@@ -1609,7 +1609,9 @@ test('定稿 默认同步用户，七分区及独立数据管理保留站点快�
     app.resetSiteEditorState();
     assert.equal(app.adminTab,'sync');
     const html=fixture().app.renderAdminPanel.toString();
-    assert.match(html,/selectAdminTab\(this.adminTab \|\| 'sync'\)/);
+    app.classic=true;
+    app.resetSiteEditorState();
+    assert.equal(app.adminTab,'site');
     const labels=[...html.matchAll(/role="tab"[^>]*data-panel="(\w+)">([^<]+)/g)];
     assert.deepEqual(labels.map(m=>m[2]),['概览','站点导航','同步用户','数据管理','系统设置','邀请码与策略','账户安全']);
     for (const [,key] of labels) assert.ok(html.includes('data-overview-panel="'+key+'"')||key==='overview');

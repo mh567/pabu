@@ -1384,3 +1384,9 @@ tr.sync-space-row.is-gone td { color: var(--text-secondary); }
 
 #adminOverview li { margin-block: 10px; overflow-wrap: anywhere; }
 .sync-table code { display: inline-block; max-width: 20ch; white-space: normal; overflow-wrap: anywhere; }
+
+.admin-extras { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.admin-extras [aria-pressed=true] { background:var(--admin-active); color:var(--accent); }
+@media (max-width:899px) {
+    :root[data-edition=classic] #modalBody .admin-tabs .admin-tab { grid-column:span 4; }
+}

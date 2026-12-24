@@ -1,0 +1,147 @@
+:root{--radius:24px;--control:12px;--rim:#ffffff36;--line32:#e3f1ff24;--sub:#c1d4eb;--ink32:#f6faff;--wash32:#0a193551;--panel32:linear-gradient(145deg,#394f6eda,#132542f0 75%);--lift:inset 0 1px 1px #ffffff38,0 18px 54px #020a2040;--highlight:#ffffff20;--accent:#addaff;--glass-filter:blur(26px) saturate(145%);--font32:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+.pa-admin{--sub:#516984;--ink32:#142e4e;--rim:#ffffffd4;--line32:#1e47711f;--wash32:#ffffffa8;--panel32:linear-gradient(140deg,#fafdffea,#e9f3fff5);--highlight:#448dd920;--accent:#105e9f}
+@keyframes surface-in{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){.screen dialog[open],.pa-shade[open]>section{animation:surface-in .16s ease-out}}
+.screen dialog:not(.picker),.pa-admin dialog.pa-shade>section,body:not(.inside) .wrap .card{
+ background:var(--panel32);color:var(--ink32);backdrop-filter:var(--glass-filter);border:1px solid var(--rim);border-radius:var(--radius);box-shadow:var(--lift);font:14px/1.5 var(--font32);scrollbar-width:thin;overscroll-behavior:contain}
+.screen dialog:not(.picker)::backdrop,dialog.pa-shade::backdrop{background:#03102750;backdrop-filter:blur(4px)}
+.screen dialog:not(.picker){width:min(408px,calc(100vw - 28px));max-height:92dvh}
+.screen dialog:not(.picker) article{padding:20px}
+.screen dialog:not(.picker) .title{margin:0 0 14px;min-height:32px}
+.screen dialog .title button{margin:-4px -4px -4px 0;background:var(--highlight);width:32px;height:32px}
+.screen dialog .title button:hover{background:#ffffff34}
+.screen dialog .title svg{width:17px}
+.screen .title h2,.wrap .card h1,.pa-admin .pa-shade h2{font:600 18px/1.45 var(--font32);margin:0;letter-spacing:.01em}
+.screen dialog small,.screen dialog .rows small,.wrap small,.wrap .muted,.screen dialog article>p,.screen dialog .stack>small{font-size:12px;line-height:1.55;color:var(--sub)}
+.screen dialog .stack p,.screen dialog .stack label,.pa-admin .pa-shade .pa-description{font-size:14px;line-height:1.55;color:var(--ink32)}
+.screen dialog .stack{gap:12px}
+.screen dialog .rows{gap:2px}
+.screen dialog .rows button{border:0;padding:10px 12px;min-height:50px;border-radius:var(--control);font-size:14px;text-align:left;gap:10px;background:transparent}
+.screen dialog .rows button:hover,.screen dialog .rows button:focus-visible{background:var(--highlight);outline-offset:-2px}
+.screen dialog .rows button span{min-width:0}
+.screen dialog .rows small{margin-top:2px;overflow-wrap:anywhere}
+.screen dialog .rows em{color:var(--sub);font-size:18px}
+.screen dialog .rows .tag{font-size:12px;color:var(--accent);background:#abd5ff18;padding:3px 8px;border-radius:18px}
+.screen dialog .rows button.defaultRow{background:var(--highlight);box-shadow:inset 0 1px #ffffff1c}
+.screen dialog .rows+p{padding:12px 8px 0;border-top:1px solid var(--line32);margin-top:8px}
+.screen dialog .stack .tick{min-height:42px}
+.screen dialog .stack :is(input:not([type=checkbox]),textarea,select),.pa-admin .pa-field :is(input,select),.wrap .card :is(input:not([type=checkbox]),textarea,select),.pa-admin .filters :is(select,input),.pa-admin .pa-toolbar input,.pa-admin .pa-link select{
+ min-width:0;min-height:42px;border-radius:var(--control);background:var(--wash32);border:1px solid var(--line32);font:400 14px/1.45 var(--font32);color:var(--ink32);padding:9px 12px;box-sizing:border-box}
+.pa-admin .pa-field :is(input,select),.screen dialog .stack label:not(.tick)>:is(input:not([type=checkbox]),select){width:100%;margin-top:5px}
+.pa-admin .pa-link select{min-height:36px;font-size:13px;padding:6px 8px}
+.pa-admin .canvas-grid .pa-link select{background:#eef6ff}
+.screen dialog :is(input,textarea,select):focus-visible,.pa-admin :is(input,select):focus-visible,.wrap :is(input,textarea,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.screen .tick input[type=checkbox],.wrap #pinon{appearance:none;box-sizing:border-box;cursor:pointer;margin:0;width:34px;height:20px;min-height:20px;border-radius:15px;padding:3px;display:inline-flex;border:0;background:#ffffff35;flex:none;align-items:center}
+.screen .tick input[type=checkbox]:checked,.wrap #pinon:checked{background:#468fea}
+.screen .tick input:before,.wrap #pinon:before{content:"";width:14px;height:14px;border-radius:50%;background:white;box-shadow:0 1px 3px #06163055}
+.screen .tick input:checked:before,.wrap #pinon:checked:before{margin-left:auto}
+.screen dialog :is(.plain,.primary,.danger),.wrap :is(.primary,.secondary),.pa-admin .pa-shade footer button,.pa-admin .pa-panel footer button,.pa-admin .pa-title button{border-radius:var(--control);min-height:42px;font:500 14px/1.4 var(--font32);padding:10px 14px;cursor:pointer}
+.screen dialog .plain,.wrap .secondary{background:#ffffff0f;border:1px solid var(--line32);color:var(--ink32)}
+.screen dialog .primary,.wrap .primary{border:1px solid #d8edff66;background:linear-gradient(#c1e3ff,#9dd1ff);color:#0b2944;font-weight:600;box-shadow:inset 0 1px #ffffff59}
+.screen dialog .danger,.pa-admin dialog.pa-shade footer button.danger{background:#ffe1e6;color:#942338;border:1px solid #ffb8c4}
+.screen dialog .strongDanger,.pa-admin dialog.pa-shade footer button.danger{color:white;background:#ba374c;border-color:#ba374c}
+.screen dialog :is(.plain,.primary,.danger):hover,.wrap button:hover,.pa-shade button:hover{filter:brightness(1.08)}
+.screen dialog .softLink{color:var(--accent);font-size:13px;padding:8px 10px;min-height:40px}
+.screen dialog .softLink:hover{text-decoration:underline}
+.screen dialog .syncLinks{display:flex;justify-content:space-evenly;flex-wrap:wrap;gap:4px}
+.screen dialog .syncLinks button{flex:auto}
+.screen dialog .syncLinks button+button{border-left:1px solid var(--line32)}
+.screen dialog .importFile{display:flex;gap:8px;align-items:center;justify-content:center;border:1px dashed #cdeaff66;background:#b2dbff10;position:relative;margin:14px 0 8px;color:#d6ebff}
+.screen dialog .importFile input{position:absolute;width:100%;height:100%;opacity:0;cursor:pointer;inset:0}
+.importFile:focus-within{outline:2px solid var(--accent)}
+.screen dialog.compact,.screen dialog:has(.confirmStep){width:min(352px,calc(100vw - 28px))}
+.screen dialog.wide,.screen dialog:has(.wideStep){width:min(584px,calc(100vw - 28px))}
+.screen dialog.send{width:min(564px,calc(100vw - 24px));max-height:96dvh;overflow:hidden}
+.screen dialog.send iframe{display:block;height:min(520px,calc(96dvh - 92px));max-height:calc(96dvh - 92px);border-radius:0}
+.pa-admin dialog.pa-shade{background:transparent}
+.pa-admin dialog.pa-shade>section{width:min(352px,100%);padding:22px;min-width:0}
+.pa-admin dialog.pa-shade>section:has(input,select,textarea){width:min(408px,100%)}
+.pa-admin dialog.pa-shade>section:has(iframe){width:min(680px,100%)}
+.pa-admin .pa-shade .pa-field{font-size:13px;gap:2px;padding:6px 0}
+.pa-admin .pa-shade .pa-description{margin:14px 0;color:var(--sub)}
+.pa-admin .pa-shade footer{gap:10px;margin-top:16px;flex-wrap:wrap}
+.pa-admin .pa-shade footer button{flex:1 1 auto}
+.pa-admin .pa-shade footer button.primary{background:var(--accent);color:white}
+.pa-admin .pa-shade .risk{display:inline-flex;align-items:center;background:#ffdee6;color:#90263c;border-radius:20px;padding:3px 10px;font-size:12px;margin-bottom:10px}
+body .wrap{max-width:660px;font:14px/1.55 var(--font32)}
+body .wrap .card{padding:22px;margin:16px auto}
+body.inside{min-height:0;background:transparent}
+body.inside .wrap .card{padding:0 3px 4px;margin:0;backdrop-filter:none}
+.inside header:not(:has(button:not([hidden]))){display:none}
+.wrap .card p{margin:6px 0 10px}
+.wrap .card p:empty{display:none}
+.wrap .tabs{margin:14px 0 18px;padding:4px;background:#08182d50;gap:2px;border:1px solid var(--line32)}
+.wrap .tabs button{background:transparent;border:0;padding:6px;min-height:38px;font-size:14px}
+.wrap .tabs button[aria-pressed=true]{background:#ffffff24;box-shadow:inset 0 1px #ffffff40,0 2px 8px #05173533}
+.wrap .card .row{gap:20px;align-items:end}
+.wrap .card .row>label{flex:1}
+.wrap .card .row>label:has(#pinon){display:flex;align-items:center;justify-content:space-between;min-height:42px}
+.wrap .card textarea{resize:vertical;min-height:116px}
+.wrap .card :is(label,small){font-weight:400}
+.wrap .card h2{font-size:16px;margin:0}
+.wrap footer{display:none}
+.wrap input::file-selector-button{background:#ffffff1c;border:none;border-radius:8px;padding:6px 9px;color:white;margin-right:10px}
+@supports (appearance:base-select){
+ body select,body select::picker(select){appearance:base-select}
+ body select{align-items:center;justify-content:space-between;gap:10px;overflow:hidden;white-space:nowrap}
+ body select::picker-icon{color:currentColor;opacity:.72;font-size:12px}
+ body select::picker(select){box-sizing:border-box;margin-block:5px;width:max-content;min-width:min(172px,88vw);max-width:min(244px,90vw);max-height:min(320px,56dvh);background:var(--panel32);backdrop-filter:var(--glass-filter);border:1px solid var(--rim);border-radius:18px;padding:6px;box-shadow:var(--lift);color:var(--ink32);font:14px/1.4 var(--font32);scrollbar-width:thin;overscroll-behavior:contain}
+ body select option{border-radius:12px;min-height:40px;padding:8px 12px;display:flex;align-items:center;gap:10px;justify-content:space-between;white-space:normal;overflow-wrap:anywhere}
+ body select option::checkmark{order:1;color:var(--accent)}
+ body select option:is(:checked,:hover,:focus-visible){background:var(--highlight);color:var(--ink32)}
+}
+@media(max-width:560px){
+ .screen dialog:not(.picker) article,.pa-admin dialog.pa-shade>section,body:not(.inside) .wrap .card{padding:16px}
+ .screen dialog:not(.picker) .title button{width:36px;height:36px}
+ .screen dialog :is(.plain,.primary,.danger,.softLink),.wrap :is(.primary,.secondary),.pa-admin .pa-shade footer button,body select option{min-height:44px}
+ .screen dialog .rows button{padding:10px 8px}
+}
+@supports not (backdrop-filter:blur(1px)){:root{--panel32:#172a44}.pa-admin{--panel32:#f0f7ff}}
+@media(forced-colors:active){.screen .tick input[type=checkbox],.wrap #pinon{appearance:auto}.screen .tick input:before,.wrap #pinon:before{display:none}}
+html:has(body.inside),.screen dialog.send iframe{color-scheme:dark;background:transparent}
+body.inside{display:flow-root}
+body.inside .wrap{display:flow-root}
+.wrap .card textarea::placeholder{color:#adc0dc}
+.wrap .card #msg{min-height:110px}
+.wrap .card :is(input,textarea,select){color-scheme:dark}
+.screen .tick input:disabled{opacity:.58;cursor:default}
+.screen .picker .engineOptions i{width:34px;height:20px;padding:3px}
+.screen .picker .engineOptions i:before{height:14px;width:14px}
+.syncChoices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 4px}.syncChoices button{min-height:54px}.syncPermanent{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line32);padding-top:8px;margin-top:5px}.syncExtras{padding:6px 4px}.syncDiff p{padding:4px 0;border-bottom:1px solid var(--line32)}.recoveryNotice{padding:10px;border:1px solid var(--line32);border-radius:14px;background:var(--wash32)}.recoveryNotice p{margin:0 0 5px}.syncPermanent button,.syncExtras button{width:auto!important}.screen dialog .syncChoices button{font-size:13px;padding-inline:8px}@media(max-width:380px){.syncChoices{grid-template-columns:1fr}}
+dialog.guard33,.screen dialog.guard33{margin:auto;width:min(352px,calc(100vw - 30px));border-radius:22px;border:1px solid #ffffff38;background:linear-gradient(140deg,#304765,#12213a);color:#f2f7ff;padding:22px;box-shadow:var(--lift);font:14px/1.6 var(--font32)}
+.guard33::backdrop{background:#04112388;backdrop-filter:blur(5px)}
+.guard33 h2{margin:0;font-size:18px;font-weight:600}
+.guard33 p{margin:12px 0 20px;color:#cee0f3}
+.guard33>div{display:flex;gap:10px}
+.guard33 button,#another{font:500 14px var(--font32);color:#fff;background:#ffffff16;border:1px solid #fff3;border-radius:12px;padding:10px;min-height:44px;flex:1}
+.guard33 button:last-child{background:#b32e47}
+#another{display:block;margin:12px auto 0}
+.screen .recovery33,.screen dialog .recovery33 p{font-size:13px;line-height:1.6;color:#ffe0b0}
+.recovery33{background:#78451945;border:1px solid #ffdb9566;border-radius:14px;padding:12px;margin:6px 0}
+.recovery33 a{display:inline-block;padding:6px 0;text-decoration:underline;text-underline-offset:4px}
+.pa-admin dialog.pa-shade>section:has(.publishPreview){display:flex;flex-direction:column;overflow:hidden;max-height:calc(100dvh - 28px);padding-bottom:0}
+.pa-admin dialog.pa-shade .pa-description:has(.publishPreview){overflow:auto;min-height:0;margin-bottom:0}
+.pa-admin dialog.pa-shade .publishPreview{overflow:visible;max-height:none}
+.pa-admin dialog.pa-shade .publishPreview summary{list-style:inside;min-height:44px}
+.pa-admin dialog.pa-shade .publishPreview iframe{margin:10px 0 0}
+.pa-admin dialog.pa-shade>section:has(.publishPreview) footer{margin:0;padding:12px 0;flex:none;border-top:1px solid #1936561a;background:transparent}
+.screen .engine span{max-width:116px}
+@media(max-width:650px){
+ .screen header nav{gap:0}
+ .screen header .tool{width:44px;height:44px}
+ .screen header nav>button:last-child{min-height:44px}
+ .screen .category [role=radio]{min-height:44px;min-width:44px;padding-inline:10px}
+ .screen .layoutRow button,.screen .engine,.screen .allCats{min-height:44px}
+ .screen .engine span{max-width:94px;font-size:12px}
+ .screen .title button{min-width:44px;min-height:44px}
+}
+@media(max-width:355px){.screen header{padding-inline:6px}.screen header nav>button:last-child{padding-inline:10px!important;max-width:122px}.screen .query input{font-size:14px}}
+dialog:not([open]){display:none!important}
+dialog.guard33[open]{display:block}
+.screen dialog.compact33{width:min(352px,calc(100vw - 28px))}
+@media(max-width:355px){.screen .query input{font-size:16px}}
+.screen dialog .syncChoices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.screen dialog .syncChoices button{width:100%;font-size:14px;font-weight:600}
+.screen dialog .stack:has(.syncChoices){gap:9px}
+.screen dialog .stack:has(.syncChoices) .compare>div{padding:10px}
+.screen dialog .stack:has(.syncChoices) .syncDiff{max-height:124px!important}

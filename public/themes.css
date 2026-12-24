@@ -574,11 +574,11 @@
 }
 
 /* 切换引擎与偏好设置共用键盘焦点和触控区域。 */
-:root #engineDropdown .engine-option {
+:root[data-edition=v3] #engineDropdown .engine-option {
     justify-content: flex-start; text-align: left; padding-inline: 12px;
     min-height: 44px; white-space: normal; overflow-wrap: anywhere;
 }
-:root #engineDropdown .engine-option.active::after { content: '✓'; display: block; margin-left: auto; }
+:root[data-edition=v3] #engineDropdown .engine-option.active::after { content: '✓'; display: block; margin-left: auto; }
 :root #engineBtn[data-temporary=true] .engine-name::after { content: '仅下次'; display: block; font-size: 11px; }
 .engine-preferences {
     border-top: 1px solid var(--border);
