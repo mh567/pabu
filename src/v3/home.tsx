@@ -122,7 +122,16 @@ function Home({app,root,revision}) {
         show('')
         requestAnimationFrame(()=>input.current.querySelector('input')?.focus())
     }
+    const [issue,setIssue]=useState('')
+    const file=useRef(null)
+    function chooseFile(accept){
+        file.current.accept=accept
+        file.current.click()
+    }
+    function dismiss(){modal.current.close();show('')}
+    function connect(){dismiss();app.openSyncDialog()}
     function edit(section='') {
+        if(section==='localDataDetails'){show('导航备份');return}
         if(!app.canEditHome()) return
         modal.current.close()
         show('')
@@ -141,7 +150,12 @@ function Home({app,root,revision}) {
     }
     useEffect(()=>{
         const d=modal.current
-        if(panel) { if(!d.open)d.showModal(); d.scrollTop=0 }
+        if(panel) {
+            if(!d.open)d.showModal()
+            setIssue('')
+            d.querySelector(panel==='导航备份'?'.choose':panel==='修改书签'?'input':'.title button')?.focus({preventScroll:true})
+            d.scrollTop=0
+        }
         else d.close()
     },[panel])
     useEffect(()=>{
@@ -225,7 +239,7 @@ function Home({app,root,revision}) {
         </a>
     }
     function view(name) {
-        if(name==='多端同步') { modal.current.close(); show(''); app.openSyncDialog() }
+        if(name==='多端同步'&&(app.syncConnection||app.syncRestoring||app.syncError||app.hasOrphanPending()||app.orphanDiscarded)) connect()
         else if(name==='搜索引擎') edit('localEnginesDetails')
         else if(name==='导入、导出与恢复') edit('localDataDetails')
         else if(name==='使用说明') { modal.current.close(); show(''); byId('helpBtn').click() }
@@ -265,7 +279,7 @@ function Home({app,root,revision}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.42} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -302,9 +316,56 @@ function Home({app,root,revision}) {
     </div>:<footer><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button></footer>}
     <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={()=>show('')} onClick={e=>{if(e.target===modal.current) show('')}}>
         <article><div className="title"><h2>{panel}</h2><button onClick={()=>show('')} aria-label="关闭"><Icon id="close"/></button></div>
-        {panel==='修改书签'&&pos>=0&&<div className="rows">
-            <button onClick={()=>{modal.current.close();show('');app.editHomeBookmark(cat,pos)}}>修改名称、地址或所属分类</button>
-            <button onClick={()=>{modal.current.close();show('');app.deleteHomeBookmark(cat,pos)}}>删除书签</button>
+        {panel==='修改书签'&&pos>=0&&<form className="stack" onSubmit={e=>{
+            e.preventDefault()
+            const form=new FormData(e.currentTarget)
+            const fields=['name','url','icon','category'].map(key=>String(form.get(key)).trim())
+            const issue=app.bookmarkFieldError(fields)
+            if(issue){setIssue(issue);return}
+            if(!app.editLayout||app.localSettingsSaving||app.localSettingsDraft!==config||
+                config.categories[cat]?.bookmarks[pos]?.id!==pick)return
+            app.editHomeBookmark(cat,pos,app.homeSurface,fields)
+            show('')
+        }}>
+            <label>名称<input name="name" required maxLength={200} defaultValue={current.name}/></label>
+            <label>网址<input name="url" required maxLength={4096} defaultValue={current.url}/></label>
+            <label>图标地址（可选）<input name="icon" placeholder="留空自动发现" maxLength={2048} defaultValue={current.iconUrl||''}/></label>
+            <label>分类<select name="category" defaultValue={current.category}>{config.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            {issue&&<p role="alert">{issue}</p>}
+            <button className="primary" type="submit">应用到草稿</button>
+            <button className="danger" type="button" onClick={()=>{dismiss();app.deleteHomeBookmark(cat,pos)}}>从草稿移除</button>
+        </form>}
+        {panel==='多端同步'&&<div className="stack">
+            <small>本机导航 · 未连接</small><h3>在设备间同步导航</h3>
+            <p>同步服务可读取导航数据。持有口令的人可读写此空间。</p>
+            <button className="primary" onClick={connect}>使用口令连接</button>
+            <div className="syncLinks"><button className="softLink" onClick={connect}>新建同步空间</button>
+                {app.canEditHome()&&<button className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
+        </div>}
+        {panel==='导航备份'&&<div className="stack">
+            <small>文件上限 1 MiB。导入前可预览，确认覆盖后保留本机恢复点。</small>
+            <input type="file" hidden ref={file} onChange={e=>{
+                const source=e.target.files?.[0]
+                e.target.value=''
+                if(source&&app.canEditHome()){dismiss();app.importLocalNavigation(source)}
+            }}/>
+            <button className="choose" onClick={()=>chooseFile('.json,.html,.htm')}>＋ 选择 JSON、恢复包或 HTML 文件</button>
+            <div className="rows">{[
+                ['导出 JSON','分类、链接、搜索引擎和主题偏好','localExportBtn'],
+                ['导出 HTML','用于迁移到浏览器，仅保留分类与链接','localHtmlBtn'],
+                ['恢复 JSON','校验配置格式后预览覆盖范围','.json'],
+                ['恢复站点默认导航','以当前站点默认配置替换本机导航','localResetBtn'],
+                ['合并 HTML','去重、跳过无效链接并追加','.html,.htm'],
+                ...(app.localPrevious?[['撤销上一操作','预览最近一次保存前的导航','localUndoBtn']]:[]),
+                ...(app.localCheckpoint?[['导出恢复点',app.checkpointLabel(app.localCheckpoint),'localCheckpointExport'],
+                    ['恢复此版本','预览恢复点中的导航','localCheckpointRestore']]:[])
+            ].map(([label,sub,id])=><button key={id} onClick={()=>{
+                if(!app.canEditHome())return
+                if(id.startsWith('.'))return chooseFile(id)
+                dismiss()
+                byId(id).click()
+            }}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>
+            <button onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
         </div>}
         {panel==='添加书签'&&<div className="rows">{config.categories.map((c,i)=><button key={c.id} onClick={()=>{modal.current.close();show('');app.addHomeBookmark(i)}}>{c.name}</button>)}</div>}
         {panel==='管理分类'&&<div className="stack">

@@ -44,3 +44,63 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 }
 
 .pa-nav i[data-symbol]::before { content:attr(data-symbol); }
+
+/* 正式控件的颜色和版式限定在新版控制台。 */
+:root.admin-page[data-edition=v3] body {
+    --accent:#1766a8; --accent-hover:#115689; --text:#162f50; --text-secondary:#516984;
+    --border:#dbe7f1; --admin-edge:#dbe7f1; --admin-row:#f5f9fc; --admin-panel:#fff;
+    --admin-row-hover:#edf6fc; --bg-hover:#e5f2fb; --glass-strong:#fff; --focus:#1766a8;
+    --admin-input-top:#fff; --admin-input-bottom:#f5f9fc; --admin-field-canvas:#fff;
+}
+#modal .modal-content:has(.pa-admin) {
+    display:grid; grid-template-columns:232px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+    background:linear-gradient(130deg,#f5f9fc,#edf6fc 54%,#f6f9fc); overflow:auto;
+}
+#modal #modalBody.pa-admin:not([hidden]) { display:contents; }
+#modalBody.pa-admin .pa-rail { grid-column:1; grid-row:1/3; overflow:auto; background:#f6fbffda; }
+#modal .modal-header {
+    grid-column:2; grid-row:1; background:#f6fbffda; border-bottom:1px solid #dbe7f1;
+    min-height:64px; padding:10px 32px; display:flex; align-items:center; justify-content:space-between;
+}
+#modal #adminTitle { font-size:14px; color:#526882; font-weight:500; }
+#modalBody.pa-admin .pa-main { grid-column:2; grid-row:2; overflow:auto; padding:32px clamp(20px,4vw,64px); }
+#modalBody.pa-admin .pa-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 20px; padding:12px 0; background:#edf6fc; }
+#modalBody.pa-admin .pa-title h1 { color:#162f50; font-size:28px; line-height:1.3; margin:4px 0; }
+#modalBody.pa-admin .pa-title :is(small,p) { color:#516984; font-size:13px; }
+#modalBody.pa-admin .section-title { font-size:16px; font-weight:650; color:#162f50; border-bottom:1px solid #e1ebf3; padding-bottom:12px; margin-bottom:12px; }
+#modalBody.pa-admin .admin-panel > .section { background:#ffffffd9; box-shadow:0 4px 16px #1c537206; }
+#modalBody.pa-admin :is(.setting-row,.sync-policy-item,.sync-stat,.sync-row,.sync-toolbar,.engine-row) {
+    background:#f8fbfe; box-shadow:none; border-color:#dbe7f1; color:#162f50; border-radius:12px;
+}
+#modal :is(.btn,.local-select-trigger,.admin-select,select,input:not([type=checkbox],[type=radio]),textarea,.home-theme-trigger),
+:root[data-edition=v3] .ui-dialog :is(.btn,input:not([type=checkbox],[type=radio]),select,textarea) {
+    background:#fff; color:#294967; border:1px solid #dbe7f1; box-shadow:none; border-radius:10px;
+}
+#modal :is(.btn-primary,.primary,.site-views [aria-pressed=true]),:root[data-edition=v3] .ui-dialog .btn-primary {
+    background:#1766a8; color:white; border-color:#1766a8; border-radius:12px; box-shadow:none;
+}
+#modal .btn-danger, #modal .sync-danger, :root[data-edition=v3] .ui-dialog .btn-danger { color:#a73346; background:#fff1f3; border-color:#ffd4da; }
+#modalBody.pa-admin .pa-nav button.selected { background:linear-gradient(135deg,#e5f5ff,#c6e6fb); box-shadow:0 4px 12px #1d6d9a12; border-radius:20px; }
+#modalBody.pa-admin #siteCanvas[data-view=list] :is(.header,.home-theme-toolbar,.search-caption,.site-footer) { display:none; }
+#modalBody.pa-admin #siteCanvas[data-view=list] .bookmark {
+    background:none; box-shadow:none; border:0; border-bottom:1px solid #e1ebf3; color:#162f50; border-radius:0;
+}
+#modalBody.pa-admin #siteCanvas[data-view=list] a.bookmark::after { display:block; color:#516984; }
+#modalBody.pa-admin #adminPanelSettings { display:flex; flex-direction:column; }
+#modalBody.pa-admin #behaviorPreferences { order:2; }
+#modalBody.pa-admin :is(#siteDiscard,#settingsDiscard):disabled { display:none; }
+@media(max-width:899px) {
+    #modal .modal-content:has(.pa-admin) { grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto 1fr; }
+    #modalBody.pa-admin .pa-rail { grid-column:1;grid-row:1; padding:6px 12px; height:auto; }
+    #modalBody.pa-admin .pa-rail :is(.pa-wordmark,.pa-caption,i) { display:none; }
+    #modalBody.pa-admin .pa-nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px; margin:0; }
+    #modalBody.pa-admin .pa-nav .admin-tab { padding:0; min-width:0; font-size:12px; justify-content:center; }
+    #modal .modal-header { grid-column:1;grid-row:2; padding:6px 16px;min-height:52px;flex-wrap:wrap; }
+    #modal #adminTitle { font-size:12px; }
+    #modal .modal-actions { flex-wrap:wrap; max-width:100%; }
+    #modalBody.pa-admin .pa-main { grid-column:1;grid-row:3; padding:32px 16px; overflow:visible; }
+    #modalBody.pa-admin .pa-title { margin-bottom:8px; }
+    #modalBody.pa-admin .pa-title h1 { font-size:23px; }
+    #modalBody.pa-admin .pa-title :is(small,p) { display:none; }
+    #modalBody.pa-admin .admin-panel > .section { padding:12px; border-radius:12px; }
+}

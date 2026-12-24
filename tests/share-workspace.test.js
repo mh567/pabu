@@ -922,3 +922,39 @@ for (const stage of ['缺失','混用','正常']) test('上传实例 独立页 '
     assert.ok(token&&!JSON.stringify([messages,results,paths]).includes(token));
     assert.equal(app.transferActive,false);
 });
+
+test('旧首页分享文本原位展开并保留离页保护',()=>{
+    const {app,node,input,type,blocked}=quickShare();
+    app.classic=true;
+    type('原位正文');
+    node('#captionShareText').onclick();
+    assert.equal(input.value,'> 原位正文');
+    assert.equal(app.pasteMode,true);
+    assert.ok(!app.workspace);
+    assert.ok(blocked());
+});
+
+test('新版收发卡片在提交前校验有效期与 PIN，离开工作区不发送',async()=>{
+    const {app}=home(),calls=[];
+    const fields={
+        '[data-pin]':{value:'123',focus(){}},'[data-protect]':{checked:true},
+        '[data-ttl]':{value:'15'},'[data-pin-error]':{hidden:true}
+    };
+    const root=app.workspace={querySelector:s=>fields[s]};
+    app.createPaste=(text,pin,options)=>calls.push([text,pin,options.ttlMinutes]);
+    const send=()=>app.sendProtectedText(root,'内容');
+    await send();
+    assert.equal(fields['[data-pin-error]'].hidden,false);
+    fields['[data-pin]'].value='0123';
+    fields['[data-ttl]'].value='999';
+    await send();
+    assert.equal(calls.length,0);
+    fields['[data-ttl]'].value='60';
+    await send();
+    assert.equal(fields['[data-pin]'].value,'');
+    fields['[data-protect]'].checked=false;
+    await send();
+    app.workspace=null;
+    await send();
+    assert.deepEqual(calls,[['内容','0123',60],['内容',null,60]]);
+});

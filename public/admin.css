@@ -1390,3 +1390,8 @@ tr.sync-space-row.is-gone td { color: var(--text-secondary); }
 @media (max-width:899px) {
     :root[data-edition=classic] #modalBody .admin-tabs .admin-tab { grid-column:span 4; }
 }
+
+:root[data-edition=classic] :is(.classic-more,#adminPanelSite details) > summary {
+    cursor:pointer; padding:12px 0; font-size:14px; color:var(--text-secondary);
+}
+:root[data-edition=classic] .classic-more { margin-top:16px; }

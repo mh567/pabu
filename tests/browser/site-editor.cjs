@@ -85,9 +85,13 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.locator('#siteThemeSwitcher .home-theme-trigger').count(), 1, '画布包含主题快捷入口');
     assert.equal(await page.locator('#siteThemeSwitcher [role="option"]').count(), 3, '菜单列出全部主题');
 
+    assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'list');
+    assert.equal(await page.locator('.pa-title h1').innerText(),'站点导航');
+    await page.locator('[data-site-view="canvas"]').click();
+    assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'canvas');
     await page.locator('#siteThemeSwitcherTrigger').click();
     await page.locator('#siteThemeSwitcher [data-site-theme="classic"]').click();
-    await page.waitForFunction(() => document.documentElement.dataset.themeStyle === 'classic');
+    assert.equal(await page.locator('html').getAttribute('data-theme-style'),'liquid','站点草稿不改变新版后台的主题');
     assert.equal(await page.locator('#themeStyleSelect').evaluate(el => el.value), 'classic', '画布主题与设置同步');
 
     assert.equal(await page.locator('#adminTabSettings').getAttribute('aria-selected'), 'true');

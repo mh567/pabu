@@ -4933,8 +4933,8 @@
 
         applyTheme() {
             if (this.adminPage) {
-                document.documentElement.dataset.themeStyle = this.classic ? 'classic' : 'liquid';
-                document.documentElement.dataset.theme = 'light';
+                document.documentElement.dataset.themeStyle = this.classic ? 'prism' : 'liquid';
+                document.documentElement.dataset.theme = this.classic ? 'dark' : 'light';
                 syncGlassControls();
                 return;
             }
@@ -5248,7 +5248,7 @@
                 input.setSelectionRange(input.value.length, input.value.length);
                 this.handleSearchInput(input);
                 this.autoGrowPasteInput();
-                this.openShareWorkspace('text');
+                if (!this.classic) this.openShareWorkspace('text');
             };
             $('#captionShareFile').onclick = () => {
                 const input = $('#searchInput');
@@ -5969,12 +5969,14 @@
             else this.showToast('导航已添加，回到编辑栏点「保存配置」生效');
         }
 
-        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface) {
+        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface, draftFields = null) {
             surface = this.surfaceOf(surface);
             const bm = surface.getConfig().categories[catIdx]?.bookmarks[bmIdx];
             if (!bm) return;
             const iconsEnabled = () => !window.__pabuBasicHome && (surface.showIcons ?? (surface.getConfig().showBookmarkIcons === true));
-            const result = await this.showUiDialog({
+            const result = draftFields && this.v3 && this.editLayout && surface === this.homeSurface
+                ? { values: draftFields, choices: {} }
+                : await this.showUiDialog({
                 title: '编辑导航',
                 message: '更换分类时移至目标分类末尾。',
                 fields: [{ label: '标题', value: bm.title }, { label: '网址', value: bm.url }, { label: '自定义图标地址（可选）', value: bm.iconUrl || '', placeholder: '留空时自动获取' },
@@ -5990,6 +5992,7 @@
                 validate: values => this.bookmarkFieldError(values)
             });
             if (!result) return;
+            if (draftFields && this.bookmarkFieldError(result.values)) return;
             const [title, url, iconUrl] = result.values;
             const categories = surface.getConfig().categories;
             const destination = categories.find(c => c.id === result.values[3]);
@@ -6431,6 +6434,7 @@
                 onSelect: id => {
                     this.siteConfig.themeStyle = id;
                     this.selectAdminTab('settings');
+                    if (this.classic) $('.classic-more').open = true;
                     $('#adminTabSettings').focus();
                     this.applySitePreviewTheme();
                     this.renderSiteThemeSwitcher();
@@ -6732,6 +6736,32 @@
                     </section>
                 </div>`);
                 const find = selector => $(selector, root);
+                if (this.v3) {
+                    root.classList.add('v3-share');
+                    const text = find('[data-panel="text"]');
+                    text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="4"></textarea></label>
+                        <div class="protection"><label>有效期<select data-ttl>
+                            <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
+                            <option value="60">1 小时</option><option value="1440">1 天</option></select></label>
+                            <label>PIN 保护<input type="checkbox" role="switch" data-protect></label></div>
+                        <label data-pin-row hidden>4 位数字 PIN 码<input type="password" inputmode="numeric" maxlength="4" autocomplete="off" data-pin></label>
+                        <small role="alert" data-pin-error hidden>PIN 码必须是 4 位数字</small>
+                        <button data-send>创建分享</button>
+                        <small>文本在客户端加密。启用 PIN 后，服务端会在内存中保留 PIN 用于验证，请另行告知接收方。</small>`;
+                    find('[data-protect]').onchange = event => {
+                        const enabled = event.target.checked;
+                        find('[data-pin-row]').hidden = !enabled;
+                        find('[data-pin-error]').hidden = true;
+                        if (enabled) find('[data-pin]').focus();
+                        else find('[data-pin]').value = '';
+                    };
+                    if (this.shareOnly) {
+                        const bar = document.createElement('header');
+                        bar.innerHTML = '<b>Pabu　/　收发</b>';
+                        bar.append(find('[data-close]'));
+                        root.prepend(bar);
+                    }
+                }
                 this.workspace = root;
                 this.shareFocus = document.activeElement;
                 document.body.append(root);
@@ -6745,7 +6775,10 @@
                     if (!value) return find('textarea').focus();
                     const button = event.currentTarget;
                     button.disabled = true;
-                    try { await this.showPasteOptions(value); } finally { button.disabled = false; }
+                    try {
+                        if (this.v3) await this.sendProtectedText(root, value);
+                        else await this.showPasteOptions(value);
+                    } finally { button.disabled = false; }
                 };
                 const file = find('input[type=file]');
                 find('[data-file]').onclick = () => file.click();
@@ -6885,6 +6918,19 @@
                 // 6 位短码即密钥，ID 由它的散列在本地算出，服务端不参与。
                 location.assign(`/p/${await ShareCode.deriveId(pickup.code)}#${pickup.code}`);
             }
+        }
+
+        async sendProtectedText(root, content) {
+            if (root !== this.workspace) return;
+            const field = $('[data-pin]', root);
+            const pin = $('[data-protect]', root).checked ? field.value : null;
+            const ttlMinutes = Number($('[data-ttl]', root).value);
+            if (![5, 15, 60, 1440].includes(ttlMinutes)) return;
+            const invalid = pin !== null && !/^\d{4}$/.test(pin);
+            $('[data-pin-error]', root).hidden = !invalid;
+            if (invalid) return field.focus();
+            field.value = '';
+            await this.createPaste(content, pin, { ttlMinutes });
         }
 
         async showPasteOptions(content) {

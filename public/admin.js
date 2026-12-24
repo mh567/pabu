@@ -333,7 +333,27 @@
                         button.onclick = () => this.selectAdminTab(button.dataset.panel);
                         extras.append(button);
                     }
-                    $('.admin-panels').prepend(extras);
+                    const more = document.createElement('details');
+                    more.className = 'classic-more';
+                    more.innerHTML = '<summary>更多管理操作</summary>';
+                    more.append(extras);
+                    $('.admin-panels').append(more);
+                    extras.onclick = () => {
+                        more.open = false;
+                        $('.admin-tab[aria-selected="true"]')?.focus();
+                        $('#modalBody').scrollTop = 0;
+                    };
+                    const tools = document.createElement('details');
+                    tools.innerHTML = '<summary>视图与草稿</summary>';
+                    const discard = $('#siteDiscard');
+                    const hint = discard.nextElementSibling;
+                    const views = $('#adminPanelSite .site-tools');
+                    $('#siteCanvas').after(tools);
+                    tools.append(discard, hint, views);
+                    const intro = document.createElement('p');
+                    intro.className = 'fav-hint';
+                    intro.textContent = '一比一复刻访客默认首页。直接拖拽分类与链接，点 ＋ 增删，编辑后点右上角「保存并发布」生效。';
+                    $('#siteCanvas').before(intro);
                 } else if (this.v3) {
                     const rail = document.createElement('aside');
                     rail.className = 'pa-rail';
@@ -342,7 +362,13 @@
                     list.before(rail);
                     rail.append(list);
                     list.classList.add('pa-nav');
-                    $('.admin-panels').classList.add('pa-main');
+                    const main = $('.admin-panels');
+                    main.classList.add('pa-main');
+                    const heading = document.createElement('header');
+                    heading.className = 'pa-title';
+                    heading.innerHTML = '<div><small>PABU　/　ADMINISTRATION</small><h1></h1><p></p></div><button class="primary" type="button">管理邀请码</button>';
+                    heading.querySelector('button').onclick = () => this.selectAdminTab('invites');
+                    main.prepend(heading);
                     $('#modalBody').classList.add('pa-admin');
                     for (const [i, tab] of $$('.admin-tab').entries()) {
                         const icon = document.createElement('i');
@@ -396,7 +422,19 @@
                     const active = tab.dataset.panel === (parent || panel);
                     if (this.v3) {
                         tab.classList.toggle('selected', active);
-                        if (active) $('#adminTitle').textContent = '管理控制台 / ' + tab.lastChild.textContent;
+                        if (active) {
+                            const title = tab.lastChild.textContent;
+                            $('#adminTitle').textContent = '管理控制台 / ' + title;
+                            const heading = $('.pa-title');
+                            heading.querySelector('h1').textContent = title;
+                            heading.querySelector('p').textContent = ({
+                                overview: '站点状态与最近活动', site: '维护新访客看到的站点默认导航',
+                                sync: '查看各用户的同步用量与授权情况'
+                            })[panel] || '管理站点配置与管理员访问';
+                            heading.querySelector('button').hidden = panel !== 'sync';
+                            $('#modalBody').scrollTop = 0;
+                            $('.admin-panels').scrollTop = 0;
+                        }
                     }
                     tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1;
                     tab.classList.toggle('is-active', active);
@@ -657,7 +695,7 @@
                     };
                 }
                 for (const button of $$('[data-site-view]')) button.onclick = () => this.setSiteView(button.dataset.siteView);
-                this.setSiteView('canvas');
+                this.setSiteView(this.v3 ? 'list' : 'canvas');
                 $('#siteSnapshotExport').onclick = () => this.exportSiteSnapshot();
                 $('#siteSnapshotChoose').onclick = () => $('#siteSnapshotFile').click();
                 $('#siteSnapshotFile').onchange = async event => {

@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v101');
+            assert.equal((await res.json()).cache,'pabu-v106');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -683,4 +683,17 @@ test('新版分类调整进入保存候选和离页保护，旧版仍以已落�
         app.localSettingsDraft=null;
         assert.equal(app.localNavigationCandidate().categories[0].bookmarks[0].id,'onea');
     }
+});
+
+test('新版修改书签使用已有字段校验并仅改动本机草稿',async()=>{
+    const {app}=home();
+    app.v3=app.editLayout=true;
+    const draft=app.localSettingsDraft=structuredClone(app.config);
+    const surface=app.homeSurface={getConfig:()=>draft,changed(){}};
+    await app.editHomeBookmark(0,0,surface,['无效','file:///local','','two']);
+    assert.equal(app.localSettingsChanged(),false);
+    await app.editHomeBookmark(0,0,surface,['新标题','https://example.test/new','','two']);
+    assert.equal(draft.categories[1].bookmarks.at(-1).title,'新标题');
+    assert.equal(app.config.categories[0].bookmarks[0].title,'a');
+    assert.equal(app.localSettingsChanged(),true);
 });

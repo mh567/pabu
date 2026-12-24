@@ -18,3 +18,48 @@
 .share-shell .share-desk :is([data-send],[data-file]) {
     width:100%; padding:13px; border:0; border-radius:13px; background:linear-gradient(#c9e7ff,#92caff); color:#10284a; font-weight:700;
 }
+
+.share-shell.v3-share {
+    background:#03102750; backdrop-filter:blur(4px); color-scheme:dark;
+    --panel32:linear-gradient(145deg,#394f6eda,#132542f0 75%);
+}
+.share-shell.v3-share.standalone {
+    display:block; overflow:auto; padding:clamp(12px,4vw,48px);
+    background:linear-gradient(#061125bb,#08162bdc),url(/v3/night.jpg) center/cover fixed;
+}
+.v3-share.standalone > header {
+    display:flex; align-items:center; justify-content:space-between; max-width:688px; margin:0 auto 16px;
+}
+.v3-share > header button { color:inherit; background:none; border:0; cursor:pointer; min-height:32px; }
+.v3-share .share-desk {
+    margin:auto; width:min(100%,540px); padding:20px; background:var(--panel32); backdrop-filter:blur(26px) saturate(145%);
+    border:1px solid #ffffff36; border-radius:24px; box-shadow:inset 0 1px 1px #ffffff38,0 18px 54px #020a2040;
+    font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;
+}
+.v3-share.standalone .share-desk { width:min(100%,688px); max-height:none; }
+.v3-share .share-desk > header strong { font-size:18px; }
+.v3-share .share-desk > nav { margin:14px 0 18px; padding:4px; gap:0; background:#0a193551; border:1px solid #e3f1ff24; }
+.v3-share .share-desk > nav button { background:none; border:0; min-height:38px; padding:8px; }
+.v3-share .share-desk > nav [aria-pressed=true] { background:#dceeff35; }
+.v3-share [data-panel=text], .v3-share label { display:grid; gap:12px; min-width:0; }
+.v3-share label { gap:6px; font-weight:500; }
+.v3-share .protection { display:grid; grid-template-columns:1fr 1fr; gap:20px; align-items:end; }
+.v3-share .protection label:last-child { display:flex; align-items:center; justify-content:space-between; min-height:42px; }
+.v3-share .share-desk label :is(textarea,select,input) {
+    width:100%; min-width:0; min-height:42px; margin:0; padding:10px 12px;
+    border-radius:12px; border:1px solid #ffffff36; background:#0a193551; color:#f6faff; font:inherit;
+}
+.v3-share .share-desk label textarea { min-height:110px; }
+.v3-share .share-desk label [data-protect] {
+    appearance:none; width:34px; min-height:20px; height:20px; border-radius:20px;
+    padding:3px; background:#ffffff36; border:none; cursor:pointer;
+}
+.v3-share [data-protect]::before { content:''; display:block; height:14px; width:14px; background:white; border-radius:50%; }
+.v3-share .share-desk label [data-protect]:checked { background:#367df5; }
+.v3-share [data-protect]:checked::before { margin-left:auto; }
+.v3-share small { color:#c1d4eb; font-size:12px; }
+.v3-share [role=alert] { color:#ffc6cc; }
+@media(max-width:560px) {
+    .share-shell.v3-share.standalone { padding:12px; }
+    .v3-share .share-desk { padding:16px; }
+}

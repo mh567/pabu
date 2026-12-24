@@ -151,3 +151,22 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.equal(await page.locator('.backboard > .site-footer').count(),1);
     assert.equal(await page.locator('#grid a.bookmark').count(),total);
 });
+
+for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+    test('browser: 新版导航备份可见并保留焦点 '+viewport.width,async t=>{
+        const {app,page}=await fixture(t);
+        await page.setViewportSize(viewport);
+        await page.goto(app.base+'/v3/');
+        const host=page.locator('#v3Home');
+        await host.getByRole('button',{name:'偏好设置'}).click();
+        await host.getByRole('button',{name:/导入、导出与恢复/}).click();
+        const dialog=host.getByRole('dialog',{name:'导航备份'});
+        await dialog.waitFor();
+        await page.waitForFunction(()=>document.querySelector('#v3Home').shadowRoot.activeElement?.matches('.choose'));
+        const rect=await dialog.boundingBox();
+        assert.ok(rect.y>=0 && rect.y+rect.height<=viewport.height);
+        assert.equal(await page.evaluate(()=>window.app.editLayout),false);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+    });
+}
