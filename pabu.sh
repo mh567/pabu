@@ -195,8 +195,13 @@ load_env() {
 
 get_config() {
     load_env
-    PORT="${SERVER_PORT:-4001}"
-    HOST="${SERVER_HOST:-127.0.0.1}"
+    # 与服务和就绪探测共用解析器，保留 .env 导出的 HOST、PORT 原值。
+    local endpoint
+    endpoint=$("$NODE_BIN" -e '
+        const { server } = require(process.argv[1]);
+        console.log(server.host, server.port);
+    ' "$APP_DIR/server-config/index.js") || return 1
+    read -r LISTEN_HOST LISTEN_PORT <<< "$endpoint"
 }
 
 fetch_text() {
@@ -523,7 +528,7 @@ do_install() {
     fi
     echo ""
     echo -e "${CYAN}── 访问信息 ──${NC}"
-    echo "  访问地址:     http://${HOST}:${PORT}"
+    echo "  访问地址:     http://${LISTEN_HOST}:${LISTEN_PORT}"
     echo -e "  管理密码:     ${YELLOW}admin123${NC} (首次登录后必须修改)"
     echo ""
     echo -e "${CYAN}── 管理命令 ──${NC}"
@@ -586,7 +591,7 @@ stop_manual_process() {
 }
 
 do_start() {
-    get_config
+    get_config || return 1
 
     if has_app_systemd_service; then
         if systemctl is-active --quiet "${APP_NAME}.service"; then
@@ -617,10 +622,10 @@ do_start() {
         return 0
     fi
 
-    if check_port "$PORT"; then
-        log_error "端口 ${PORT} 已被占用"
+    if check_port "$LISTEN_PORT"; then
+        log_error "端口 ${LISTEN_PORT} 已被占用"
         if check_command lsof; then
-            lsof -i:${PORT} | head -3
+            lsof -i:${LISTEN_PORT} | head -3
         fi
         exit 1
     fi
@@ -696,12 +701,12 @@ do_status() {
         echo -e "  运行模式: 手动"
         echo -e "  状态:     ${GREEN}运行中${NC}"
         echo "  PID:      ${pid}"
-        echo "  地址:     http://${HOST}:${PORT}"
+        echo "  地址:     http://${LISTEN_HOST}:${LISTEN_PORT}"
         echo ""
 
         if check_command curl; then
             local http_code
-            http_code=$(curl -s -o /dev/null -w "%{http_code}" "http://${HOST}:${PORT}/api/health" 2>/dev/null || echo "000")
+            http_code=$(curl -s -o /dev/null -w "%{http_code}" "http://${LISTEN_HOST}:${LISTEN_PORT}/api/health" 2>/dev/null || echo "000")
             if [ "${http_code}" = "200" ]; then
                 echo -e "  健康检查: ${GREEN}正常${NC}"
             else
@@ -732,6 +737,60 @@ do_logs() {
     tail -f "${LOG_FILE}"
 }
 
+# 仅更新和失败恢复需要确认应用已就绪。
+wait_update_ready() {
+    "$NODE_BIN" <<'NODE'
+const { server } = require("./server-config/index.js");
+const expected = require("./version.json");
+const http = require(server.https.enabled ? "node:https" : "node:http");
+const { setTimeout: delay } = require("node:timers/promises");
+const host = server.host === "0.0.0.0" ? "127.0.0.1" : server.host === "::" ? "::1" : server.host;
+
+function read(path, signal) {
+    return new Promise((resolve, reject) => {
+        const req = http.get({ host, port: server.port, path, signal, agent: false }, res => {
+            if (res.statusCode !== 200) {
+                res.destroy();
+                return reject(new Error("HTTP " + res.statusCode));
+            }
+            let data = "";
+            res.setEncoding("utf8");
+            res.on("error", reject);
+            res.on("data", chunk => {
+                data += chunk;
+                if (data.length > 4096) res.destroy(new Error("response too large"));
+            });
+            res.on("end", () => {
+                try { resolve(JSON.parse(data)); } catch (error) { reject(error); }
+            });
+        });
+        req.on("error", reject);
+    });
+}
+
+async function ready() {
+    let consecutive = 0;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        if (attempt) await delay(500);
+        const signal = AbortSignal.timeout(1000);
+        try {
+            const health = await read("/api/health", signal);
+            const healthy = health.status === "ok" && Number.isFinite(Date.parse(health.timestamp));
+            const version = healthy && await read("/api/version", signal);
+            const matched = healthy && version.version === expected.version && version.releaseDate === expected.releaseDate;
+            consecutive = matched ? consecutive + 1 : 0;
+            if (consecutive === 2) return true;
+        } catch {
+            consecutive = 0;
+        }
+    }
+    return false;
+}
+setTimeout(() => process.exit(1), 8000);
+ready().then(ok => process.exit(ok ? 0 : 1));
+NODE
+}
+
 do_update() {
     ensure_local_install
     print_banner
@@ -744,6 +803,15 @@ do_update() {
         old_version=$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' version.json | cut -d'"' -f4)
     fi
     log_info "当前版本: ${old_version:-未知}"
+
+    local pending="$APP_DIR/.pabu-update-pending"
+    if [ "${1:-}" = retry ] || [ -d "$pending" ]; then
+        log_step "恢复本地版本的依赖并启动服务..."
+        do_stop || return 1
+        finish_update "$pending"
+        log_info "本地更新恢复完成"
+        return 0
+    fi
 
     log_step "检查最新版本..."
     get_latest_source
@@ -799,13 +867,7 @@ do_update() {
     done
     rm -rf "$backup_dir"
 
-    log_step "更新依赖..."
-    install_dependencies
-
-    chmod +x "${APP_NAME}.sh"
-
-    log_step "启动服务..."
-    do_start
+    finish_update "$pending"
 
     echo ""
     log_info "更新完成!"
@@ -813,16 +875,41 @@ do_update() {
     echo -e "${CYAN}版本更新: ${old_version:-未知} → ${LATEST_VERSION}${NC}"
 
     if [ -f "CHANGELOG.json" ]; then
-        echo ""
-        echo -e "${CYAN}── 更新亮点 ──${NC}"
-        grep -o '"highlights"[[:space:]]*:[[:space:]]*\[[^]]*\]' CHANGELOG.json | head -1 | \
-            sed 's/"highlights"[[:space:]]*:[[:space:]]*\[//; s/\]//; s/"//g; s/,/\n/g' | \
-            while read -r line; do
-                line=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-                [ -n "$line" ] && echo "  • $line"
-            done
+        "$NODE_BIN" -e '
+            const items = require("./CHANGELOG.json").versions?.[0]?.highlights;
+            if (!Array.isArray(items)) process.exit(0);
+            const highlights = items.filter(item => typeof item === "string" && item.trim());
+            if (highlights.length) console.log("\n更新亮点");
+            for (const item of highlights) console.log("  • " + item);
+        '
     fi
     echo ""
+}
+
+finish_update() {
+    # 文件已就位。任何失败或进程退出都保留本地恢复入口。
+    local pending_dir="$1"
+    mkdir -p "$pending_dir"
+    log_step "更新依赖..."
+    install_dependencies || return $?
+
+    chmod +x "${APP_NAME}.sh"
+    log_step "启动服务..."
+    do_start
+    if ! wait_update_ready; then
+        log_error "应用就绪检查失败，请核对监听配置与日志后重新执行 update"
+        return 1
+    fi
+    if has_app_systemd_service; then
+        if ! systemctl is-active --quiet "${APP_NAME}.service"; then
+            log_error "就绪检查后 systemd 服务已停止，请检查服务日志"
+            return 1
+        fi
+    elif ! is_running; then
+        log_error "就绪检查后服务进程已退出，请检查服务日志"
+        return 1
+    fi
+    rmdir "$pending_dir"
 }
 
 do_uninstall() {
@@ -959,7 +1046,7 @@ EOF
         echo "  服务名称: ${APP_NAME}"
         echo "  状态:     运行中"
         echo "  开机自启: 已启用"
-        echo "  访问地址: http://${HOST}:${PORT}"
+        echo "  访问地址: http://${LISTEN_HOST}:${LISTEN_PORT}"
         echo ""
         echo "  管理命令:"
         echo "    sudo systemctl status ${APP_NAME}"
@@ -1003,7 +1090,8 @@ show_help() {
     echo ""
     echo "安装与部署:"
     echo "  install     安装 Pabu（下载最新 Release 源码）"
-    echo "  update      更新到最新版本（保留配置与数据）"
+    echo "  update      恢复未完成的更新或更新到最新版本"
+    echo "  retry-update  重新安装本地依赖并启动服务（旧版更新失败后使用）"
     echo "  uninstall   完全卸载"
     echo ""
     echo "服务管理:"
@@ -1045,6 +1133,7 @@ main() {
         status)     do_status ;;
         logs)       do_logs ;;
         update)     do_update ;;
+        retry-update) do_update retry ;;
         uninstall)  do_uninstall ;;
         enable)     do_enable ;;
         disable)    do_disable ;;
