@@ -18,11 +18,11 @@ function fixture(fetch) {
     const storage = new Map();
     const sessionStorage = { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) };
     const window = { NavigationSchema: schema, addEventListener() {} };
-    const ctx = vm.createContext({ fetch, location:{}, window, document, requestAnimationFrame: fn => fn(), sessionStorage, crypto, structuredClone, TextEncoder, AbortController, AbortSignal, clearTimeout, console });
+    const ctx = vm.createContext({ fetch, URL, location:{}, window, document, requestAnimationFrame: fn => fn(), sessionStorage, crypto, structuredClone, TextEncoder, AbortController, AbortSignal, clearTimeout, console });
     vm.runInContext(read('app.js').replace('    let app;', '    window.test = { App, API }; let app;'), ctx);
     vm.runInContext(read('admin.js'), ctx);
     const { App, API } = window.test;
-    Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(window.createAdminMethods({ $, $$: () => [], API })));
+    Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(window.createAdminMethods({ $, $$: () => [], API, uid: () => 'new-link' })));
     const posts = [];
     if (!fetch) API.post = async (route, body) => { posts.push(structuredClone(body)); return { success: true, revision: body.revision + 1 }; };
     const app = Object.assign(Object.create(App.prototype), {
@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=111'));
+        assert.ok(assets.includes('core/app.js?v=116'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4257,4 +4257,101 @@ test('PAB28 改密成功清理敏感状态并以新密码仅读取已发布基�
     assert.equal(page.app.navigationRevision,baseline.revision);
     assert.deepEqual(page.app.siteConfig,baseline.config);
     assert.deepEqual(routes.filter(([url])=>url.includes('navigation')),[['/api/admin/navigation','GET']]);
+});
+
+test('新版列表按提交的分类加入草稿，换分类保留图标，预览和发布隔离设置及个人导航', async () => {
+    const { app, posts } = fixture();
+    app.v3 = true;
+    app.siteConfig.categories.push({id:'other', name:'其他', bookmarks:[]});
+    app.siteConfig.theme='dark';
+    app.siteSurface = { getConfig:()=>app.siteConfig, changed:()=>app.markConfigDirty() };
+    app.renderGrid = surface => assert.equal(surface,app.siteSurface);
+    const values = ['新站点','https://site.test/','other','https://site.test/icon.png'];
+    app.showUiDialog = async dialog => {
+        assert.equal(dialog.fields[2].value,'c');
+        assert.equal(dialog.fields[2].items[1].value,'other');
+        assert.ok(dialog.validate(['站点','bad','other','']));
+        assert.ok(dialog.validate(['站点',values[1],'other','bad']));
+        assert.equal(dialog.validate(values),'');
+        return {values};
+    };
+    assert.equal(await app.addSiteListLink('c'),true);
+    assert.equal(posts.length,0);
+    assert.equal(app.siteConfig.categories[1].bookmarks[0].iconUrl,values[3]);
+    app.moveBookmark(1,0,0,1,app.siteSurface);
+    const candidate=app.siteCandidate('site');
+    assert.equal(candidate.categories[0].bookmarks[1].title,values[0]);
+    assert.equal(candidate.categories[0].bookmarks[1].iconUrl,values[3]);
+    assert.equal(candidate.theme,'auto');
+    app.showUiDialog = async options => {
+        assert.equal(options.sitePreview,true);
+        assert.deepEqual(options.preview,candidate);
+        return null;
+    };
+    assert.equal(await app.confirmSitePublish(candidate),false);
+    assert.equal(posts.length,0);
+    await app.saveSiteNavigation();
+    assert.deepEqual(posts[0].config,structuredClone(candidate));
+    assert.equal(app.siteConfig.theme,'dark');
+    assert.deepEqual(app.config,{personal:true});
+});
+
+test('新版列表取消、会话变化或站点草稿替换后不写入旧弹窗数据',async()=>{
+    for(const action of ['cancel','logout','replace']){
+        const {app}=fixture();
+        app.siteSurface={};
+        const initial=app.siteConfig;
+        app.showUiDialog=async()=>{
+            if(action==='cancel')return null;
+            if(action==='logout')app.privateEpoch++;
+            if(action==='replace')app.siteConfig=base();
+            return {values:['新站点','https://site.test/','c','']};
+        };
+        assert.equal(await app.addSiteListLink('c'),false);
+        assert.deepEqual(app.siteConfig,base());
+        assert.deepEqual(initial,base());
+    }
+});
+
+test('新版列表隔离 HTTP 新增到非首分类，确认发布后重新读取站点和访客默认导航', async t => {
+    const site = await require('./helpers/installation').installation(t);
+    const password = crypto.randomUUID() + 'Ab9!';
+    fs.writeFileSync(site.dir + '/.admin-password.json', JSON.stringify({passwordHash:await require('bcrypt').hash(password,4)}));
+    const original = base();
+    original.categories.push({id:'second', name:'第二组', bookmarks:[]});
+    fs.writeFileSync(site.dir + '/config.json', JSON.stringify(original));
+    await site.start();
+    const login = await site.request('/api/verify-password', { password, body:{} });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const { app, API, nodes } = fixture();
+    API.get = async path => (await site.request(path, {cookie})).json();
+    API.post = async (path, body) => {
+        const response = await site.request(path, {cookie, body});
+        assert.equal(response.status,200);
+        return response.json();
+    };
+    app.siteLoaded = false;
+    await app.loadSiteEditor();
+    app.v3 = true;
+    app.siteSurface = { getConfig:()=>app.siteConfig, changed:()=>app.markConfigDirty() };
+    app.renderGrid = app.renderSiteEditor = () => {};
+    nodes.set('#saveBtn',{});
+    nodes.set('#modalBody',{});
+    app.showUiDialog = async () => ({values:['第二项','https://second.test/','second','']});
+    assert.equal(await app.addSiteListLink('c'),true);
+    const route = '/api/admin/navigation';
+    assert.equal((await API.get(route)).config.categories[1].bookmarks.length,0);
+    app.showUiDialog = async options => {
+        assert.equal(options.confirmText,'确认发布');
+        assert.equal(options.preview.categories[1].bookmarks[0].title,'第二项');
+        return {};
+    };
+    await app.save();
+    const saved = await API.get(route);
+    assert.equal(saved.revision,2);
+    assert.equal(saved.config.categories[1].bookmarks[0].title,'第二项');
+    assert.deepEqual(saved.config.categories[0],original.categories[0]);
+    const guest = await (await site.request('/api/config')).json();
+    assert.deepEqual(guest.categories,saved.config.categories);
+    assert.deepEqual(app.config,{personal:true});
 });

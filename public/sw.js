@@ -1,20 +1,20 @@
-const CACHE = 'pabu-v111';
+const CACHE = 'pabu-v116';
 const ADMIN_STYLE = 'sha384-bUjDUEq+R73xwBwkFbmqczB3ldBkzk8lR0AVrbQWOLHG/E3kYcLrX9BDs6RN6lg9';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=111": "sha384-YYHcAhvvLYeYAuLUTaeN5JU2b9bAJk1krCEH0e91PPcVdjcomuQf8yev37aGBhYk",
-    "/core/share-code.js?v=111": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=111": "sha384-efEkZKriVkDnKWiMU/SOBYpvmA1tD8EcBzQnzs780u/jrymYbARKAeswElPc9Qc5",
-    "/core/app.js?v=111": "sha384-x+j7UWcuM/BNAY4wFjEul2hh0oVMOKknjgRx+XDrwLJ7czBlGOzwJA/LEY+SBVrp",
+    "/core/navigation-schema.js?v=116": "sha384-YYHcAhvvLYeYAuLUTaeN5JU2b9bAJk1krCEH0e91PPcVdjcomuQf8yev37aGBhYk",
+    "/core/share-code.js?v=116": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=116": "sha384-efEkZKriVkDnKWiMU/SOBYpvmA1tD8EcBzQnzs780u/jrymYbARKAeswElPc9Qc5",
+    "/core/app.js?v=116": "sha384-x+j7UWcuM/BNAY4wFjEul2hh0oVMOKknjgRx+XDrwLJ7czBlGOzwJA/LEY+SBVrp",
     "/styles.css": "sha384-rYKr1b6XDMnfBQJupd1hi2TOU8Yszd0lAge8O1zr8fyLXPbAGraPCVeX87l0J073",
     "/themes.css": "sha384-Z88NOpbMPHx/TxbxTYjxqOQTIHf7vCPJ6TEhU6jYwGRbI8KQTiTMOqv+dH1A2t0u",
     "/home-controls.css": "sha384-sRgxwJH5cGM8jDsDGA8urF2v2vTGwxi4k4y5aixR3soRTC8u7HP952cpohed4ARO",
-    "/index.html": "sha384-RVoU05gUqKPUvZdNrZDdTwoI7vZHNVQhsdnXxNKuPUojGaByd76D9vdRM7hYMjAC",
-    "/": "sha384-RVoU05gUqKPUvZdNrZDdTwoI7vZHNVQhsdnXxNKuPUojGaByd76D9vdRM7hYMjAC"
+    "/index.html": "sha384-vrw/r5fiWvzcVzt+EAtHBCLK4JAFnpsSNSnJNTsjXJbD6VP4E6ATMpdy+kWbQ4m1",
+    "/": "sha384-vrw/r5fiWvzcVzt+EAtHBCLK4JAFnpsSNSnJNTsjXJbD6VP4E6ATMpdy+kWbQ4m1"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-GVbF8XxEq1EwOAlEAyE7luNbGLrzfSLcSA2cA260VP6Q+mPz78eJT4TXGsf35RkB",
-    "/v3/home.js": "sha384-s0PmBEqJQNLFRManmIRcBYis8VQfR17gQaJfM2Hc4QY7O81opZcFUoKeZ2yritM5",
+    "/v3/home.js": "sha384-7ct8gpOad1i+//JnzsNxg27eN8a6m0F5xCh8Mwul2QmkoVtSskG30Rg/6S6PyDjD",
     "/v3/home.css": "sha384-byu3O8QNfuus7VPaf9Lg1wCqA3vTjH8TKhUxEQsvWUFrWF0pQvGnNwzVbVvyRt8P",
     "/v3/share.css": "sha384-Z+lKDbHJq3H0lyBoi+ftXZ8qbF3+zhG7kXjZblsf2zR6iktnjU5646DpdZbL+hPC",
     "/v3/ui.css": "sha384-jKIGeu3ekepOo+eMQwZ0XTwAgOBjjVBWvy3+/vVm+2797GQTYkAAIOyPBgIMyNm8",

@@ -95,6 +95,8 @@ export type GlassSearchProps = {
   material?: GlassMaterial
   /** Clear glass: how much tint covers the backdrop (0–1, default 0.74). */
   tint?: number
+  /** Containing backdrop for a search field inside a shadow root. */
+  backdrop?: string
   /** Clear glass: how much the backdrop is frosted, in px like CSS `blur()` (default 3.5). */
   blur?: number
   /** Fine-tuning of the glass (see GlassOptics). */
@@ -247,6 +249,7 @@ export function GlassSearch({
   limit = 50,
   material = 'clear',
   tint = 0.74,
+  backdrop,
   blur = 3.5,
   optics,
   tempo,
@@ -556,7 +559,7 @@ export function GlassSearch({
         className={`group/glass absolute inset-x-0 top-0 h-12 cursor-text rounded-[24px] text-[16px] ${fallback[material]}`}
       >
         {/* The glass layer must be the host's first child. It is shaded for the field's height, however far it has opened. */}
-        <GlassLayer material={material} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />
+        <GlassLayer material={material} backdrop={backdrop} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />
         <div ref={clip} className="absolute inset-x-0 top-0 h-12 overflow-hidden rounded-[inherit]">
           <div className="flex h-12 items-center gap-2.5 pl-4 transition-[padding] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none" style={{ paddingRight: apart ? room + 8 : 14, transitionDuration: `${apart ? time.rowMs : time.rowBackMs}ms` }}>
             <Lens />

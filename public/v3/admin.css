@@ -115,8 +115,40 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 #modalBody.pa-admin .site-tools:has([data-site-view=canvas][aria-pressed=true]) input { display:none; }
 #modalBody.pa-admin .site-tools [aria-pressed=false]::before { content:'切换到'; }
 #modalBody.pa-admin #adminPanelSettings .setting-row:has(select) { padding:14px 0; background:transparent; }
-#modalBody.pa-admin #adminPanelSettings .setting-row label:has(select) { display:grid; gap:10px; width:100%; }
+#modalBody.pa-admin #adminPanelSettings .setting-row label:has(select) { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; width:100%; }
 #modalBody.pa-admin #adminPanelSettings .setting-row :is(.admin-select,.local-select-button) { width:100%; max-width:none; min-height:52px; }
 @media(max-width:899px) {
     #modalBody.pa-admin .admin-tabs.pa-nav .admin-tab:nth-child(n) { grid-column:auto; width:100%; height:44px; }
 }
+
+/* 列表与画布使用同一站点草稿，每次只展示当前视图。 */
+#modalBody.pa-admin #siteCanvas[data-view=list],
+#modalBody.pa-admin .pa-list:has(+ #siteCanvas[data-view=canvas]),
+#modalBody.pa-admin .pa-link[hidden],
+#modal:has(.pa-admin #adminPanelSite:not([hidden])) #saveBtn { display:none; }
+#modalBody.pa-admin .site-list-title { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #dae7f0; padding-bottom:12px; }
+#modalBody.pa-admin .site-list-title h2 { font-size:14px; margin:0; }
+#modalBody.pa-admin .site-list-title p { font-size:12px; margin:3px 0 0; }
+#modalBody.pa-admin #siteRevision { font-size:11px; color:#19644f; }
+#modalBody.pa-admin .site-preview summary { display:inline-block; margin:8px 4px; border:1px solid #91a8b8; border-radius:10px; padding:10px; }
+#modalBody.pa-admin .site-tools { margin:10px 0; }
+#modalBody.pa-admin .pa-link :is(b,span,select) { min-width:0; overflow-wrap:anywhere; }
+#modalBody.pa-admin .pa-link i { flex:none; cursor:grab; }
+#modalBody.pa-admin .pa-link small { display:block; color:#526985; font-size:12px; }
+#modalBody.pa-admin .pa-link select { width:100%; min-height:36px; font-size:13px; padding:6px 8px; }
+#modalBody.pa-admin .catTools .devrow { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+#modalBody.pa-admin .catTools b { flex:1; overflow-wrap:anywhere; }
+#modalBody.pa-admin .catTools button { min-height:40px; }
+:root[data-edition=v3] .ui-dialog-overlay:has([aria-label="添加导航"],[aria-label="编辑导航"]) { backdrop-filter:blur(5px); }
+:root[data-edition=v3] .ui-dialog:is([aria-label="添加导航"],[aria-label="编辑导航"]) { width:min(460px,calc(100vw - 24px)); color:#162f50; background:linear-gradient(145deg,#f6faff,#e7f1fb); border-radius:22px; padding:18px; }
+:root[data-edition=v3] .ui-dialog:has(select[name^=field]) .ui-dialog-actions .btn { flex:1; min-height:44px; }
+@media(max-width:560px) {
+    #modalBody.pa-admin .pa-link { grid-template-columns:minmax(0,1fr) 78px; gap:6px; padding:12px 2px; }
+    #modalBody.pa-admin .pa-link>span:last-child { justify-content:flex-start; padding-left:40px; }
+    #modalBody.pa-admin .pa-link button { min-height:38px; }
+    #modalBody.pa-admin .pa-title button.primary { min-height:42px; }
+}
+#modalBody.pa-admin #enginesSection { display:block; max-height:none; height:auto; padding:0; overflow:visible; }
+#modalBody.pa-admin #enginesEditor .devrow { display:grid; grid-template-columns:1fr auto auto; gap:14px; padding:10px 0; }
+#modalBody.pa-admin #enginesEditor .devrow span { overflow-wrap:anywhere; min-width:0; }
+#modalBody.pa-admin #enginesEditor button { min-height:40px; color:#264568; background:none; border:none; }

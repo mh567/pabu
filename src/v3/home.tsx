@@ -311,7 +311,7 @@ function Home({app,root,revision}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.28} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -379,9 +379,11 @@ function Home({app,root,revision}) {
             <button className="plain" onClick={()=>byId('localHtmlBtn').click()}>导出 HTML</button>
             {failure&&<p role="alert">{failure}。当前草稿已保留，请先导出副本。</p>}
             {!byId('localAdoptBtn').hidden&&<button className="danger" onClick={()=>{dismiss();byId('localAdoptBtn').click()}}>采用其他标签页版本</button>}
-            <button onClick={()=>show('导航备份')}>导航备份与恢复</button>
-            <button onClick={()=>show('管理引擎')}>管理搜索引擎</button>
-            <button onClick={()=>show('网站图标')}>网站图标</button>
+            <button className="plain" onClick={()=>show('导航备份')}>导航备份与恢复</button>
+            <details><summary>更多编辑选项</summary><div className="stack">
+                <button onClick={()=>show('管理引擎')}>管理搜索引擎</button>
+                <button onClick={()=>show('网站图标')}>网站图标</button>
+            </div></details>
             <button className="primary" onClick={save}>{failure?'重试保存':'保存到本机'}</button>
             <button onClick={dismiss}>返回编辑</button>
         </div>}

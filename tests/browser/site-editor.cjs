@@ -29,7 +29,7 @@ async function loginAdmin(page) {
     await page.locator('#modal').waitFor({ state: 'visible' });
     await page.locator('#adminPanelSync').waitFor({state:'visible'});
     await page.locator('#adminTabSite').click();
-    await page.locator('#siteGrid').waitFor({ state: 'visible' });
+    await page.locator('#adminPanelSite .pa-list').waitFor({ state: 'visible' });
 }
 
 async function addCategory(page, host, name) {
@@ -49,12 +49,14 @@ test('browser: /admin canvas edits the site navigation while the local homepage 
     await page.getByRole('heading', { name: '本地保留分类', exact: true }).waitFor();
 
     await loginAdmin(page);
+    await page.locator('[data-site-view="canvas"]').click();
+    await page.locator('#siteGrid').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#siteGrid').getByRole('heading', { name: '本地保留分类', exact: true }).count(), 0,
         '站点画布不读取管理员本人的本地导航');
 
     await addCategory(page, '#siteGrid', '站点新分类');
     await page.locator('#siteGrid').getByRole('heading', { name: '站点新分类', exact: true }).waitFor();
-    await page.locator('#saveBtn').click();
+    await page.locator('.pa-title button').click();
     await page.getByRole('button', { name: '确认发布', exact: true }).click();
     await page.getByText('站点导航已保存并发布', { exact: true }).waitFor();
 
@@ -110,7 +112,7 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.locator('#editHomepageBtn').count(), 0, '不再跳到首页编辑');
     assert.equal(await page.locator('#adminTabSite').innerText(), '站点导航');
     assert.equal(await page.locator('#adminTabSync').innerText(), '同步用户');
-    assert.equal(await page.locator('#saveBtn').innerText(), '保存并发布');
+    assert.equal(await page.locator('.pa-title button').innerText(), '预览发布 ↗');
 
     // 仅本例切换了站点主题，经正式离开确认放弃。
     assert.equal(await page.evaluate(() => window.app.configDirty), true);

@@ -252,6 +252,8 @@
                     if (tab) tab.dataset.dirty = String(changed);
                     if (discard) discard.disabled = !changed || !!this.pendingNavigation;
                 }
+                const version = $('#siteRevision');
+                if (version) version.textContent = 'v' + this.navigationRevision + ' · ' + (changes.site ? '未发布草稿' : '已发布');
                 const original = $('#siteOriginal');
                 if (original) original.hidden = !this.originalSiteDraft;
                 const status = $('#configSaveStatus');
@@ -378,6 +380,11 @@
                     main.classList.add('pa-main');
                     this.mountSiteListTools();
                     const icons = $('#siteIconsToggle').closest('.setting-row');
+                    const engines = $('#enginesSection');
+                    const holder = engines.parentElement;
+                    engines.classList.remove('collapsed');
+                    icons.before(engines);
+                    holder.remove();
                     icons.parentElement.append(icons);
                     const heading = document.createElement('header');
                     heading.className = 'pa-title';
@@ -446,7 +453,15 @@
                                 overview: '站点状态与最近活动', site: '维护新访客看到的站点默认导航',
                                 sync: '查看各用户的同步用量与授权情况'
                             })[panel] || '管理站点配置与管理员访问';
-                            heading.querySelector('button').hidden = panel !== 'sync';
+                            const action = heading.querySelector('button');
+                            action.hidden = !['sync', 'site'].includes(panel);
+                            action.textContent = panel === 'site' ? '预览发布 ↗' : '管理邀请码';
+                            action.onclick = () => {
+                                if (panel === 'sync') return this.selectAdminTab('invites');
+                                if (this.sectionDirty('site')) return this.save();
+                                return this.showUiDialog({ title: '预览站点导航', message: '当前站点导航已发布，暂无更改。',
+                                    preview: this.siteCandidate('site'), sitePreview: true, notice: true, confirmText: '关闭' });
+                            };
                             $('#modalBody').scrollTop = 0;
                             $('.admin-panels').scrollTop = 0;
                         }
@@ -540,57 +555,148 @@
                 this.replaceSiteDraft(discard ? this.siteConfig : draft);
             }
 
+            syncPanelSelects() {
+                // 列表行保留原生分类选择，避免刷新设置时给每行重复挂载菜单。
+                if (this.v3) this.syncThemedSelects('#modalBody .admin-panel:not(#adminPanelSite)', 'admin-select');
+                else this.syncAdminSelects();
+            }
+
+            async addSiteListLink(initialId) {
+                const config = this.siteConfig;
+                const surface = this.siteSurface;
+                const epoch = this.privateEpoch;
+                if (!surface || !config?.categories.length) return false;
+                const result = await this.showUiDialog({
+                    title: '添加导航',
+                    fields: [
+                        { label: '显示名称' }, { label: '网址', placeholder: 'https://' },
+                        { label: '分类', value: initialId, items: config.categories.map(c => ({ value: c.id, label: c.name })) },
+                        { label: '自定义图标地址（可选）', placeholder: 'https://' }
+                    ],
+                    confirmText: '应用到草稿',
+                    validate: ([name, url, id, icon]) => this.bookmarkFieldError([name, url, icon]) ||
+                        (!config.categories.some(c => c.id === id) ? '请选择有效分类' : '')
+                });
+                if (!result || epoch !== this.privateEpoch || surface !== this.siteSurface || config !== this.siteConfig) return false;
+                const [name, url, id, icon] = result.values.map(s => s.trim());
+                const destination = config.categories.find(c => c.id === id);
+                if (!destination) return false;
+                const item = { id: uid(), title: name, url, ...(icon ? { iconUrl: icon } : {}) };
+                const candidate = this.siteCandidate('site');
+                candidate.categories.find(c => c.id === id).bookmarks.push(item);
+                try { window.NavigationSchema.validate(candidate); }
+                catch (error) { this.showToast(error.message, 'error'); return false; }
+                destination.bookmarks.push(item);
+                this.renderGrid(surface);
+                surface.changed();
+                return true;
+            }
+
             mountSiteListTools() {
                 const tools = $('#adminPanelSite .site-tools');
                 const grid = $('#siteGrid');
-                const preview = document.createElement('details');
-                preview.className = 'site-preview';
-                preview.innerHTML = '<summary>展开真实首页预览</summary>';
-                tools.before(preview);
+                const canvas = $('#siteCanvas');
+                const discard = $('#siteDiscard');
+                const hint = discard.nextElementSibling;
+                const header = html('<header class="site-list-title"><div><h2>首页默认导航</h2></div><small id="siteRevision"></small></header>');
+                discard.previousElementSibling.replaceWith(header);
+                header.firstChild.append(hint);
+                const preview = html('<details class="site-preview"><summary>展开真实首页预览</summary></details>');
+                discard.before(preview);
                 preview.ontoggle = () => {
+                    preview.firstChild.textContent = preview.open ? '收起访客预览' : '展开真实首页预览';
                     preview.querySelector('iframe')?.remove();
                     if (preview.open) this.mountSitePreview(preview, this.siteCandidate('site'));
                 };
-                const hint = $('#siteDiscard').nextElementSibling;
-                const search = document.createElement('input');
-                search.type = 'search';
-                search.placeholder = '搜索名称或分类';
-                search.setAttribute('aria-label', search.placeholder);
-                const add = document.createElement('button');
-                add.className = 'btn';
-                add.type = 'button';
-                add.textContent = '＋ 添加导航';
+                const groups = html('<details class="catTools"><summary>管理站点分类</summary><div></div></details>');
+                tools.before(groups);
+                const search = html('<input type="search" placeholder="搜索名称或分类" aria-label="搜索名称或分类">');
+                const add = html('<button class="btn" type="button">＋ 添加导航</button>');
+                tools.append(search, add);
+                const list = html('<div class="pa-list"><div class="pa-list-head"><span>名称与网址</span><span>分类</span><span>操作</span></div><div class="site-rows"></div></div>');
+                canvas.before(list);
+                const rows = list.lastChild;
+                const action = (text, handler, disabled = false) => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.textContent = text;
+                    button.disabled = disabled;
+                    button.onclick = handler;
+                    return button;
+                };
                 const filter = () => {
                     const query = search.value.trim().toLowerCase();
-                    let count = 0;
-                    for (const group of grid.querySelectorAll('.category')) {
-                        const category = this.siteConfig.categories[group.dataset.cat];
-                        const match = category.name.toLowerCase().includes(query);
-                        let visible = 0;
-                        for (const link of group.querySelectorAll('a[data-bm]')) {
-                            link.hidden = !match && !link.title.toLowerCase().includes(query);
-                            if (!link.hidden) visible++;
-                        }
-                        group.hidden = !match && !visible;
-                        count += visible;
-                    }
-                    hint.textContent = count + ' 个链接　·　访客个人导航不受影响';
+                    for (const row of rows.children) row.hidden = !row.dataset.search.includes(query);
                 };
                 search.oninput = filter;
-                add.onclick = () => {
-                    const index = Number(grid.querySelector('.category:not([hidden])')?.dataset.cat || 0);
-                    search.value = '';
-                    filter();
-                    this.addHomeBookmark(index, this.siteSurface);
+                add.onclick = async () => {
+                    const first = rows.querySelector('.pa-link:not([hidden]) select');
+                    if (await this.addSiteListLink(first?.value || this.siteConfig.categories[0]?.id)) {
+                        search.value = '';
+                        filter();
+                    }
                 };
-                tools.append(search, add);
                 const sync = () => {
                     if (!grid.isConnected || !this.siteConfig) return;
                     preview.open = false;
-                    add.disabled = !this.siteConfig.categories.length;
+                    const categories = this.siteConfig.categories;
+                    const surface = this.siteSurface;
+                    add.disabled = !categories.length;
+                    const controls = groups.lastChild;
+                    controls.replaceChildren();
+                    const fragment = document.createDocumentFragment();
+                    const selector = document.createElement('select');
+                    for (const category of categories) selector.add(new Option(category.name, category.id));
+                    let drag = null;
+                    categories.forEach((category, i) => {
+                        const group = html('<div class="devrow"><b></b></div>');
+                        group.firstChild.textContent = category.name;
+                        group.append(action('上移', () => this.moveCategory(i, i - 1, surface), !i),
+                            action('重命名', () => this.renameHomeCategory(i, surface)),
+                            action('删除空分类', () => this.deleteHomeCategory(i, surface), !!category.bookmarks.length || categories.length <= 1));
+                        controls.append(group);
+                        category.bookmarks.forEach((item, j) => {
+                            const row = html('<div class="pa-link" draggable="true"><span><i aria-label="拖动调整顺序"></i><b></b></span><span></span></div>');
+                            row.dataset.search = (item.title + ' ' + category.name).toLowerCase();
+                            row.firstChild.firstChild.textContent = '⠿ ' + Array.from(item.title)[0];
+                            const name = row.querySelector('b');
+                            name.textContent = item.title;
+                            const address = document.createElement('small');
+                            address.textContent = item.url;
+                            name.append(address);
+                            const select = selector.cloneNode(true);
+                            select.value = category.id;
+                            select.setAttribute('aria-label', item.title + '分类');
+                            row.lastChild.before(select);
+                            const current = () => this.siteConfig?.categories[i]?.bookmarks[j] === item && this.siteSurface === surface;
+                            select.onchange = () => {
+                                const to = categories.findIndex(c => c.id === select.value);
+                                if (current() && to >= 0 && to !== i) this.moveBookmark(i, j, to, categories[to].bookmarks.length, surface);
+                            };
+                            row.ondragstart = event => {
+                                if (event.target.closest('select,button')) { event.preventDefault(); return; }
+                                drag = { i, j, current };
+                                event.dataTransfer.setData('text/plain', '');
+                            };
+                            row.ondragend = () => { drag = null; };
+                            row.ondragover = event => { if (drag) event.preventDefault(); };
+                            row.ondrop = event => {
+                                event.preventDefault();
+                                if (drag?.current() && current()) this.moveBookmark(drag.i, drag.j, i, j + Number(i === drag.i && drag.j < j), surface);
+                                drag = null;
+                            };
+                            row.lastChild.append(action('编辑', () => current() && this.editHomeBookmark(i, j, surface)),
+                                action('删除', () => current() && this.deleteHomeBookmark(i, j, surface)));
+                            fragment.append(row);
+                        });
+                    });
+                    controls.append(action('＋ 新增分类', () => this.addHomeCategory(surface)));
+                    rows.replaceChildren(fragment);
+                    hint.textContent = rows.childElementCount + ' 个链接　·　访客个人导航不受影响';
                     filter();
                 };
-                new MutationObserver(sync).observe(grid, { childList:true, subtree:true });
+                // 画布、列表和恢复共用 siteSurface。每次重绘后从同一份草稿更新列表。
+                new MutationObserver(sync).observe(grid, { childList: true });
                 sync();
             }
 
@@ -827,7 +933,7 @@
                 $('#syncSpaceState').onchange = event => { this.syncSpacesFilter.state = event.target.value; this.syncSpacesFilter.offset = 0; this.syncSpacesSelected.clear(); this.renderSyncSpaces(); };
                 $('#syncSpaceSort').onchange = event => { this.syncSpacesFilter.sort = event.target.value; this.syncSpacesFilter.offset = 0; this.renderSyncSpaces(); };
                 this.paintSyncPolicy(); this.paintSyncSpacesBulk(); this.paintSyncInviteBatch();
-                this.syncAdminSelects();
+                this.syncPanelSelects();
                 this.bindAccountControls();
             }
 
@@ -1084,18 +1190,66 @@
 
                 const addEngine = $('#addEngine');
                 if (addEngine) addEngine.onclick = () => {
+                    if (this.v3) return this.editSiteEngine();
                     config.searchEngines.push({ id: uid(), name: '新引擎', url: 'https://' });
                     this.renderSiteControls();
                     this.renderSiteHeader();
                     this.markConfigDirty();
                 };
-                this.syncAdminSelects();
+                this.syncPanelSelects();
+            }
+
+            async editSiteEngine(engine) {
+                const config = this.siteConfig;
+                const epoch = this.privateEpoch;
+                const id = engine?.id || uid();
+                const candidate = ([name, url]) => {
+                    const draft = this.siteCandidate('settings');
+                    const item = { id, name: name.trim(), url: url.trim() };
+                    if (engine) draft.searchEngines = draft.searchEngines.map(e => e.id === id ? item : e);
+                    else draft.searchEngines.push(item);
+                    return draft;
+                };
+                const result = await this.showUiDialog({
+                    title: engine ? '修改搜索引擎' : '添加搜索引擎',
+                    fields: [{label:'名称', value:engine?.name}, {label:'搜索地址', value:engine?.url, placeholder:'https://example.com/?q='}],
+                    confirmText: '应用到草稿',
+                    validate: values => {
+                        try { window.NavigationSchema.validate(candidate(values)); }
+                        catch (error) { return error.message; }
+                        return '';
+                    }
+                });
+                if (!result || epoch !== this.privateEpoch || config !== this.siteConfig) return;
+                config.searchEngines = candidate(result.values).searchEngines;
+                this.renderSiteControls();
+                this.renderSiteHeader();
+                this.markConfigDirty();
             }
 
             renderEnginesEditor() {
                 const container = $('#enginesEditor');
                 const config = this.siteConfig;
                 if (!container || !config) return;
+                if (this.v3) {
+                    container.replaceChildren();
+                    for (const engine of config.searchEngines) {
+                        const row = html('<div class="devrow"><span></span><button type="button">修改</button><button type="button">删除</button></div>');
+                        row.firstChild.textContent = engine.name;
+                        row.querySelector('button').onclick = () => this.editSiteEngine(engine);
+                        row.lastChild.disabled = engine.id === config.searchEngine;
+                        row.lastChild.onclick = async () => {
+                            if (!await this.confirmAction('删除搜索引擎「' + engine.name + '」？', '删除搜索引擎', true)) return;
+                            if (config !== this.siteConfig || config.searchEngine === engine.id) return;
+                            config.searchEngines = config.searchEngines.filter(e => e !== engine);
+                            this.renderSiteControls();
+                            this.renderSiteHeader();
+                            this.markConfigDirty();
+                        };
+                        container.append(row);
+                    }
+                    return;
+                }
                 container.innerHTML = config.searchEngines.map((e, i) => `
                     <div class="item" data-idx="${i}">
                         <div class="item-row">
@@ -1115,7 +1269,7 @@
                         config.searchEngines[idx][field] = e.target.value;
                         if (field === 'name') {
                             $('#defaultEngineSelect').options[idx].text = e.target.value;
-                            this.syncAdminSelects();
+                            this.syncPanelSelects();
                             this.renderSiteHeader();
                         }
                         this.markConfigDirty();

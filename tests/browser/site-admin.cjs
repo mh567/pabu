@@ -10,6 +10,7 @@ const { installation } = require('../helpers/installation');
 async function sitePanel(page) {
     await page.locator('#adminPanelSync').waitFor({ state: 'visible' });
     await page.locator('#adminTabSite').click();
+    await page.locator('[data-site-view="canvas"]').click();
     await page.locator('#siteGrid').waitFor({ state: 'visible' });
 }
 
@@ -53,7 +54,7 @@ test('browser: remote site update preserves another administrator draft', async 
     await sitePanel(other);
 
     await addSiteCategory(page, '远端分类');
-    await page.locator('#saveBtn').click();
+    await page.locator('.pa-title button').click();
     await page.getByRole('button', { name: '确认发布', exact: true }).click();
     await page.getByText('站点导航已保存并发布', { exact: true }).waitFor();
 
