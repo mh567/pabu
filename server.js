@@ -1979,7 +1979,7 @@ app.get('/p/:code', (req, res) => {
             <div class="error">
                 <p class="expired-mark" aria-hidden="true">◇</p>
                 <p>分享不存在或已过期，也可能已领取。请联系发送方重新分享。</p>
-                <a href="/" class="btn">返回首页</a>
+                <button type="button" class="btn" data-receipt-home>返回首页</button>
             </div>
         ` : requirePin ? `
             <div class="title">此分享需要验证 PIN</div>

@@ -130,30 +130,62 @@ function Home({app,root,revision}) {
     }
     function dismiss(){modal.current.close();show('')}
     function connect(){dismiss();app.openSyncDialog()}
+    const [engineId,setEngineId]=useState(null)
+    const selected=config.searchEngines.find(item=>item.id===engineId)
+    const [,redraw]=useState(0)
+    const [failure,fail]=useState('')
     function edit(section='') {
+        if(!app.canEditHome()||app.localSettingsSaving)return
         if(section==='localDataDetails'){show('导航备份');return}
-        if(!app.canEditHome()) return
-        modal.current.close()
-        show('')
-        if(!app.editLayout) {
+        if(!app.editLayout){
             clear()
             select(null)
             byId('layoutBtn').click()
         }
-        if(section)root.host.hidden=true
-        if(section && app.editLayout) {
-            app.setLocalDrawerOpen(true)
-            const target=byId(section)
-            if(target.tagName==='DETAILS') target.open=true
-            requestAnimationFrame(()=>target.scrollIntoView({block:'center'}))
+        if(!app.editLayout)return
+        show(section==='localEnginesDetails'?'管理引擎':section==='localIconsToggle'?'网站图标':'')
+    }
+    async function save(){
+        if(!app.editLayout||app.localSettingsSaving)return
+        dismiss()
+        await app.saveEditSession()
+        if(app.editLayout){
+            fail(app.localError||byId('localSettingsError').textContent||'保存未完成')
+            show('保存与恢复')
+        }else fail('')
+    }
+    function changeEngine(event){
+        event.preventDefault()
+        if(!editing||app.localSettingsSaving||config!==app.localSettingsDraft)return
+        const form=new FormData(event.currentTarget)
+        const name=String(form.get('name')).trim()
+        const url=String(form.get('url')).trim().replace(/\{q\}$/,'')
+        if(!name||config.searchEngines.some(e=>e!==selected&&e.name.toLowerCase()===name.toLowerCase())){
+            setIssue('引擎名称为空或重复');return
         }
+        const id=selected?.id||crypto.randomUUID()
+        const item={name,url,id}
+        const list=selected?config.searchEngines.map(e=>e===selected?item:e):[...config.searchEngines,item]
+        const next={...app.localNavigationCandidate(),searchEngines:list,searchEngine:form.has('defaultOn')?id:config.searchEngine}
+        try{window.NavigationSchema.validate(next)}catch(error){setIssue(error.message);return}
+        config.searchEngines=list
+        config.searchEngine=next.searchEngine
+        show('管理引擎')
+    }
+    function moveEngine(index,delta){
+        const items=config.searchEngines
+        if(!items[index+delta])return
+        const [item]=items.splice(index,1)
+        items.splice(index+delta,0,item)
+        redraw(n=>n+1)
     }
     useEffect(()=>{
         const d=modal.current
         if(panel) {
             if(!d.open)d.showModal()
             setIssue('')
-            d.querySelector(panel==='导航备份'?'.choose':panel==='修改书签'?'input':'.title button')?.focus({preventScroll:true})
+            d.querySelector(panel==='导航备份'?'.choose':['修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
+                panel==='管理引擎'?'.rows button':panel==='网站图标'?'input':'.title button')?.focus({preventScroll:true})
             d.scrollTop=0
         }
         else d.close()
@@ -279,7 +311,7 @@ function Home({app,root,revision}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.42} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" tint={0.28} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -289,7 +321,7 @@ function Home({app,root,revision}) {
         </div>{config.categories.length>4&&<button className="allCats" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
         {editing&&<div className="manage">
             <button onClick={()=>show('管理分类')}>管理分类</button>
-            <button onClick={()=>edit('localDataDetails')}>保存选项</button>
+            <button onClick={()=>show('保存与恢复')}>保存选项</button>
             <button onClick={()=>show('添加书签')}>＋ 添加书签</button>
         </div>}
         <div className="layoutRow">
@@ -308,11 +340,11 @@ function Home({app,root,revision}) {
         {!list.length&&<p className="empty">{match?'没有匹配的书签':'暂无书签，编辑时可以添加'}</p>}
     </main>
     {editing?<div className="edit">
-        <button onClick={()=>app.cancelEditSession()}>取消</button>
+        <button onClick={()=>{fail('');app.cancelEditSession()}}>取消</button>
         <button aria-label="前移" disabled={pos<=0} onClick={()=>move(-1)}><Icon id="left"/></button>
         <button aria-label="后移" disabled={pos<0||pos===config.categories[cat]?.bookmarks.length-1} onClick={()=>move(1)}><Icon id="right"/></button>
         <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
-        <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={()=>app.saveEditSession()}>保存</GlassButton>
+        <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={save}>保存</GlassButton>
     </div>:<footer><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button></footer>}
     <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={()=>show('')} onClick={e=>{if(e.target===modal.current) show('')}}>
         <article><div className="title"><h2>{panel}</h2><button onClick={()=>show('')} aria-label="关闭"><Icon id="close"/></button></div>
@@ -341,6 +373,52 @@ function Home({app,root,revision}) {
             <button className="primary" onClick={connect}>使用口令连接</button>
             <div className="syncLinks"><button className="softLink" onClick={connect}>新建同步空间</button>
                 {app.canEditHome()&&<button className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
+        </div>}
+        {panel==='保存与恢复'&&editing&&<div className="stack">
+            <button className="plain" onClick={()=>app.exportLocalNavigation()}>导出当前草稿</button>
+            <button className="plain" onClick={()=>byId('localHtmlBtn').click()}>导出 HTML</button>
+            {failure&&<p role="alert">{failure}。当前草稿已保留，请先导出副本。</p>}
+            {!byId('localAdoptBtn').hidden&&<button className="danger" onClick={()=>{dismiss();byId('localAdoptBtn').click()}}>采用其他标签页版本</button>}
+            <button onClick={()=>show('导航备份')}>导航备份与恢复</button>
+            <button onClick={()=>show('管理引擎')}>管理搜索引擎</button>
+            <button onClick={()=>show('网站图标')}>网站图标</button>
+            <button className="primary" onClick={save}>{failure?'重试保存':'保存到本机'}</button>
+            <button onClick={dismiss}>返回编辑</button>
+        </div>}
+        {panel==='网站图标'&&editing&&<div className="stack">
+            <label className="tick">显示网站图标<input type="checkbox" role="switch" checked={config.showBookmarkIcons} onChange={e=>{
+                config.showBookmarkIcons=e.target.checked
+                redraw(n=>n+1)
+            }}/></label>
+            <small>开启后按可视区域加载。未匹配到图标时显示网站首字母。</small>
+            <button onClick={()=>{dismiss();byId('localClearIconCacheBtn').click()}}>清除本机图标缓存</button>
+            <div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
+        </div>}
+        {panel==='管理引擎'&&editing&&<div className="stack">
+            <div className="rows">{config.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
+                <button onClick={()=>{setEngineId(e.id);show('编辑引擎')}}><span><b>{e.name}</b><small>{e.url}</small></span>{e.id===config.searchEngine&&<em className="tag">默认</em>}</button>
+                <button disabled={!i} aria-label={'上移 '+e.name} onClick={()=>moveEngine(i,-1)}>↑</button>
+                <button disabled={i===config.searchEngines.length-1} aria-label={'下移 '+e.name} onClick={()=>moveEngine(i,1)}>↓</button>
+            </div>)}</div>
+            <button disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
+            <div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
+        </div>}
+        {editing&&['添加引擎','编辑引擎'].includes(panel)&&<form className="stack" onSubmit={changeEngine}>
+            <label>引擎名称<input name="name" required maxLength={200} defaultValue={selected?.name||''}/></label>
+            <label>搜索地址<input name="url" required defaultValue={selected?selected.url+'{q}':''} placeholder="https://duckduckgo.com/?q={q}"/></label>
+            <small>使用 HTTP 或 HTTPS 地址，末尾可用 {'{q}'} 标记关键词。</small>
+            <label className="tick">设为默认引擎<input name="defaultOn" type="checkbox" role="switch" defaultChecked={engineId===config.searchEngine} disabled={engineId===config.searchEngine}/></label>
+            {issue&&<p role="alert">{issue}</p>}
+            <button type="submit" className="primary">应用到草稿</button>
+            <div className="actions"><button type="button" onClick={()=>show('管理引擎')}>返回</button>
+                {selected&&<button type="button" className="danger" disabled={engineId===config.searchEngine} onClick={()=>show('删除引擎')}>删除引擎</button>}</div>
+        </form>}
+        {panel==='删除引擎'&&editing&&selected&&<div className="stack">
+            <p>从草稿中移除「{selected.name}」？</p>
+            <button className="danger" onClick={()=>{
+                if(engineId!==config.searchEngine)config.searchEngines=config.searchEngines.filter(e=>e!==selected)
+                show('管理引擎')
+            }}>确认删除</button><button onClick={()=>show('编辑引擎')}>取消</button>
         </div>}
         {panel==='导航备份'&&<div className="stack">
             <small>文件上限 1 MiB。导入前可预览，确认覆盖后保留本机恢复点。</small>
@@ -422,6 +500,7 @@ export async function mount(app) {
     const style=document.createElement('style')
     style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
     root.append(style)
+    style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
     const node=document.createElement('div')
     root.append(node)
     byId('app').prepend(host)
@@ -433,8 +512,7 @@ export async function mount(app) {
         app.showToast('新版组件加载失败，已保留基础入口','error')
     }})
     function refresh(){
-        if (!app.editLayout) host.hidden=false
-        else if(!byId('localSettingsError').hidden)host.hidden=true
+
         host.inert=byId('grid').inert
         ui.render(<Home app={app} root={root} revision={++revision}/>)
     }

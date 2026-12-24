@@ -4665,8 +4665,9 @@
             $('#localExportBtn').onclick = () => this.exportLocalNavigation();
             $('#localHtmlBtn').onclick = async () => {
                 try {
+                    const snapshot = this.v3 ? this.localNavigationCandidate() : this.localSaved;
                     await import('./bookmark-backup.js');
-                    this.downloadNavigation(window.BookmarkBackup.toHtml(this.localSaved), 'text/html;charset=utf-8', 'pabu-bookmarks.html');
+                    this.downloadNavigation(window.BookmarkBackup.toHtml(snapshot), 'text/html;charset=utf-8', 'pabu-bookmarks.html');
                 } catch (error) { this.showToast('导出失败：' + error.message, 'error'); }
             };
             $('#localImportBtn').onclick = () => $('#localImportFile').click();
@@ -4727,7 +4728,18 @@
                         this.loadSyncState();
                     }
                 });
-                const register = () => navigator.serviceWorker?.register('/sw.js').catch(error => console.warn('Service worker registration failed:', error));
+                const register = async () => {
+                    if (!navigator.serviceWorker) return;
+                    try {
+                        await navigator.serviceWorker.register('/sw.js');
+                        if (!this.v3 || this.adminPage) return;
+                        const warm = () => navigator.serviceWorker.controller?.postMessage({ type: 'warm-v3' });
+                        navigator.serviceWorker.addEventListener('controllerchange', warm);
+                        window.addEventListener('online', warm);
+                        const ready = await navigator.serviceWorker.ready;
+                        ready.active?.postMessage({ type: 'warm-v3' });
+                    } catch (error) { console.warn('Service worker registration failed:', error); }
+                };
                 if (document.readyState === 'complete') register();
                 else window.addEventListener('load', register, { once: true });
             } catch (e) {
@@ -6756,6 +6768,7 @@
                         else find('[data-pin]').value = '';
                     };
                     if (this.shareOnly) {
+                        find('.share-desk > header').insertAdjacentHTML('afterend', '<small>文本在本机加密，文件按所选方式传输。</small>');
                         const bar = document.createElement('header');
                         bar.innerHTML = '<b>Pabu　/　收发</b>';
                         bar.append(find('[data-close]'));
@@ -7767,8 +7780,19 @@
 
     let app;
     if (document.currentScript?.hasAttribute('data-share')) {
+        const back = $('[data-receipt-home]');
+        // 无来源的直达链接回到旧首页。来源仅用于确定版本，不接受任意跳转地址。
+        const directV3 = () => {
+            if (!/^\/(?:p|f)\//.test(location.pathname) || !document.referrer) return false;
+            const from = new URL(document.referrer);
+            return from.origin === location.origin && /^\/v3(?:\/share)?\/?$/.test(from.pathname);
+        };
         if (window.frameElement?.hasAttribute('data-receipt')) {
             document.documentElement.classList.add('receipt-frame');
+            if (back) back.onclick = () => {
+                const frame = window.frameElement;
+                if (frame?.isConnected) frame.closest('.share-desk')?.parentElement.querySelector('[data-close]')?.click();
+            };
             if (typeof ResizeObserver === 'function') {
                 const frame = window.frameElement;
                 const observer = new ResizeObserver(([entry]) => {
@@ -7780,10 +7804,19 @@
         }
         app = Object.create(App.prototype);
         app.v3 = /^\/v3\/share\/?$/.test(location.pathname);
+        if (directV3()) {
+            app.v3 = true;
+            const sheet = document.createElement('link');
+            sheet.rel = 'stylesheet';
+            sheet.href = '/v3/share.css';
+            document.head.append(sheet);
+        }
+        if (back) back.onclick = () => app.clearShareReceipt(true);
         app.shareOnly = true;
         window.app = app;
         document.body.append(html('<div id="toast" class="toast" role="status" hidden></div>'));
-        app.openShareWorkspace(app.v3 ? 'text' : 'receive', null, $('.container'));
+        const receipt = $('.container');
+        app.openShareWorkspace(app.v3 && !receipt ? 'text' : 'receive', null, receipt);
         window.addEventListener('beforeunload', event => {
             if (app.transferActive || app.hasPasteDraft()) {
                 event.preventDefault();

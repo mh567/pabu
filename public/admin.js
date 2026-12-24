@@ -149,6 +149,14 @@
                     } catch (error) {
                         if (epoch === this.privateEpoch && this.administratorChecking === probe) {
                             this.reopenAdmin = true;
+                            if (this.adminPage && !$('#adminLoadRetry') && document.body?.append) {
+                                const retry = document.createElement('button');
+                                retry.id = 'adminLoadRetry';
+                                retry.className = 'btn';
+                                retry.textContent = '站点导航读取失败，重新核对登录并加载';
+                                retry.onclick = () => this.openAdminPage();
+                                document.body.append(retry);
+                            }
                             this.showToast('站点导航读取失败，稍后重新核对登录并加载', 'error');
                         }
                         return;
@@ -157,6 +165,7 @@
                     }
                 }
                 if (epoch !== this.privateEpoch) return;
+                if (this.adminPage) $('#adminLoadRetry')?.remove();
                 this.renderAdminPanel();
                 if (this.adminPage) {
                     if (!this.v3) $('#adminTitle').textContent = 'Pabu 管理后台';
@@ -349,7 +358,10 @@
                     const hint = discard.nextElementSibling;
                     const views = $('#adminPanelSite .site-tools');
                     $('#siteCanvas').after(tools);
-                    tools.append(discard, hint, views);
+                    const inline = document.createElement('label');
+                    inline.innerHTML = '<input type="checkbox"> 显示行内删除和排序';
+                    inline.firstChild.onchange = () => $('#siteCanvas').classList.toggle('show-actions', inline.firstChild.checked);
+                    tools.append(discard, hint, views, inline);
                     const intro = document.createElement('p');
                     intro.className = 'fav-hint';
                     intro.textContent = '一比一复刻访客默认首页。直接拖拽分类与链接，点 ＋ 增删，编辑后点右上角「保存并发布」生效。';
@@ -364,6 +376,9 @@
                     list.classList.add('pa-nav');
                     const main = $('.admin-panels');
                     main.classList.add('pa-main');
+                    this.mountSiteListTools();
+                    const icons = $('#siteIconsToggle').closest('.setting-row');
+                    icons.parentElement.append(icons);
                     const heading = document.createElement('header');
                     heading.className = 'pa-title';
                     heading.innerHTML = '<div><small>PABU　/　ADMINISTRATION</small><h1></h1><p></p></div><button class="primary" type="button">管理邀请码</button>';
@@ -525,7 +540,66 @@
                 this.replaceSiteDraft(discard ? this.siteConfig : draft);
             }
 
+            mountSiteListTools() {
+                const tools = $('#adminPanelSite .site-tools');
+                const grid = $('#siteGrid');
+                const preview = document.createElement('details');
+                preview.className = 'site-preview';
+                preview.innerHTML = '<summary>展开真实首页预览</summary>';
+                tools.before(preview);
+                preview.ontoggle = () => {
+                    preview.querySelector('iframe')?.remove();
+                    if (preview.open) this.mountSitePreview(preview, this.siteCandidate('site'));
+                };
+                const hint = $('#siteDiscard').nextElementSibling;
+                const search = document.createElement('input');
+                search.type = 'search';
+                search.placeholder = '搜索名称或分类';
+                search.setAttribute('aria-label', search.placeholder);
+                const add = document.createElement('button');
+                add.className = 'btn';
+                add.type = 'button';
+                add.textContent = '＋ 添加导航';
+                const filter = () => {
+                    const query = search.value.trim().toLowerCase();
+                    let count = 0;
+                    for (const group of grid.querySelectorAll('.category')) {
+                        const category = this.siteConfig.categories[group.dataset.cat];
+                        const match = category.name.toLowerCase().includes(query);
+                        let visible = 0;
+                        for (const link of group.querySelectorAll('a[data-bm]')) {
+                            link.hidden = !match && !link.title.toLowerCase().includes(query);
+                            if (!link.hidden) visible++;
+                        }
+                        group.hidden = !match && !visible;
+                        count += visible;
+                    }
+                    hint.textContent = count + ' 个链接　·　访客个人导航不受影响';
+                };
+                search.oninput = filter;
+                add.onclick = () => {
+                    const index = Number(grid.querySelector('.category:not([hidden])')?.dataset.cat || 0);
+                    search.value = '';
+                    filter();
+                    this.addHomeBookmark(index, this.siteSurface);
+                };
+                tools.append(search, add);
+                const sync = () => {
+                    if (!grid.isConnected || !this.siteConfig) return;
+                    preview.open = false;
+                    add.disabled = !this.siteConfig.categories.length;
+                    filter();
+                };
+                new MutationObserver(sync).observe(grid, { childList:true, subtree:true });
+                sync();
+            }
+
             setSiteView(view) {
+                const search = $('#adminPanelSite .site-tools input');
+                if (search && view === 'canvas') {
+                    search.value = '';
+                    search.oninput();
+                }
                 $('#siteCanvas').dataset.view = view;
                 for (const button of $$('[data-site-view]')) {
                     button.setAttribute('aria-pressed', String(button.dataset.siteView === view));

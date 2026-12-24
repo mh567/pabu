@@ -63,3 +63,6 @@
     .share-shell.v3-share.standalone { padding:12px; }
     .v3-share .share-desk { padding:16px; }
 }
+.share-shell.v3-share.standalone > header { width:min(100%,688px); margin:0 auto 12px; min-height:26px; justify-content:space-between; }
+.share-shell.v3-share.standalone > header button { margin-left:auto; min-height:26px; }
+.v3-share.standalone .share-desk > small { display:block; margin-top:6px; }

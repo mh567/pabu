@@ -104,3 +104,19 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
     #modalBody.pa-admin .pa-title :is(small,p) { display:none; }
     #modalBody.pa-admin .admin-panel > .section { padding:12px; border-radius:12px; }
 }
+
+#modalBody.pa-admin #siteGrid [hidden] { display:none!important; }
+#modalBody.pa-admin .site-preview summary { cursor:pointer; padding:10px 6px; color:#244563; }
+#modalBody.pa-admin .site-preview iframe { width:100%; height:55vh; border:0; }
+#modalBody.pa-admin .site-tools { display:flex; align-items:center; flex-wrap:nowrap; gap:8px; margin:16px 0; }
+#modalBody.pa-admin .site-tools input { width:0; min-width:0; flex:1; padding:10px; }
+#modalBody.pa-admin .site-tools button { padding:8px 10px; white-space:nowrap; font-size:12px; }
+#modalBody.pa-admin .site-tools [aria-pressed=true],
+#modalBody.pa-admin .site-tools:has([data-site-view=canvas][aria-pressed=true]) input { display:none; }
+#modalBody.pa-admin .site-tools [aria-pressed=false]::before { content:'切换到'; }
+#modalBody.pa-admin #adminPanelSettings .setting-row:has(select) { padding:14px 0; background:transparent; }
+#modalBody.pa-admin #adminPanelSettings .setting-row label:has(select) { display:grid; gap:10px; width:100%; }
+#modalBody.pa-admin #adminPanelSettings .setting-row :is(.admin-select,.local-select-button) { width:100%; max-width:none; min-height:52px; }
+@media(max-width:899px) {
+    #modalBody.pa-admin .admin-tabs.pa-nav .admin-tab:nth-child(n) { grid-column:auto; width:100%; height:44px; }
+}

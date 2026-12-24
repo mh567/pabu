@@ -270,16 +270,16 @@ function standaloneShare(extra={}){
     const nodes=new Map();
     const node=key=>{
         if(!nodes.has(key))nodes.set(key,{
-            classList:{add(){}},setAttribute(){},focus(){},querySelector:node,
+            classList:{add(){}},setAttribute(){},focus(){},querySelector:node,insertAdjacentHTML(){},prepend(){},
             querySelectorAll:s=>s==='[data-tab]'?tabs:panels,append(child){this.firstChild=child;}
         });
         return nodes.get(key);
     };
     const tabs=['text','file','receive'].map(tab=>Object.assign(node('[data-tab="'+tab+'"]'),{dataset:{tab}}));
     const panels=tabs.map(tab=>({dataset:{panel:tab.dataset.tab}}));
-    const document={currentScript:{hasAttribute:k=>k==='data-share'},body:node('body'),
+    const document={referrer:extra.referrer,head:node('head'),currentScript:{hasAttribute:k=>k==='data-share'},body:node('body'),
         querySelector:s=>s==='.container'?null:node(s),documentElement:node('html'),
-        createElement:()=>({set innerHTML(value){document.template=value;},content:{firstChild:{...node('template'),style:{}}}})};
+        createElement:tag=>tag==='header'?node('header'):({set innerHTML(value){document.template=value;},content:{firstChild:{...node('template'),style:{}}}})};
     const ctx={window,document,ShareCode,location:{origin},URL,...extra};
     vm.runInNewContext(read('app.js'),ctx);
     return {ctx,window,app:window.app,document,node,tabs,events};
@@ -297,11 +297,16 @@ test('独立收发实际启动，切换页签复用同一嵌入页，嵌入模�
     assert.equal(node('[data-output]').firstChild,frame);
     frame.hasAttribute=k=>k==='data-receipt';
     let resize;
+    let closed=0;
+    frame.isConnected=true;
+    frame.closest=selector=>selector==='.share-desk'?{parentElement:{querySelector:key=>key==='[data-close]'?{click(){closed++;}}:null}}:null;
     const child={frameElement:frame};
     vm.runInNewContext(read('app.js'),{...ctx,window:child,ResizeObserver:class{
         constructor(fn){resize=fn;} observe(){} disconnect(){}
     }});
     assert.equal(child.app,undefined);
+    node('[data-receipt-home]').onclick();
+    assert.equal(closed,1);
     assert.equal(typeof resize,'function');
     resize([{contentRect:{height:205}}]);
     assert.ok(parseInt(frame.style.height)>=205);
@@ -957,4 +962,18 @@ test('新版收发卡片在提交前校验有效期与 PIN，离开工作区不�
     app.workspace=null;
     await send();
     assert.deepEqual(calls,[['内容','0123',60],['内容',null,60]]);
+});
+
+test('文本和文件直达仅从同源新版首页、收发页返回新版', async()=>{
+    for(const pathname of ['/p/example','/f/example']){
+        for(const [referrer,v3] of [[origin+'/v3/',true],[origin+'/v3/share/',true],['',false],
+            [origin+'/',false],[origin+'/v3/admin/',false],['https://outside.test/v3/',false]]){
+            const {app,node}=standaloneShare({referrer,location:{origin,pathname}});
+            assert.equal(app.v3,v3);
+            let close;
+            app.clearShareReceipt=value=>{close=value;};
+            node('[data-receipt-home]').onclick();
+            assert.equal(close,true);
+        }
+    }
 });

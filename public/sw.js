@@ -1,17 +1,44 @@
-const CACHE = 'pabu-v106';
-const ADMIN_STYLE = 'sha384-E6gHXdBhf3n68WvFNG0L22l7/USIz4sIv3EniNTxDgYgbXPvyIetRnMCOIJhyGfP';
+const CACHE = 'pabu-v111';
+const ADMIN_STYLE = 'sha384-bUjDUEq+R73xwBwkFbmqczB3ldBkzk8lR0AVrbQWOLHG/E3kYcLrX9BDs6RN6lg9';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=106": "sha384-YYHcAhvvLYeYAuLUTaeN5JU2b9bAJk1krCEH0e91PPcVdjcomuQf8yev37aGBhYk",
-    "/core/share-code.js?v=106": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=106": "sha384-efEkZKriVkDnKWiMU/SOBYpvmA1tD8EcBzQnzs780u/jrymYbARKAeswElPc9Qc5",
-    "/core/app.js?v=106": "sha384-QHsb+sJzrU+DUj0lCOc85TJzFTcYAfHxia6jp0z3NajXbpe2hQojdpTYtRPRN9p1",
+    "/core/navigation-schema.js?v=111": "sha384-YYHcAhvvLYeYAuLUTaeN5JU2b9bAJk1krCEH0e91PPcVdjcomuQf8yev37aGBhYk",
+    "/core/share-code.js?v=111": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=111": "sha384-efEkZKriVkDnKWiMU/SOBYpvmA1tD8EcBzQnzs780u/jrymYbARKAeswElPc9Qc5",
+    "/core/app.js?v=111": "sha384-x+j7UWcuM/BNAY4wFjEul2hh0oVMOKknjgRx+XDrwLJ7czBlGOzwJA/LEY+SBVrp",
     "/styles.css": "sha384-rYKr1b6XDMnfBQJupd1hi2TOU8Yszd0lAge8O1zr8fyLXPbAGraPCVeX87l0J073",
     "/themes.css": "sha384-Z88NOpbMPHx/TxbxTYjxqOQTIHf7vCPJ6TEhU6jYwGRbI8KQTiTMOqv+dH1A2t0u",
     "/home-controls.css": "sha384-sRgxwJH5cGM8jDsDGA8urF2v2vTGwxi4k4y5aixR3soRTC8u7HP952cpohed4ARO",
-    "/index.html": "sha384-cBM1hfD8AqpubXXXOJmqMSF+GMT7fSC9OBCTNhP0cbKhI1GAsap7gsysJiUiD9xV",
-    "/": "sha384-cBM1hfD8AqpubXXXOJmqMSF+GMT7fSC9OBCTNhP0cbKhI1GAsap7gsysJiUiD9xV"
+    "/index.html": "sha384-RVoU05gUqKPUvZdNrZDdTwoI7vZHNVQhsdnXxNKuPUojGaByd76D9vdRM7hYMjAC",
+    "/": "sha384-RVoU05gUqKPUvZdNrZDdTwoI7vZHNVQhsdnXxNKuPUojGaByd76D9vdRM7hYMjAC"
 };
+const V3 = {
+    "/v3/manifest.json": "sha384-GVbF8XxEq1EwOAlEAyE7luNbGLrzfSLcSA2cA260VP6Q+mPz78eJT4TXGsf35RkB",
+    "/v3/home.js": "sha384-s0PmBEqJQNLFRManmIRcBYis8VQfR17gQaJfM2Hc4QY7O81opZcFUoKeZ2yritM5",
+    "/v3/home.css": "sha384-byu3O8QNfuus7VPaf9Lg1wCqA3vTjH8TKhUxEQsvWUFrWF0pQvGnNwzVbVvyRt8P",
+    "/v3/share.css": "sha384-Z+lKDbHJq3H0lyBoi+ftXZ8qbF3+zhG7kXjZblsf2zR6iktnjU5646DpdZbL+hPC",
+    "/v3/ui.css": "sha384-jKIGeu3ekepOo+eMQwZ0XTwAgOBjjVBWvy3+/vVm+2797GQTYkAAIOyPBgIMyNm8",
+    "/v3/surfaces.css": "sha384-t5ZozyWm1iH1QdAwcnZ3wmudPIAbYhqqs4WuEihHPrlTmMIm67INRtJhF+hiOD/i",
+    "/v3/night.jpg": "sha384-MsZlB5Obz46j3ojW02q4uqEm8wUDkeiKqpSYaM3i2bsdSofyhPzPDTn2ftnZrrJU",
+    "/v3/lake.jpg": "sha384-6uEtM4/gHuK4OUkpbn41SWvUXsT/wZrtYHs4+mfbYoBmxACuXT94uTZFm7SXkr1h"
+};
+// 新版静态资源仅在访问新版时预热，管理、接口和取件响应均不入缓存。
+let warming;
+async function warmV3() {
+    warming ??= caches.open(CACHE).then(async cache => {
+        const missing = [];
+        for (const [path, integrity] of Object.entries(V3)) {
+            const request = new Request(new URL(path, self.location.origin), { integrity, cache: 'no-cache' });
+            const hit = await cache.match(request);
+            if (!hit || !await matchesDigest(hit, integrity)) missing.push(request);
+        }
+        if (missing.length) await cache.addAll(missing);
+    }).finally(() => { warming = null; });
+    return warming;
+}
+self.addEventListener('message', event => {
+    if (event.data?.type === 'warm-v3') event.waitUntil(warmV3().catch(() => {}));
+});
 const ASSETS = [
     '/fonts/inter-tight-latin-variable.woff2',
     '/favicon.svg', '/icon.svg', '/manifest.json'
@@ -195,11 +222,23 @@ async function repairShell(cache) {
 self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
     if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-    const path = url.pathname + url.search;
+    const v3Home = !url.search && (url.pathname === '/v3/' || url.pathname === '/v3');
+    const path = v3Home ? '/' : url.pathname + url.search;
+    if (V3[path]) {
+        event.respondWith(caches.open(CACHE).then(async cache => {
+            const hit = await cache.match(event.request);
+            if (hit && await matchesDigest(hit, V3[path])) return hit;
+            const res = await fetch(new Request(event.request.url, { integrity: V3[path], cache: 'no-cache' }));
+            if (res.ok) await cache.put(event.request, res.clone()).catch(() => {});
+            return res;
+        }));
+        return;
+    }
+    const shellRequest = v3Home ? new Request(new URL('/', self.location.origin)) : event.request;
     const integrity = path === '/admin.css' ? ADMIN_STYLE : SHELL[path];
     if (integrity) {
         event.respondWith(caches.open(CACHE).then(async cache => {
-            const hit = await cache.match(event.request);
+            const hit = await cache.match(shellRequest);
             if (hit && await matchesDigest(hit, integrity) &&
                 (path === '/admin.css' || await committed(cache, path))) return hit;
             // 后台样式单独按需补取，首页缺件或损坏时校验整组。
@@ -208,7 +247,7 @@ self.addEventListener('fetch', event => {
             } else {
                 await repairShell(cache);
             }
-            const repaired = await cache.match(event.request);
+            const repaired = await cache.match(shellRequest);
             if (!repaired || !await matchesDigest(repaired, integrity)) throw Error('资源恢复失败');
             return repaired;
         }).catch(() => new Response('本版资源暂时无法恢复，请联网后重试并保留其他页面的输入。', {

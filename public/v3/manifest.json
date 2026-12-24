@@ -1,0 +1,19 @@
+{
+  "name": "Pabu导航 V3",
+  "short_name": "Pabu V3",
+  "description": "导航编辑、多端同步与文本分享",
+  "start_url": "/v3/",
+  "display": "standalone",
+  "background_color": "#0b1628",
+  "theme_color": "#0b1628",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": "/v3/",
+  "scope": "/v3/"
+}

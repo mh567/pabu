@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '106';
+const development = '111';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
@@ -59,10 +59,15 @@ function pin(root, version) {
     }
     const packed = require('node:zlib').gzipSync(JSON.stringify(sources), { level: 9 }).toString('base64');
     html = html.replace(/const packed = '[^']*';/, "const packed = '" + packed + "';");
+    const v3 = {};
+    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','night.jpg','lake.jpg']) {
+        v3['/v3/' + name] = hash(fs.readFileSync(file('v3/' + name)));
+    }
     shell['/'] = shell['/index.html'] = hash(html);
     if (!/const SHELL = \{[^;]*\};/.test(worker)) throw Error('缺少缓存清单');
     fs.writeFileSync(file('index.html'), html);
     fs.writeFileSync(file('sw.js'), worker.replace(/const CACHE = '[^']+';/, "const CACHE = 'pabu-v" + version + "';")
+        .replace(/const V3 = \{[^;]*\};/, 'const V3 = ' + JSON.stringify(v3,null,4) + ';')
         .replace(/const ADMIN_STYLE = '[^']*';/, "const ADMIN_STYLE = '" + hash(fs.readFileSync(file('admin.css'))) + "';")
         .replace(/const SHELL = \{[^;]*\};/, 'const SHELL = ' + JSON.stringify(shell,null,4) + ';'));
 }
