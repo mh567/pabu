@@ -1,15 +1,50 @@
 'use strict';
-// Run with Playwright available in NODE_PATH: node --test tests/browser/local-navigation.cjs
+// 通过隔离浏览器宿主执行，见 docs/development-workflow.md。
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium } = require('../helpers/browser-host.cjs');
 const { installation } = require('../helpers/installation');
+const fs = require('node:fs');
+const path = require('node:path');
+const evidence = process.env.PABU_EVIDENCE;
+const record = page => page.evaluate(() => window.app.localStore.read());
+
+async function exportFile(page, group) {
+    await settings(page, { data: true });
+    // 旁路读取原始 Blob，锚点仍执行浏览器原生下载。
+    await page.evaluate(() => {
+        const create = URL.createObjectURL;
+        URL.createObjectURL = function (blob) {
+            if (blob.type.startsWith('application/json')) {
+                window.exportCopy = blob.text();
+                URL.createObjectURL = create;
+            }
+            return create.call(this, blob);
+        };
+    });
+    const downloading = page.waitForEvent('download');
+    await page.locator('#localExportBtn').click();
+    const file = await downloading;
+    assert.equal(file.suggestedFilename(), 'pabu-navigation.json');
+    const dir = path.join(evidence, group);
+    fs.mkdirSync(dir);
+    const target = path.join(dir, file.suggestedFilename());
+    await file.saveAs(target);
+    assert.equal(await file.failure(), null);
+    const bytes = fs.readFileSync(target);
+    assert.deepEqual(bytes, fs.readFileSync(await file.path()));
+    const blob = await page.evaluate(() => window.exportCopy);
+    assert.equal(bytes.toString('utf8'), blob);
+    console.log('download', group, file.suggestedFilename(), bytes.length);
+    return JSON.parse(bytes);
+}
+
 const localSelect = require('../helpers/local-select.cjs');
 
 test('browser: visitor navigation changes persist through reload', async t => {
     const app = await installation(t);
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const browser = await chromium.launch();
     t.after(() => browser.close());
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -28,12 +63,11 @@ test('browser: visitor navigation changes persist through reload', async t => {
 async function setup(t, options = {}) {
     const app = await installation(t);
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const browser = await chromium.launch();
     t.after(() => browser.close());
     const context = await browser.newContext(options);
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
-    page.on('dialog', dialog => dialog.accept());
     await page.goto(app.base);
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#homeThemeSwitcherTrigger').click();
@@ -73,27 +107,49 @@ async function engines(page, entries, current) {
 }
 
 
-test('browser: engine drafts validate, reorder and fall back after deleting current; undo and reload retain definitions', async t => {
+test('browser: engine drafts validate, reorder and replace default before deletion; undo and reload retain definitions', async t => {
     const { page } = await setup(t);
     await settings(page, { engines: true });
     await engines(page, [{ id: 'first', name: 'First', url: 'https://first.example/?q=' }, { id: 'second', name: 'Second', url: 'https://second.example/?q=' }], 'second');
     await page.locator('.local-engine-item').last().getByRole('button', { name: /上移$/ }).click();
     await page.locator('#localDoneBtn').click(); await saved(page);
     assert.equal(await page.locator('#engineName').textContent(), 'Second');
+    const original = (await record(page)).config;
+    const [second, first] = original.searchEngines;
+    assert.deepEqual(original.searchEngines.map(({name, url}) => [name, url]), [
+        ['Second', 'https://second.example/?q='], ['First', 'https://first.example/?q=']
+    ]);
+    assert.equal(original.searchEngine, second.id);
+    assert.notEqual(first.id, second.id);
     await settings(page, { engines: true });
     await page.locator('.local-engine-item').first().locator('[data-field="url"]').fill('javascript:alert(1)');
     await page.locator('#localDoneBtn').click();
     assert.match(await page.locator('#localSettingsError').textContent(), /HTTP\/HTTPS/);
+    assert.deepEqual((await record(page)).config, original);
+    await page.locator('#localCancelBtn').click();
+    await submit(page);
+    await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await page.reload();
     // Unconfirmed input never reaches IndexedDB.
     assert.equal(await page.locator('#engineName').textContent(), 'Second');
     await settings(page, { engines: true });
-    await page.locator('.local-engine-item').first().getByRole('button', { name: /删除$/ }).click();
+    assert.deepEqual((await record(page)).config, original);
+    const remove = page.locator('.local-engine-item').first().getByRole('button', { name: /删除$/ });
+    assert.equal(await remove.isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => app.localSettingsDraft.searchEngines), original.searchEngines);
+    await localSelect(page, 'localCurrentEngine', first.id);
+    assert.equal(await remove.isEnabled(), true);
+    await remove.click();
     assert.equal(await page.locator('.local-engine-item').first().getByRole('button', { name: /删除$/ }).isDisabled(), true);
     await page.locator('#localDoneBtn').click(); await saved(page);
     assert.equal(await page.locator('#engineName').textContent(), 'First');
-    await settings(page, { data: true }); await page.locator('#localUndoBtn').click(); await saved(page);
+    assert.deepEqual((await record(page)).config, { ...original, searchEngines: [first], searchEngine: first.id });
+    await settings(page, { data: true }); await page.locator('#localUndoBtn').click(); await submit(page); await saved(page);
     assert.equal(await page.locator('#engineName').textContent(), 'Second');
+    assert.deepEqual((await record(page)).config, original);
+    await page.reload();
+    await page.locator('#app').waitFor({ state: 'visible' });
+    assert.deepEqual(await page.evaluate(() => app.config), original);
 });
 
 test('browser: competing tabs retain unfinished input and reject a stale write', async t => {
@@ -128,10 +184,8 @@ test('browser: import rejects unsafe/empty configurations, falls back engine, ex
     const config = structuredClone(original); config.categories[0].name = 'Imported navigation'; config.searchEngine = 'missing';
     await upload(config); await submit(page); await saved(page);
     await page.getByRole('heading', { name: 'Imported navigation', exact: true }).waitFor();
-    const downloading = page.waitForEvent('download');
-    await settings(page, { data: true }); await page.locator('#localExportBtn').click();
-    const download = await downloading;
-    const data = JSON.parse(require('node:fs').readFileSync(await download.path(), 'utf8'));
+    const data = await exportFile(page, 'imported');
+    assert.deepEqual(data.config, (await record(page)).config);
     assert.equal(data.schemaVersion, 1); assert.equal(data.config.categories[0].name, 'Imported navigation');
     assert.equal(data.config.searchEngine, original.searchEngines[0].id);
     assert.equal(data.config.privacyMode, undefined);
@@ -142,7 +196,10 @@ test('browser: import rejects unsafe/empty configurations, falls back engine, ex
     await context.setOffline(false);
     await settings(page, { data: true }); await page.locator('#localResetBtn').click(); await submit(page); await saved(page);
     assert.equal(await page.getByRole('heading', { name: 'Imported navigation', exact: true }).count(), 0);
-    await settings(page, { data: true }); await page.locator('#localUndoBtn').click(); await saved(page);
+    await settings(page, { data: true }); assert.equal(await page.locator('#localUndoBtn').isDisabled(), true);
+    await page.locator('#localCheckpointRestore').click();
+    await page.getByRole('button', { name: '导出旧恢复点' }).waitFor();
+    await submit(page); await saved(page);
     assert.equal(await page.getByRole('heading', { name: 'Imported navigation', exact: true }).count(), 1);
 });
 
@@ -191,14 +248,31 @@ test('browser: browser restart, offline revisit and service worker upgrade retai
 test('browser: storage failure reports unsaved state and keeps the previous committed data', async t => {
     const { page } = await setup(t);
     const theme = await page.locator('html').getAttribute('data-theme');
-    await page.evaluate(() => { IDBObjectStore.prototype.put = function () { throw new DOMException('test quota exhausted', 'QuotaExceededError'); }; });
+    const previous = await record(page);
+    await page.evaluate(() => { window.restorePut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { throw new DOMException('test quota exhausted', 'QuotaExceededError'); }; });
     await changeTheme(page);
     await page.waitForFunction(() => document.querySelector('#localNavigationStatus').textContent.includes('未能保存到本机'));
     assert.match(await page.locator('#toast').textContent(), /未能保存到本机/);
     assert.equal(await page.locator('#localNavigationTools').isVisible(), true);
     assert.equal(await page.locator('#engineBtn').isDisabled(), true);
-    await page.reload(); await page.locator('#app').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    const candidate = await page.evaluate(() => app.localNavigationCandidate());
+    assert.notEqual(candidate.theme, previous.config.theme);
+    assert.deepEqual(await record(page), previous);
+    const peer = await page.context().newPage();
+    await peer.goto(page.url());
+    await peer.reload();
+    await peer.locator('#app').waitFor({ state: 'visible' });
+    assert.equal(await peer.locator('html').getAttribute('data-theme'), theme);
+    assert.deepEqual(await record(peer), previous);
+    assert.equal(await page.evaluate(() => app.localSettingsChanged()), true);
+    assert.deepEqual(await page.evaluate(() => app.localNavigationCandidate()), candidate);
+    await page.evaluate(() => { IDBObjectStore.prototype.put = window.restorePut; });
+    await page.locator('#localDoneBtn').click();
+    await saved(page);
+    await page.reload();
+    await page.locator('#app').waitFor({ state: 'visible' });
+    assert.deepEqual((await record(page)).config, candidate);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), candidate.theme);
 });
 
 test('browser: delayed administrator confirmation never replaces local navigation', async t => {
@@ -206,7 +280,7 @@ test('browser: delayed administrator confirmation never replaces local navigatio
     const app = await installation(t);
     fs.writeFileSync(path.join(app.dir, '.admin-password.json'), JSON.stringify({ passwordHash: await bcrypt.hash('StrongPass123!', 4) }));
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' }); t.after(() => browser.close());
+    const browser = await chromium.launch(); t.after(() => browser.close());
     const context = await browser.newContext(); const page = await context.newPage(); page.setDefaultTimeout(8000);
     await page.goto(app.base); await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#layoutBtn').click();
@@ -214,15 +288,20 @@ test('browser: delayed administrator confirmation never replaces local navigatio
     await page.locator('.ui-dialog input').fill('Ordinary kept'); await submit(page); await saved(page);
     await page.locator('#localDoneBtn').click();
 
+    const completed = ['/api/verify-password', '/api/admin/navigation'].map(pathname =>
+        page.waitForEvent('requestfinished', r => r.method() === 'POST' && new URL(r.url()).pathname === pathname));
     // Establish the real cookie from the browser so its device fingerprint matches.
     await page.evaluate(async () => {
         const response = await fetch('/api/verify-password', { method: 'POST', headers: { 'X-Admin-Password': 'StrongPass123!', 'X-Pabu-Request': '1', 'Content-Type': 'application/json' }, body: '{}' });
+        await response.text();
         if (!response.ok) throw new Error('login failed');
         const data = await (await fetch('/api/admin/navigation')).json();
         data.config.categories[0].name = 'SITE NAVIGATION';
         const result = await fetch('/api/admin/navigation', { method: 'POST', headers: { 'X-Pabu-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ config: data.config, revision: data.revision, operationId: 'browser-admin-setup' }) });
+        await result.text();
         if (!result.ok) throw new Error('admin setup failed');
     });
+    await Promise.all(completed);
 
     let release;
     const delayed = new Promise(resolve => { release = resolve; });
@@ -245,7 +324,16 @@ test('browser: delayed administrator confirmation never replaces local navigatio
     await page.getByRole('heading', { name: 'Local while admin', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'SITE NAVIGATION', exact: true }).count(), 0);
 
-    await page.evaluate(async () => { await fetch('/api/logout', { method: 'POST', headers: { 'X-Pabu-Request': '1', 'Content-Type': 'application/json' }, body: '{}' }); });
+    const loggedOut = page.waitForEvent('requestfinished', request =>
+        request.method() === 'POST' && new URL(request.url()).pathname === '/api/logout');
+    assert.equal(await page.evaluate(async () => {
+        const response = await fetch('/api/logout', {
+            method: 'POST', headers: { 'X-Pabu-Request': '1', 'Content-Type': 'application/json' }, body: '{}'
+        });
+        await response.text();
+        return response.status;
+    }), 200);
+    await loggedOut;
     await page.unroute('**/api/session');
     await page.reload();
     await page.getByRole('heading', { name: 'Ordinary kept', exact: true }).waitFor();
@@ -258,11 +346,20 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     const app = await installation(t);
     fs.writeFileSync(path.join(app.dir, '.admin-password.json'), JSON.stringify({ passwordHash: await bcrypt.hash('StrongPass123!', 4) }));
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' }); t.after(() => browser.close());
+    const browser = await chromium.launch(); t.after(() => browser.close());
     const context = await browser.newContext(); const page = await context.newPage(); page.setDefaultTimeout(8000);
     const requests = []; page.on('request', request => requests.push(new URL(request.url()).pathname));
     await page.goto(app.base); await page.locator('#app').waitFor({ state: 'visible' });
     const originalHeading = await page.locator('#grid h2').first().textContent();
+    const following = await browser.newContext();
+    const untouched = await following.newPage();
+    await untouched.goto(app.base);
+    await untouched.locator('#app').waitFor({ state: 'visible' });
+    await page.locator('#homeThemeSwitcherTrigger').click();
+    await page.locator('[data-home-theme="classic"]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.themeStyle === 'classic' && !app.themeStyleSaving);
+    await changeTheme(page);
+    await saved(page);
     const login = await app.request('/api/verify-password', { password: 'StrongPass123!', body: {} });
     const cookie = login.headers.get('set-cookie').split(';')[0];
     const site = await (await app.request('/api/admin/navigation', { cookie })).json();
@@ -271,6 +368,9 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     assert.equal(response.status, 200);
     await page.reload(); await page.locator('#app').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#grid h2').first().textContent(), originalHeading);
+    await untouched.reload();
+    await untouched.getByRole('heading', { name: 'New site navigation', exact: true }).waitFor();
+    await following.close();
     const freshContext = await browser.newContext(); const fresh = await freshContext.newPage();
     await fresh.goto(app.base);
     await fresh.getByRole('heading', { name: 'New site navigation', exact: true }).waitFor();
@@ -281,7 +381,7 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     await settings(page, { data: true }); await page.locator('#localResetBtn').click(); await submit(page); await saved(page);
     assert.equal(await page.locator('#grid h2').first().textContent(), 'New site navigation');
     await settings(page, { engines: true });
-    await page.screenshot({ path: '/tmp/pabu-settings.png', fullPage: true });
+    await page.screenshot({ path: path.join(evidence, 'settings.png'), fullPage: true });
 });
 
 test('browser: inline settings remain keyboard-accessible and fit narrow and landscape viewports', async t => {
@@ -324,19 +424,20 @@ test('browser: stale writes are rejected even without BroadcastChannel', async t
 
 test('browser: failure to create the first local copy is explicit and does not claim saved', async t => {
     const app = await installation(t); await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' }); t.after(() => browser.close());
+    const browser = await chromium.launch(); t.after(() => browser.close());
     const context = await browser.newContext();
-    await context.addInitScript(() => { IDBObjectStore.prototype.put = function () { throw new DOMException('initial quota exhausted', 'QuotaExceededError'); }; });
+    await context.addInitScript(() => { window.restorePut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { throw new DOMException('initial quota exhausted', 'QuotaExceededError'); }; });
     const page = await context.newPage(); page.setDefaultTimeout(6000);
     await page.goto(app.base);
     await page.locator('#app').waitFor({ state: 'visible' });
     assert.match(await page.locator('#localNavigationStatus').textContent(), /未能保存到本机/);
     assert.notEqual(await page.locator('#localNavigationStatus').textContent(), '仅保存在本机');
-    const download = page.waitForEvent('download'); await settings(page, { data: true }); await page.locator('#localExportBtn').click();
-    const file = await download;
-    assert.equal(file.suggestedFilename(), 'pabu-navigation.json');
-    const exported = JSON.parse(require('node:fs').readFileSync(await file.path(), 'utf8'));
+    const exported = await exportFile(page, 'initial');
     assert.deepEqual(exported.config, await (await app.request('/api/config')).json());
+    await page.evaluate(() => { IDBObjectStore.prototype.put = window.restorePut; });
+    await page.locator('#localDoneBtn').click();
+    await saved(page);
+    assert.deepEqual((await record(page)).config, exported.config);
 });
 
 

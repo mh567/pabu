@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const bcrypt = require('bcrypt');
-const { chromium } = require('playwright');
+const { chromium } = require('../helpers/browser-host.cjs');
 const { installation } = require('../helpers/installation');
 const localSelect = require('../helpers/local-select.cjs');
 const shots = path.join(__dirname, '../../.impeccable/review');
@@ -13,7 +13,7 @@ async function fixture(t) {
     const app = await installation(t);
     fs.writeFileSync(path.join(app.dir, '.admin-password.json'), JSON.stringify({ passwordHash: await bcrypt.hash('StrongPass123!', 4) }));
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const browser = await chromium.launch();
     t.after(() => browser.close());
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
     const page = await context.newPage();
@@ -49,6 +49,7 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
     await localSelect(page, 'localThemeStyleSelect', 'prism');
     assert.equal(await page.locator('#localThemeSelect').isDisabled(), true);
     await page.locator('#localDoneBtn').click();
+    await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await appearance(page, 'prism', 'dark');
     await page.reload();
     await appearance(page, 'prism', 'dark');
@@ -67,6 +68,7 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
     assert.equal(await page.locator('#localThemeSelect').isDisabled(), false);
     assert.equal(await page.locator('#localThemeSelect').inputValue(), 'light');
     await page.locator('#localDoneBtn').click();
+    await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await appearance(page, 'classic', 'light');
     await page.reload();
     await appearance(page, 'classic', 'light');
@@ -146,6 +148,7 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     await trigger.click();
     await page.locator('[data-home-theme="prism"]').click();
     await tools.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !app.themeStyleSaving && !app.localPending);
     assert.equal(await page.locator('#grid canvas, .liquid-category').count(), 0);
     assert.equal(await page.locator('.backboard > .site-footer').count(), 1);
     assert.equal(await links.filter({ visible: true }).count(), total);

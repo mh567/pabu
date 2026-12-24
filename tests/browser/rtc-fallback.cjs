@@ -1,25 +1,18 @@
 'use strict';
-// Run with Playwright available in NODE_PATH:
-// node --test tests/browser/rtc-fallback.cjs
+// bash tests/browser/run-transfer.sh OUTPUT
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
-const { installation } = require('../helpers/installation');
+const {log,withSite,ownedFill,clearReceipt}=require('../helpers/transfer-host.cjs')
 
 const CONTENT = 'relay fallback content\n第二行\n';
 
-test('browser: relay fallback uploads and downloads after direct connection is abandoned', async t => {
-    const app = await installation(t);
-    await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
-    t.after(() => browser.close());
+test('browser: relay fallback uploads and downloads after direct connection is abandoned', ()=>withSite('fallback',async(app,launch)=>{
+    const browser = await launch();
 
     const senderContext = await browser.newContext({ acceptDownloads: true });
     const receiverContext = await browser.newContext({ acceptDownloads: true });
-    t.after(() => senderContext.close());
-    t.after(() => receiverContext.close());
     const sender = await senderContext.newPage();
     const receiver = await receiverContext.newPage();
     sender.setDefaultTimeout(15000);
@@ -40,12 +33,17 @@ test('browser: relay fallback uploads and downloads after direct connection is a
     const code = (await sender.locator('.rtc-code').innerText()).trim();
     assert.match(code, /^[1-9]\d{4}$/);
 
-    await receiver.locator('#searchInput').fill(code);
+    await ownedFill(receiver,'#searchInput',code);
     await receiver.locator('#searchInput').press('Enter');
     await receiver.locator('.rtc-file').waitFor({ state: 'visible' });
     await sender.locator('button[data-action="send"]').waitFor({ state: 'visible', timeout: 30000 });
     await receiver.locator('.rtc-verify strong').waitFor({ state: 'visible', timeout: 20000 });
 
+    assert.ok((await sender.innerText('.rtc-verify strong'))===(await receiver.innerText('.rtc-verify strong')));
+    for(const p of [sender,receiver]){
+        const pair=await p.evaluate(()=>window.onlyLocalPair())
+        log('pair',pair);assert.ok(pair.loop)
+    }
     const downloadPromise = receiver.waitForEvent('download', { timeout: 30000 }).catch(error => error);
     await sender.locator('button[data-action="fallback"]').first().click();
 
@@ -60,12 +58,18 @@ test('browser: relay fallback uploads and downloads after direct connection is a
     const relayCode = (await sender.locator('.paste-code').innerText()).trim();
     assert.match(relayCode, /^[a-z]{2,6}-\d{3}$/);
 
-    await receiver.waitForURL(new RegExp(`/f/${relayCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), { timeout: 30000 });
-    await receiver.locator('#downloadBtn').waitFor({ state: 'visible' });
-    await receiver.locator('#downloadBtn').click();
+    const receipt = await receiver.waitForSelector('iframe[data-receipt]',{timeout:30000});
+    const frame = await receipt.contentFrame();
+    await frame.waitForURL(url=>url.origin===app.base && url.pathname==='/f/'+relayCode,{timeout:30000});
+    assert.ok(receiver.url()===app.base+'/');
+    await frame.locator('#downloadBtn').waitFor({state:'visible'});
+    await frame.locator('#downloadBtn').click();
     const download = await downloadPromise;
     if (download instanceof Error) throw download;
     const savePath = path.join(app.dir, 'fallback-download.txt');
     await download.saveAs(savePath);
     assert.equal(fs.readFileSync(savePath, 'utf8'), CONTENT);
-});
+    fs.copyFileSync(savePath,path.join(process.env.OUT,'fallback.txt'));
+    await frame.waitForSelector('#completion');
+    await clearReceipt(receiver,frame)
+}));

@@ -1,5 +1,5 @@
 'use strict';
-// Run with Playwright available in NODE_PATH: node --test tests/browser/sync-space.cjs
+// 通过隔离浏览器宿主执行，见 docs/development-workflow.md。
 //
 // 口令空间：#9 的停止同步（跨标签页取消调度、本机导航保留），用**真实的浏览器
 // + 真实的 HTTP 服务 + 真实的 IndexedDB**。
@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const bcrypt = require('bcrypt');
-const { chromium } = require('playwright');
+const { chromium } = require('../helpers/browser-host.cjs');
 const { installation } = require('../helpers/installation');
 
 const PASSPHRASE = 'Browser-Pass-1234';
@@ -25,7 +25,7 @@ async function setup(t) {
     const app = await installation(t);
     fs.writeFileSync(path.join(app.dir, '.admin-password.json'), JSON.stringify({ passwordHash: await bcrypt.hash(ADMIN_PASSWORD, 4) }));
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const browser = await chromium.launch();
     t.after(() => browser.close());
     // 管理员会话：邀请码只能管理员签发。走真实登录拿 cookie（口令空间的创建要用它）。
     const login = await app.request('/api/verify-password', { password: ADMIN_PASSWORD, body: {} });
@@ -50,24 +50,19 @@ async function device(browser, app, tabs = 1) {
 
 const invite = async (app, cookie) => (await (await app.request('/api/admin/sync-invites', { cookie, body: {} })).json()).invite.code;
 
-/** 关掉可能开着的同步对话框（用应用自己的方法，别去猜当前是哪个状态）。 */
-const closeDialog = page => page.evaluate(() => { if (window.app.syncDialogEl) window.app.closeSyncDialog(); });
-
 /** 走真实界面连上（或创建）一个口令空间。 */
-async function connect(page, { passphrase, inviteCode, direction = 'push' }) {
-    await closeDialog(page);
+async function connect(page, { passphrase, inviteCode }) {
+    assert.equal(await page.locator('#syncDialog').count(), 0);
+    await page.waitForFunction(() => !app.syncRestoring && !app.syncBusy);
     await page.locator('#syncBtn').click();
     await page.locator('#syncPassphrase').fill(passphrase);
     await page.locator('#syncPassphraseConfirm').fill(passphrase);
     await page.locator('#syncCheck').click();
-    await page.locator('#syncCreate, #syncPull, #syncPush').first().waitFor();
-    if (await page.locator('#syncCreate').count()) {
-        assert.ok(inviteCode, '该口令还没有空间，本轮需要一张邀请码');
-        await page.locator('#syncInvite').fill(inviteCode);
-        await page.locator('#syncCreate').click();
-    } else {
-        await page.locator(direction === 'pull' ? '#syncPull' : '#syncPush').click();
-    }
+    await page.locator('#syncCreate, #syncCompare').first().waitFor();
+    assert.equal(await page.locator('#syncCreate').count(), 1, '新安装必须创建本例空间');
+    assert.ok(inviteCode, '该口令还没有空间，本轮需要一张邀请码');
+    await page.locator('#syncInvite').fill(inviteCode);
+    await page.locator('#syncCreate').click();
     await page.locator('#syncNow').waitFor();
     const spaceId = await page.evaluate(() => window.app.syncConnection && window.app.syncConnection.spaceId);
     // 连好之后把对话框关掉：真用户也是关掉它继续用页面。不关的话遮罩会拦住
@@ -112,6 +107,7 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     const categoriesBefore = (await state(first)).categories;
 
     await first.locator('#syncBtn').click();
+    const dialog = await first.locator('#syncDialog').elementHandle();
     await first.locator('#syncStop').click();
     await first.locator('#syncStopConfirm').click();
     await first.locator('#syncNow, #syncCheck').first().waitFor();
@@ -129,6 +125,18 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     assert.equal(afterSecond.polling, false, '另一个标签页的轮询也停了');
     assert.equal(afterSecond.label, '同步');
     assert.equal(afterSecond.epoch, afterFirst.epoch, '两个标签页的代次都推进到同一个值');
+
+    assert.ok(await first.locator('#syncCheck').isVisible());
+    assert.equal(await first.locator('#syncPassphrase').inputValue(), '');
+    assert.equal(await first.locator('#syncPassphraseConfirm').inputValue(), '');
+    await first.evaluate(original => {
+        const fields = [...document.querySelectorAll('.ui-dialog-overlay input, .ui-dialog-overlay textarea')];
+        if (app.syncDialogEl !== original || app.syncConnection || app.syncBusy ||
+            fields.length !== 2 || fields.some(el => el.value || !original.contains(el))) throw Error('停止流程变化');
+        original.querySelector('#syncClose').click();
+    }, dialog);
+    await dialog.dispose();
+    await first.locator('#syncDialog').waitFor({ state: 'detached' });
 
     // 刷新两个标签页：都仍是未连接（断开已经落到记录里）。
     for (const page of pages) {

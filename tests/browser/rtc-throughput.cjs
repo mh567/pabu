@@ -1,13 +1,12 @@
 'use strict';
-// 手动基准：node --test tests/browser/rtc-throughput.cjs
+// bash tests/browser/run-transfer.sh OUTPUT
 // 需要 Playwright 可用，并使用系统 Chrome（channel: 'chrome'）。
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
-const { installation } = require('../helpers/installation');
+const {log,withSite,ownedFill,finishDirect}=require('../helpers/transfer-host.cjs')
 
 const SIZE = 16 * 1024 * 1024;
 const MB = 1024 * 1024;
@@ -18,37 +17,23 @@ function makePayload() {
     return buffer;
 }
 
-test('browser: 同机直连完成并保持内容一致', async t => {
-    const app = await installation(t);
-    await app.start();
-    const senderBrowser = await chromium.launch({ headless: true, channel: 'chrome' });
-    const receiverBrowser = await chromium.launch({ headless: true, channel: 'chrome' });
-    t.after(() => senderBrowser.close());
-    t.after(() => receiverBrowser.close());
+test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',async(app,launch)=>{
+    const senderBrowser = await launch();
+    const receiverBrowser = await launch();
 
     const senderContext = await senderBrowser.newContext({ acceptDownloads: true });
     const receiverContext = await receiverBrowser.newContext({ acceptDownloads: true });
-    t.after(() => senderContext.close());
-    t.after(() => receiverContext.close());
     const sender = await senderContext.newPage();
     const receiver = await receiverContext.newPage();
     sender.setDefaultTimeout(20000);
     receiver.setDefaultTimeout(20000);
-    for (const [name, page] of [['sender', sender], ['receiver', receiver]]) {
-        page.on('console', message => {
-            if (message.type() === 'error' || message.type() === 'warning') {
-                console.log(`[${name}] ${message.type()}: ${message.text()}`);
-            }
-        });
-        page.on('pageerror', error => console.log(`[${name}] pageerror: ${error.message}`));
-    }
-
     await Promise.all([sender.goto(app.base), receiver.goto(app.base)]);
     await Promise.all([
         sender.locator('#searchInput').waitFor({ state: 'visible' }),
         receiver.locator('#searchInput').waitFor({ state: 'visible' })
     ]);
 
+    await Promise.all([sender,receiver].map(p=>p.evaluate(()=>window.app.ensureRtcTransfer().then(()=>true))));
     await sender.evaluate(() => {
         const transfer = window.RtcTransfer;
         window.__bench = {};
@@ -84,25 +69,21 @@ test('browser: 同机直连完成并保持内容一致', async t => {
     const code = (await sender.locator('.rtc-code').innerText()).trim();
     assert.match(code, /^[1-9]\d{4}$/);
 
-    await receiver.locator('#searchInput').fill(code);
+    await ownedFill(receiver,'#searchInput',code);
     await receiver.locator('#searchInput').press('Enter');
     await receiver.locator('.rtc-file').waitFor({ state: 'visible' });
     await sender.locator('button[data-action="send"]').waitFor({ state: 'visible', timeout: 30000 });
     await receiver.locator('.rtc-verify strong').waitFor({ state: 'visible', timeout: 60000 });
 
+    assert.ok((await sender.locator('.rtc-verify strong').innerText()) === (await receiver.locator('.rtc-verify strong').innerText()));
+    for(const p of [sender,receiver]) {
+       const pair=await p.evaluate(()=>window.onlyLocalPair());
+       log('pair',pair);assert.ok(pair.loop);
+    }
     const startedAt = Date.now();
     const downloadPromise = receiver.waitForEvent('download', { timeout: 60000 });
     await sender.locator('button[data-action="send"]').click();
-    let download;
-    try {
-        download = await downloadPromise;
-    } catch (error) {
-        console.log('[bench] sender body:', await sender.locator('.rtc-body').innerText().catch(() => ''));
-        console.log('[bench] receiver body:', await receiver.locator('.rtc-body').innerText().catch(() => ''));
-        console.log('[bench] sender stats:', await sender.locator('.rtc-stats').innerText().catch(() => ''));
-        console.log('[bench] receiver stats:', await receiver.locator('.rtc-stats').innerText().catch(() => ''));
-        throw error;
-    }
+    const download = await downloadPromise;
     const downloadMs = Date.now() - startedAt;
     console.log(`[bench] download event ${(SIZE / MB / (downloadMs / 1000)).toFixed(1)} MiB/s over ${downloadMs} ms`);
     const savePath = path.join(app.dir, 'benchmark-download.bin');
@@ -122,6 +103,8 @@ test('browser: 同机直连完成并保持内容一致', async t => {
     }
 
     const saved = fs.readFileSync(savePath);
+    fs.copyFileSync(savePath,path.join(process.env.OUT,'benchmark.bin'));
+    log('direct',{bytes:saved.length,sha256:crypto.createHash('sha256').update(saved).digest('hex')});
     assert.equal(saved.length, SIZE);
     assert.equal(
         crypto.createHash('sha256').update(saved).digest('hex'),
@@ -130,4 +113,5 @@ test('browser: 同机直连完成并保持内容一致', async t => {
 
     const mibPerSecond = SIZE / MB / (elapsedMs / 1000);
     console.log(`[rtc-bench] ${mibPerSecond.toFixed(1)} MiB/s, ${elapsedMs} ms, ${SIZE / MB} MiB`);
-});
+    await finishDirect(receiver,code)
+}));

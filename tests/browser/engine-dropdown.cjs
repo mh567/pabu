@@ -1,13 +1,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium } = require('../helpers/browser-host.cjs');
 const { installation } = require('../helpers/installation');
 
 test('browser: engine dropdown animates open, selects, and toggles closed', async t => {
     const app = await installation(t);
     await app.start();
-    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const browser = await chromium.launch();
     t.after(() => browser.close());
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' });
     const page = await context.newPage();
