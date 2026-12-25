@@ -98,13 +98,36 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     await second.goto(app.base);
     await second.locator('#app').waitFor({ state: 'visible' });
     await second.locator('#syncBtn').waitFor();
-    await second.waitForFunction(() => !!window.app.syncConnection, null, { timeout: 8000 });
+    await second.waitForFunction(() => !!window.app.syncConnection && !!window.app.syncPollTimer, null, { timeout: 8000 });
     const beforeSecond = await state(second);
     assert.equal(beforeSecond.connected, true, '另一个标签页共享同一份连接凭据');
     const pages = [first, second];
     assert.equal(beforeSecond.epoch, (await state(first)).epoch, '两个标签页的代次一致');
     assert.ok(beforeSecond.polling, '另一个标签页也在轮询');
     const categoriesBefore = (await state(first)).categories;
+
+    // 让新版从同一份磁盘记录恢复，主动延迟首次核对。
+    const third = await context.newPage();
+    third.setDefaultTimeout(8000);
+    const gate = Promise.withResolvers();
+    await third.route(app.base+'/api/sync/config*', async route=>{
+        await gate.promise;
+        await route.continue();
+    },{times:1});
+    const badge = third.locator('#v3Home .tool[data-state]');
+    try {
+        await third.goto(app.base+'/v3/',{waitUntil:'domcontentloaded'});
+        await third.waitForFunction(()=>!!window.app?.syncChecking,null,{timeout:8000});
+        await badge.waitFor();
+        assert.notEqual(await badge.getAttribute('data-state'),'synced');
+    } finally { gate.resolve(); }
+    await third.locator('#v3Home .tool[data-state=synced] .ok').waitFor();
+    try {
+        await context.setOffline(true);
+        await third.locator('#v3Home .tool[data-state=offline]').waitFor();
+        assert.equal(await badge.locator('.ok').count(),0);
+    } finally { await context.setOffline(false); }
+    await third.locator('#v3Home .tool[data-state=synced]').waitFor();
 
     await first.locator('#syncBtn').click();
     const dialog = await first.locator('#syncDialog').elementHandle();
@@ -138,6 +161,8 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     await dialog.dispose();
     await first.locator('#syncDialog').waitFor({ state: 'detached' });
 
+    await third.locator('#v3Home .tool[data-state=local]').waitFor();
+    assert.equal(await badge.locator('i').count(),0);
     // 刷新两个标签页：都仍是未连接（断开已经落到记录里）。
     for (const page of pages) {
         await page.reload();

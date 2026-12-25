@@ -111,9 +111,10 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     const directory=dialog.getByRole('switch',{name:'分类目录'});
     await directory.check();
     await page.keyboard.press('Escape');
-    await home.getByText('折叠全部').click();
-    assert.equal(await home.locator('.site').count(),0);
-    await home.getByText('展开全部').click();
+    assert.equal(await home.locator('.rail,.manage,.layoutRow').count(),0);
+    await home.locator('.catHead').first().click();
+    assert.equal(await home.locator('.site').count(),240);
+    await home.locator('.catHead').first().click();
     await preferences.click();
     await directory.uncheck();
     await page.keyboard.press('Escape');
@@ -240,31 +241,23 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('section.subset').waitFor();
     assert.equal(await home.locator('.site').count(),12);
     await home.locator('[aria-label="编辑导航"]').click();
-    await home.locator('.edit').waitFor();
+    await home.locator('.editActions').waitFor();
     assert.equal(await page.locator('#localNavigationStatus').isVisible(),false);
-    assert.equal(await home.locator('.manage button').count(),2);
-    assert.ok(await home.locator('.manage').evaluate(row=>{
-        const [a,b]=row.querySelectorAll('button');
-        return a.offsetTop===b.offsetTop&&row.scrollWidth<=row.clientWidth;
-    }));
-    await home.getByRole('button',{name:'管理分类',exact:true}).click();
-    assert.equal(await dialog.locator('h2').innerText(),'管理分类 · 360 个书签');
-    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth&&d.querySelector('h2').getBoundingClientRect().right<=d.querySelector('.title button').getBoundingClientRect().left));
-    await page.keyboard.press('Escape');
+    assert.equal(await home.locator('.manage,.edit').count(),0);
+    assert.equal(await home.locator('header .editActions button').count(),3);
+    await home.getByText('切换目录').click();
+    assert.equal(await home.locator('.rail').count(),0);
+    assert.equal(await home.locator('.addBookmark').count(),12);
+    await home.getByText('切换网格').click();
     await home.getByRole('button',{name:'新增分类',exact:true}).click();
     await home.getByLabel('分类名').fill('回归分类');
     await home.getByText('应用到草稿').click();
-    const lastRow=home.locator('dialog .rows button').last();
-    await lastRow.focus();
-    const dialogTop=()=>home.locator('dialog').evaluate(el=>el.scrollTop);
-    const top=await dialogTop();
-    await lastRow.press('Enter');
-    await home.getByText('返回分类',{exact:true}).click();
-    assert.ok(await focused(lastRow));
-    assert.equal(await dialogTop(),top);
+    const lastRow=home.locator('.category [role=radio]').last();
+    await lastRow.dblclick();
+    assert.equal(await home.getByLabel('分类名').inputValue(),'回归分类');
     await page.keyboard.press('Escape');
+    await home.locator('.category [role=radio]').first().click();
     await home.locator('.site').first().click();
-    await home.locator('.edit').getByText('修改',{exact:true}).click();
     await home.getByText('从草稿移除',{exact:true}).click();
     assert.ok(await focused(home.locator('dialog').getByText('取消',{exact:true})));
     await page.keyboard.press('Escape');
@@ -283,7 +276,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     assert.ok(await focused(home.getByText('继续编辑')));
     assert.equal(await title.inputValue(),'临时草稿');
     await home.getByText('放弃输入').click();
-    await home.locator('.edit').getByText('保存',{exact:true}).click();
+    await home.locator('.editActions').getByText('保存',{exact:true}).click();
     await preferences.waitFor();
     await page.reload();
     await home.getByRole('radio',{name:'回归分类'}).waitFor();
@@ -293,11 +286,11 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await page.keyboard.press('Escape');
     await page.locator('.help-close').waitFor({state:'hidden'});
     await preferences.waitFor();
-    assert.equal(await home.locator('.edit').count(),0);
+    assert.equal(await home.locator('.editActions').count(),0);
     await home.locator('[aria-label="编辑导航"]').click();
-    await home.locator('.edit').waitFor();
-    await home.locator('.edit').getByText('取消',{exact:true}).click();
-    await home.locator('.edit').waitFor({state:'detached'});
+    await home.locator('.editActions').waitFor();
+    await home.locator('.editActions').getByText('取消',{exact:true}).click();
+    await home.locator('.editActions').waitFor({state:'detached'});
     await home.locator('[aria-label="编辑导航"]').waitFor();
     await scroll(0);
     await track.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
@@ -317,7 +310,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
                     progress:timing?.progress,elapsed:timing?.localTime,startTime:animation?.startTime});
                 if(reverse&&!turned&&timing?.localTime>=40){
                     turned=true;
-                    const cancel=Array.from(el.getRootNode().querySelectorAll('.edit button')).find(b=>b.textContent==='取消');
+                    const cancel=Array.from(el.getRootNode().querySelectorAll('.editActions button')).find(b=>b.textContent==='取消');
                     setTimeout(()=>cancel.click(),0);
                 }
                 id=requestAnimationFrame(sample);
@@ -329,9 +322,9 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
             };
         },reverse);
         if(entering)await home.locator('[aria-label="编辑导航"]').click();
-        else await home.locator('.edit').getByText('取消',{exact:true}).click();
-        await home.locator('.edit').waitFor({state:entering?'visible':'detached'});
-        if(reverse)await home.locator('.edit').waitFor({state:'detached'});
+        else await home.locator('.editActions').getByText('取消',{exact:true}).click();
+        await home.locator('.editActions').waitFor({state:entering?'visible':'detached'});
+        if(reverse)await home.locator('.editActions').waitFor({state:'detached'});
         await track.evaluate(async el=>{
             await Promise.all(el.getAnimations().map(a=>a.finished));
             await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -376,4 +369,100 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
         await transition(false,reduce);
         if(!reduce)await transition(true,false,editTop);
     }
+});
+
+for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重试 '+(touch?'触控':'鼠标'),async t=>{
+    const site=await installation(t);
+    await site.start();
+    const config=await (await site.request('/api/config')).json();
+    config.showBookmarkIcons=false;
+    config.categories=[2,2,0].map((count,i)=>({id:'c'+i,name:'分类'+i,
+        bookmarks:Array.from({length:count},(_,j)=>({id:'b'+i+j,title:'标题'+i+j,url:site.base+'/'+i+'/'+j}))}));
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const context=await browser.newContext({viewport:{width:touch?390:1000,height:740},hasTouch:touch,
+        isMobile:touch,serviceWorkers:'block',reducedMotion:'reduce'});
+    await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
+    const page=await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(site.base+'/v3/');
+    const home=page.locator('#v3Home'),dialog=home.locator('dialog');
+    const edit=home.getByRole('button',{name:'编辑导航'}),bar=home.locator('.editActions');
+    const labels=()=>home.locator('.site .label').allTextContents();
+    const drag=async(from,to)=>{
+        const center=async el=>{
+            const {x,y,width,height}=await el.boundingBox();
+            return {x:x+width/2,y:y+height/2};
+        };
+        const a=await center(from),b=await center(to);
+        if(touch){
+            const cdp=await context.newCDPSession(page);
+            try{
+                await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
+                await page.waitForTimeout(260);
+                await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[b]});
+                await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            }finally{await cdp.detach();}
+        }else{
+            await page.mouse.move(a.x,a.y);
+            await page.mouse.down();
+            await page.mouse.move(b.x,b.y,{steps:8});
+            await page.mouse.up();
+        }
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.equal(await home.locator('dialog[open]').count(),0);
+    };
+    await edit.click();
+    const sites=home.locator('.site'),tabs=home.locator('.editTab [role=radio]');
+    assert.equal(await home.locator('.pencil').count(),4);
+    await drag(sites.nth(2),sites.nth(1));
+    const expected=['标题00','标题10','标题01','标题11'];
+    assert.deepEqual(await labels(),expected);
+    assert.deepEqual(await page.evaluate(()=>app.localSettingsDraft.categories.map(c=>c.bookmarks.map(b=>b.id))),[['b00','b01'],['b10','b11'],[]]);
+    await drag(tabs.first(),tabs.nth(1));
+    assert.deepEqual(await tabs.allTextContents(),['分类1','分类0','分类2']);
+    assert.deepEqual(await labels(),expected);
+    await bar.getByText('切换目录').click();
+    const heads=home.locator('.catHead');
+    await drag(heads.nth(1),heads.first());
+    assert.match(await heads.first().textContent(),/^分类0/);
+    await sites.first().press('Alt+ArrowRight');
+    await sites.first().filter({hasText:'标题01'}).waitFor();
+    assert.deepEqual(await labels(),['标题01','标题00','标题10','标题11']);
+    await drag(sites.last(),home.locator('.addBookmark').last());
+    assert.deepEqual(await page.evaluate(()=>app.localSettingsDraft.categories.map(c=>c.bookmarks.length)),[2,1,1]);
+    await heads.first().dblclick();
+    assert.equal(await dialog.getByLabel('分类名').inputValue(),'分类0');
+    await page.keyboard.press('Escape');
+    await bar.getByText('切换网格').click();
+    assert.deepEqual(await labels(),expected);
+    await home.getByLabel('删除分类 分类1').click();
+    assert.match(await dialog.innerText(),/1 个书签/);
+    await dialog.getByText('确认删除').click();
+    assert.deepEqual(await labels(),['标题00','标题01','标题11']);
+    await bar.getByText('切换目录').click();
+    await bar.getByText('取消').click();
+    await page.locator('.ui-dialog button[type=submit]').click();
+    await edit.waitFor();
+    assert.equal(await home.locator('.directory').count(),0);
+    assert.deepEqual(await labels(),['标题00','标题01','标题10','标题11']);
+    await edit.click();
+    await sites.nth(2).press('Alt+ArrowLeft');
+    await page.evaluate(()=>{
+        const store=app.localStore,write=store.write;
+        window.attempts=0;
+        store.write=async function(...args){
+            if(++window.attempts===1)throw Error('模拟失败');
+            return write.apply(this,args);
+        };
+    });
+    await bar.getByText('保存').evaluate(button=>{button.click();button.click();});
+    await dialog.getByText('重试保存').waitFor();
+    assert.deepEqual(await labels(),expected);
+    await dialog.getByText('重试保存').click();
+    await edit.waitFor();
+    assert.equal(await page.evaluate(()=>window.attempts),2);
+    await page.reload();
+    await edit.waitFor();
+    assert.deepEqual(await labels(),expected);
 });

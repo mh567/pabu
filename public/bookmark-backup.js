@@ -149,6 +149,7 @@
             knownUrls.add(url);
             added++;
         }
+        if (added) schema.appendRanks(result);
         schema.validate(result);
         return { config: result, added, invalid, duplicates };
     }

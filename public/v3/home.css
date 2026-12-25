@@ -53,3 +53,7 @@
  #syncDialog .sync-dialog-body input { font-size:16px; box-sizing:border-box; }
  #syncDialog .sync-devices { padding-inline:10px; }
 }
+
+/* 根滚动区在短页和弹窗锁滚时继续预留经典滚动条宽度。覆盖式滚动条不占位。 */
+:root[data-edition=v3] { scrollbar-gutter:stable; overflow-y:scroll; }
+#v3Home { max-width:calc(100vw - var(--v3-scrollbar,0px)); }

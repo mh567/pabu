@@ -134,7 +134,7 @@ dialog.guard33,.screen dialog.guard33{margin:auto;width:min(352px,calc(100vw - 3
 .pa-admin dialog.pa-shade>section:has(.publishPreview) footer{margin:0;padding:12px 0;flex:none;border-top:1px solid #1936561a;background:transparent}
 .screen .engine span{max-width:116px}
 /* 临时引擎共用名称栏宽度，切换时输入框保持原位。 */
-.screen .engine span:has(small){width:100px}
+.screen .engine span:has(small){width:108px}
 @media(max-width:650px){
  .screen header nav{gap:0}
  .screen header .tool{width:44px;height:44px}
@@ -237,7 +237,7 @@ dialog.guard33[open]{display:block}
 .screen header .editOption{min-height:44px;padding:0 12px;font-size:14px;color:inherit;border-radius:22px;background:#12234180}
 .screen .manage{flex-wrap:nowrap;gap:8px}
 .screen .rail + :is(section,.directory){margin-top:28px}
-.screen .query .engine{flex:0 0 146px;min-width:0;justify-content:space-between}
+.screen .query .engine{flex:0 0 146px;min-width:0;justify-content:space-between;gap:3px;padding-inline:8px}
 .screen .query .engine svg{flex:none}
 .screen dialog.picker{box-sizing:border-box;min-width:0}
 .screen .picker article button{padding-inline:7px;gap:4px}
@@ -262,3 +262,33 @@ dialog.guard33[open]{display:block}
 }
 .screen .engineSummary p{margin:0;padding:12px 4px;border-bottom:1px solid #ffffff19}
 .screen .engineSummary small{color:#c1d4eb;overflow-wrap:anywhere}
+
+.screen .editActions{display:flex;align-items:center;gap:4px;border-radius:24px}
+.screen .editActions .save{background:#c6e6ff;color:#102d4c;font-weight:650}
+.screen .editTabs{display:flex;align-items:center;gap:4px;border-radius:28px;padding:4px;color:white}
+.screen .editTab,.screen .groupTitle{display:flex;position:relative;align-items:center}
+.screen .editTabs [role=radio]{max-width:16em;overflow:hidden;text-overflow:ellipsis;padding:10px 16px;border-radius:24px;min-height:44px}
+.screen .editTab [role=radio]{padding-right:32px}
+.screen .editTabs [aria-checked=true]{background:#ffffff36}
+.screen .removeCat{flex:none;width:40px;height:40px;display:grid;place-items:center;font-size:18px;z-index:1}
+.screen .editTab [role=radio] span{display:block;overflow:hidden;text-overflow:ellipsis}
+.screen .editTab .removeCat{position:absolute;top:-5px;right:-3px;width:32px;height:32px;border-radius:50%;background:#344960;color:#fff}
+.screen .removeCat:hover,.screen .removeCat:focus-visible{background:#9a3547;color:white;border-radius:50%}
+.screen .editing [data-sort-id]{cursor:grab;user-select:none;-webkit-touch-callout:none;touch-action:none}
+.screen .editing .site{position:relative;border-radius:14px;min-height:52px;padding:6px;isolation:isolate}
+.screen .pencil{position:absolute;inset:0;display:grid;place-items:center;background:#12203938;border-radius:inherit;pointer-events:none}
+.screen .pencil svg{width:30px;height:30px;padding:6px;background:#08173096;border-radius:50%;color:white}
+.screen .editing .site:hover .pencil{background:#08173070}
+.screen .editing .site:hover .logo{transform:none}
+.screen .editing .directory .pencil{justify-items:end;padding-right:5px}
+.screen .editing .directory .site{padding-right:38px}
+.screen .editing .addBookmark,.screen .directory .allCats{border:1px dashed currentColor;border-radius:14px;min-height:48px;margin:3px;padding:6px;font-size:13px}
+.screen .directory .allCats{width:100%;margin:16px 0;display:flex;justify-content:center;gap:8px}
+.screen .editing .moving{opacity:.55;cursor:grabbing}
+.screen .editing .dropTarget{outline:3px solid #77c9ff;outline-offset:-3px;background:#5995d755}
+@media (prefers-reduced-motion:no-preference){
+ .screen .editTab:not(:hover):not(:focus-within) [role=radio] span{animation:tab-wiggle .48s ease-in-out infinite alternate}
+ .screen .editTab:nth-child(even) [role=radio] span{animation-delay:-.36s}
+}
+@keyframes tab-wiggle{from{rotate:-.7deg}to{rotate:.7deg}}
+@media(max-width:380px){.screen header:has(.editActions) .brand{font-size:0;gap:0}}

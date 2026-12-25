@@ -141,11 +141,10 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     await home.locator('.empty').waitFor();
     assert.equal(await links.count(), 0);
     await home.getByRole('button',{name:'编辑导航'}).click();
-    await home.locator('.edit').waitFor();
-    await home.getByRole('button',{name:'管理分类'}).click();
-    await home.getByRole('button',{name:'展开全部'}).click();
+    await home.locator('.editActions').waitFor();
+    assert.equal(await home.locator('.addBookmark').count(),await home.locator('.catHead').count());
     assert.equal(await home.locator('button.site').count(),total);
-    assert.equal(await toggle.getAttribute('draggable'),'true');
+    assert.ok(await toggle.getAttribute('data-sort-id'));
     await home.getByRole('button',{name:'取消'}).click();
     await home.getByRole('button',{name:'外观与布局'}).click();
     assert.equal(await home.getByRole('link',{name:'返回旧版首页'}).count(),0);

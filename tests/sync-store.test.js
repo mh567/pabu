@@ -1059,3 +1059,37 @@ test('PAB14 回执过期后旧代次重放不得再撤销',async t=>{
     expectStatus(()=>f.store.resetDevices(request),e=>e.code==='reset_target_changed');
     assert.equal(f.store.readConfig(issued.deviceToken).generation,issued.generation);
 });
+
+test('V3 全部顺序跨组独立，JSON、HTML 合并和同步空间往返保留', async t => {
+    const schema = require('../public/navigation-schema');
+    const backup = require('../public/bookmark-backup');
+    const config = structuredClone(CONFIG);
+    const [a] = config.categories;
+    const item = id => ({id,title:id,url:'https://example.test/'+id});
+    a.bookmarks.push(item('b2'));
+    const b = {id:'c2',name:'其他',bookmarks:[item('b3')]};
+    config.categories.push(b);
+    const order = value => schema.allBookmarks(value).map(entry=>entry.id);
+    assert.deepEqual(order(config),['b1','b2','b3']);
+    schema.moveAll(config,'b3','b2');
+    assert.deepEqual(order(config),['b1','b3','b2']);
+    assert.deepEqual(a.bookmarks.map(x=>x.id),['b1','b2']);
+    config.categories.reverse();
+    a.bookmarks.reverse();
+    b.bookmarks.push(a.bookmarks.pop());
+    const saved = schema.validate(JSON.parse(JSON.stringify(config)));
+    assert.deepEqual(order(saved),['b1','b3','b2']);
+    const merged = backup.mergeHtml('<DL><DT><A HREF="https://extra.test/">新增</A></DL>',saved);
+    assert.equal(merged.added,1);
+    assert.deepEqual(order(merged.config).slice(0,3),order(saved));
+    const f = await fixture(t);
+    await f.create('排序样例',f.store.createInvite().invite.code,{config:merged.config});
+    const device = (await f.connect('排序样例','reader')).deviceToken;
+    assert.deepEqual(f.store.readConfig(device).config,merged.config);
+    b.bookmarks.shift();
+    assert.deepEqual(order(config),['b1','b2']);
+    for(const rank of [-1,1.1,'0',null,0]){
+        a.bookmarks[0].allRank=rank;
+        assert.throws(()=>schema.validate(config),/排序/);
+    }
+});

@@ -130,6 +130,7 @@ test('browser: engine drafts validate, reorder and replace default before deleti
     await submit(page);
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await page.reload();
+    await page.locator('#app').waitFor({ state: 'visible' });
     // Unconfirmed input never reaches IndexedDB.
     assert.equal(await page.locator('#engineName').textContent(), 'Second');
     await settings(page, { engines: true });
@@ -182,6 +183,9 @@ test('browser: import rejects unsafe/empty configurations, falls back engine, ex
         assert.equal(await page.locator('.ui-dialog').count(), 0);
     }
     const config = structuredClone(original); config.categories[0].name = 'Imported navigation'; config.searchEngine = 'missing';
+    const links=config.categories.flatMap(group=>group.bookmarks);
+    assert.ok(links.length>1);
+    links.forEach((link,index)=>{link.allRank=links.length-index-1;});
     await upload(config); await submit(page); await saved(page);
     await page.getByRole('heading', { name: 'Imported navigation', exact: true }).waitFor();
     const data = await exportFile(page, 'imported');
@@ -189,6 +193,7 @@ test('browser: import rejects unsafe/empty configurations, falls back engine, ex
     assert.equal(data.schemaVersion, 1); assert.equal(data.config.categories[0].name, 'Imported navigation');
     assert.equal(data.config.searchEngine, original.searchEngines[0].id);
     assert.equal(data.config.privacyMode, undefined);
+    assert.deepEqual(data.config.categories,config.categories);
     await context.setOffline(true);
     await settings(page, { data: true }); await page.locator('#localResetBtn').click();
     await page.waitForFunction(() => document.querySelector('#toast').textContent.startsWith('重置失败'));
@@ -201,6 +206,7 @@ test('browser: import rejects unsafe/empty configurations, falls back engine, ex
     await page.getByRole('button', { name: '导出旧恢复点' }).waitFor();
     await submit(page); await saved(page);
     assert.equal(await page.getByRole('heading', { name: 'Imported navigation', exact: true }).count(), 1);
+    assert.deepEqual((await record(page)).config.categories,config.categories);
 });
 
 test('browser: browser restart, offline revisit and service worker upgrade retain personal navigation', async t => {
@@ -512,6 +518,7 @@ test('browser: settings drawer keeps drafts, themed selects support keyboard and
     await page.locator('#localDoneBtn').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await page.reload();
+    await page.locator('#app').waitFor({ state: 'visible' });
     await settings(page);
     assert.equal(await select.inputValue(), chosen);
 });

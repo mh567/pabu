@@ -1986,7 +1986,7 @@
                 this.startSyncPolling();
                 return;
             }
-            this.setSyncStatus(this.syncPending ? 'pending' : 'synced');
+            this.setSyncStatus(this.syncPending ? 'pending' : 'syncing');
             // 打开即检查一次（设计 §5 的四个触发点之一），并起 30 秒轮询。
             const startup = this.syncContextSnapshot();
             if (this.syncConnection.resumeReview) this.syncResumeCheck = startup;
@@ -2914,7 +2914,7 @@
             const bookmarks = categories => [...(categories || [])]
                 .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
                 .flatMap(group => (group.bookmarks || []).map(item => ({ ...item, groupId: group.id })));
-            compare('书签', bookmarks(local?.categories), bookmarks(cloud?.categories), ['title', 'url', 'iconUrl']);
+            compare('书签', bookmarks(local?.categories), bookmarks(cloud?.categories), ['title', 'url', 'iconUrl', 'allRank']);
             return rows.length ? rows : ['两侧数据没有内容差异'];
         }
 
@@ -3079,6 +3079,8 @@
                 await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey });
             }
             if (this.storagePaused) return;
+            if (this.v3 && equalKey) this.syncVerified = { connection: this.syncConnection, revision: this.syncConnection.revision,
+                key: this.syncUploadedPayloadKey, at: Date.now() };
             this.setSyncStatus('synced');
             this.notifySyncPeers('changed');
             this.startSyncPolling();
@@ -4034,6 +4036,7 @@
             if (this.syncChecking && this.syncContextHeld(this.syncChecking)) return;
             const context = this.syncContextSnapshot();
             this.syncChecking = context;
+            this.syncVerified = null;
             // ⚠️ 判据是**内容指纹**而不是 `localRevision`：后者只是导航那条记录的
             // 修订号，模块开关/布局改了它不动，于是「飞行期间的模块改动」检测不到、
             // 会被云端内容覆盖（审查抓到的）。指纹对两者都敏感。
@@ -4111,7 +4114,16 @@
                     return;
                 }
                 if (payloadKey !== this.syncPayloadKey()) return;
-                if (cloud.revision === this.syncConnection.revision) { this.setSyncStatus(this.syncSettledStatus()); return; }
+                if (cloud.revision === this.syncConnection.revision) {
+                    if (this.v3) {
+                        const local = this.syncPayload();
+                        if (this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules)) {
+                            this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key: payloadKey, at: Date.now() };
+                        }
+                    }
+                    this.setSyncStatus(this.syncSettledStatus());
+                    return;
+                }
                 // 服务端的 revision 是单调的：读到更小的只可能是过期响应（或者
                 // 我们刚写完的那一版回执），采用它等于把本机内容回退。直接忽略。
                 if (cloud.revision < this.syncConnection.revision) { this.setSyncStatus(this.syncSettledStatus()); return; }
@@ -4166,6 +4178,7 @@
             if (this.storagePaused) return;
             this.syncUploadedPayloadKey = key;
             this.adoptCloudConfig(cloud, record.ordinary, isCurrent());
+            if (this.v3) this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key, at: Date.now() };
         }
 
         /**
@@ -4271,6 +4284,7 @@
 
         /** 断网：有没传完的就明确显示「离线，待同步」。 */
         onSyncOffline() {
+            this.syncVerified = null;
             if (this.syncConnection?.personalPaused || this.syncConflict || this.syncConnection?.comparison) return;
             if (this.syncConnection && this.syncPending) this.setSyncStatus('pending');
         }
@@ -6066,13 +6080,13 @@
             this.homeSurface.changed();
         }
 
-        changeDraftCategory(draft, id, name) {
+        changeDraftCategory(draft, id, name, confirmed = null) {
             const categories = draft.categories.slice();
             const index = categories.findIndex(c => c.id === id);
             if (id !== null && index < 0) throw Error('分类已变化');
             if (name === null) {
                 if (index < 0 || categories.length < 2) throw Error('至少保留一个分类');
-                if (categories[index].bookmarks.length) throw Error('请先移动分类中的书签');
+                if (categories[index].bookmarks.length && confirmed !== categories[index]) throw Error('请先移动分类中的书签');
                 categories.splice(index, 1);
             } else {
                 name = name.trim();
@@ -6093,6 +6107,7 @@
             const target = categories[index];
             categories[index] = { ...target, bookmarks: [...target.bookmarks, item] };
             this.applyDraftCategories(draft, categories);
+            window.NavigationSchema.appendRanks(draft);
             return item.id;
         }
 
@@ -6109,6 +6124,7 @@
             if (!result) return;
             const [title, url, iconUrl] = result.values;
             cat.bookmarks.push({ id: uid(), title: title.trim(), url: url.trim(), ...(iconUrl.trim() ? { iconUrl: iconUrl.trim() } : {}) });
+            window.NavigationSchema.appendRanks(surface.getConfig());
             this.renderGrid(surface);
             surface.changed();
             // 提示语要指向真正能提交这次改动的那颗按钮。

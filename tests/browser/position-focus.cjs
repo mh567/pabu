@@ -45,11 +45,27 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
     const page=await open(t,390,'/v3/');
     const home=page.locator('#v3Home'),rail=home.locator('.rail'),tabs=rail.locator('[role=radio]');
     const a=tabs.nth(1),b=tabs.nth(2);
+    const bounds=()=>home.locator('main').evaluate(el=>{
+        const {left,width}=el.getBoundingClientRect();
+        return [left,width];
+    });
+    const overlay=await bounds();
+    await b.click();
+    assert.deepEqual(await bounds(),overlay);
+    await tabs.first().click();
+    // 在覆盖式滚动条环境中也要求浏览器尝试渲染带固定宽度的滚动条。
+    await page.addStyleTag({content:'html::-webkit-scrollbar{width:17px;background:#222}html::-webkit-scrollbar-thumb{background:#888}'});
+    await settle(page);
+    const full=await bounds();
+    console.log('分类栏宽度核对', {overlay,full});
+    await home.locator('[aria-label="偏好设置"]').click();
+    assert.deepEqual(await bounds(),full);
+    await page.keyboard.press('Escape');
     await a.click();
     for(const edit of [false,true]){
         if(edit){
             await home.locator('[aria-label="编辑导航"]').click();
-            await home.locator('.editing .manage').waitFor();
+            await home.locator('.editing .category').waitFor();
             await page.locator('#localNavigationTools').evaluate(el=>
                 Promise.all(el.getAnimations().map(animation=>animation.finished)));
         }
@@ -69,6 +85,7 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
             else await b.click();
             const clipped=await settle(page);
             assert.ok(clipped<1600);
+            assert.deepEqual(await bounds(),full);
             const bar=await rail.boundingBox(),item=await home.locator('.site').first().boundingBox();
             assert.ok(Math.abs(bar.y)<=1&&item.y>=bar.y+bar.height-1&&item.y<700);
             if(keyboard){
@@ -109,17 +126,16 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
     assert.ok(await settle(page)<1600);
     assert.equal(await rail.evaluate(el=>getComputedStyle(el).position),'relative');
     assert.equal(await home.locator('.screen').evaluate(el=>el.style.minHeight),'');
-    await home.locator('.edit').getByText('取消').click();
+    await home.locator('.editActions').getByText('取消').click();
     await home.locator('[aria-label="编辑导航"]').waitFor();
 });
 
 test('引擎取消删除还原按钮，确认后编辑下一项从首字段开始',async t=>{
     const page=await open(t,390,'/v3/');
     const home=page.locator('#v3Home'),dialog=home.locator('dialog');
-    await home.locator('[aria-label="编辑导航"]').click();
-    await home.getByText('保存选项',{exact:true}).click();
-    await dialog.getByText('更多编辑选项').click();
-    await dialog.getByText('管理搜索引擎').click();
+    await home.locator('[aria-label="偏好设置"]').click();
+    await dialog.getByText('搜索引擎',{exact:true}).click();
+    await dialog.getByText('编辑搜索引擎').click();
     await page.setViewportSize({width:390,height:320});
     await dialog.locator('[data-return-key="engine:testA"]').click();
     const remove=dialog.locator('[data-return-key="delete-engine"]');
@@ -138,7 +154,7 @@ test('引擎取消删除还原按钮，确认后编辑下一项从首字段开�
     assert.equal(await top(),0);
     await page.keyboard.press('Escape');
     await dialog.getByText('返回编辑').click();
-    await home.locator('.edit').getByText('取消').click();
+    await home.locator('.editActions').getByText('取消').click();
     await page.locator('.ui-dialog button[type=submit]').click();
     await home.locator('[aria-label="编辑导航"]').waitFor();
 });

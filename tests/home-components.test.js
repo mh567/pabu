@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v188');
+            assert.equal((await res.json()).cache,'pabu-v194');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -978,15 +978,11 @@ test('网站图标沿用个人导航保存，失败还原，禁止覆盖并发�
     }
 });
 
-test('目录只展开当前分类，保留其他分类的折叠记录',()=>{
-    const source=homeSource.slice(homeSource.indexOf('const foldControl='),homeSource.indexOf('const list=data.sites.filter'));
-    const {transformSync}=require('esbuild');
-    for(const editing of [true,false]){
-        const ctx={React:{createElement:(_,props)=>props},editing,hasFolded:true,fold:['a','b'],categories:[{id:'a'}],
-            dismiss(){},collapse(ids){assert.deepEqual(ids,['b']);}};
-        vm.runInNewContext(transformSync(source,{loader:'tsx'}).code+'\nfoldControl.onClick()',ctx);
-    }
-    assert.match(homeSource,/className="layoutRow">\s*\{foldControl\}/);
+test('目录不挂载分类轨道，编辑在每组和末尾提供占位',()=>{
+    assert.match(homeSource,/!directory&&<div className="rail"/);
+    assert.doesNotMatch(homeSource,/className="(?:manage|layoutRow|edit)"|管理分类/);
+    assert.match(homeSource,/links.map\(tile\).*addBookmark\(c.id\)/);
+    assert.match(read('v3/home.css'),/scrollbar-gutter:stable/);
 });
 
 for(const [icons,results,expected] of [
@@ -1185,4 +1181,24 @@ test('长引擎列表只读时聚焦顶部关闭按钮，编辑时聚焦首行',
         assert.equal(dialog.scrollTop,0);
         assert.equal(focused,editing?'.rows button':'.title button');
     }
+});
+
+test('V3 同步提示只认可当前连接最新核对过的内容',async()=>{
+    const {syncBadge}=await import('../src/v3/editor.mjs');
+    const connection={revision:3,spaceId:'private',deviceToken:'private'};
+    const app={syncConnection:connection,syncStatus:'synced',syncUploadedPayloadKey:'same',
+        syncPayloadKey:()=> 'same',localSettingsChanged:()=>false,
+        syncVerified:{connection,key:'same',revision:3,at:1000}};
+    assert.equal(syncBadge(app,true,1100).state,'synced');
+    for(const patch of [{syncConnection:null},{syncConnection:{...connection}},{syncStatus:'unknown'},
+        {syncVerified:null},{syncPending:{}},{syncError:'private'},{localPending:1},{storagePaused:true},
+        {syncUploadedPayloadKey:'old'},{syncHalted:true},{syncConflict:{}},{syncRestoring:true},
+        {syncUploadInFlight:true},{localSettingsChanged:()=>true},{syncStatus:'failed'}]){
+        const badge=syncBadge({...app,...patch},true,1100);
+        assert.notEqual(badge.state,'synced');
+        assert.doesNotMatch(JSON.stringify(badge),/private/);
+    }
+    assert.notEqual(syncBadge(app,false,1100).state,'synced');
+    assert.notEqual(syncBadge(app,true,91000).state,'synced');
+    assert.notEqual(syncBadge(app,true,900).state,'synced');
 });

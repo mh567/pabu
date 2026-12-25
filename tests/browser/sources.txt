@@ -95,6 +95,7 @@ src/components/liquid-glass/glass-tabs.tsx
 src/directory.ts
 src/glass.css
 src/glass.tsx
+src/v3/editor.mjs
 src/v3/home.tsx
 src/v3/rail.mjs
 tests/admin-auth-http.test.js

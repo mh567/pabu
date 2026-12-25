@@ -128,6 +128,8 @@ test('browser: PAB11 临时引擎名称与输入空间', async t => {
     for (const id of ['duck', 'long']) {
         if (!await page.isVisible('#v3Home .picker')) await page.click('#v3Home .engine');
         await page.locator('#v3Home .engineList button').nth(id==='duck'?1:2).click();
+        // 切换引擎会聚焦输入框，等搜索框回弹结束再比较静态宽度。
+        await page.locator('#v3Home .query').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
         for (const width of widths) {
             await page.setViewportSize({ width, height: 900 });
             samples.push(await page.evaluate(() => {

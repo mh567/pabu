@@ -41,13 +41,17 @@ function validate(value) {
         keys(e, ['id', 'name', 'url']);
         if (!text(e.name) || !url(e.url) || /[{}]/.test(e.url)) fail('搜索引擎须使用 HTTP/HTTPS 关键词前缀地址');
     }
-    unique(value.categories, 100); let count = 0; const ids = new Set();
+    unique(value.categories, 100); let count = 0; const ids = new Set(), ranks = new Set();
     for (const c of value.categories) {
         keys(c, ['id', 'name', 'bookmarks']);
         if (!text(c.name)) fail('分类名称无效');
         unique(c.bookmarks, 2000); count += c.bookmarks.length;
         for (const b of c.bookmarks) {
-            keys(b, ['id', 'title', 'url', 'iconUrl']);
+            keys(b, ['id', 'title', 'url', 'iconUrl', 'allRank']);
+            if (b.allRank !== undefined) {
+                if (!Number.isSafeInteger(b.allRank) || b.allRank < 0 || ranks.has(b.allRank)) fail('书签排序无效');
+                ranks.add(b.allRank);
+            }
             if (!text(b.title) || !url(b.url) || ids.has(b.id)) fail('导航链接无效');
             if (b.iconUrl !== undefined && (!url(b.iconUrl) || b.iconUrl.length > 2048 || b.iconUrl.includes('#'))) fail('导航图标地址无效');
             ids.add(b.id);
@@ -61,7 +65,24 @@ function publicConfig(value) {
     const { privacyMode, ...legacy } = value;
     return Object.fromEntries(FIELDS.filter(k => k !== 'themeStyle' || legacy[k] !== undefined).map(k => [k, legacy[k]]));
 }
-const schema = { validate, publicConfig, FIELDS, THEMES, appearance, normalizeLegacy };
+// 未自定义时沿用分类展开顺序。删除自然留下间隙，下次拖排时重新编号。
+function allBookmarks(config) {
+    return config.categories.flatMap(c => c.bookmarks)
+        .sort((a, b) => (a.allRank ?? Infinity) - (b.allRank ?? Infinity));
+}
+function moveAll(config, from, to) {
+    const items = allBookmarks(config);
+    const start = items.findIndex(item => item.id === from);
+    const end = items.findIndex(item => item.id === to);
+    if (start < 0 || end < 0 || start === end) return;
+    items.splice(end, 0, items.splice(start, 1)[0]);
+    items.forEach((item, index) => { item.allRank = index; });
+}
+function appendRanks(config) {
+    const items = allBookmarks(config);
+    if (items[0]?.allRank !== undefined) items.forEach((item, index) => { item.allRank = index; });
+}
+const schema = { allBookmarks, moveAll, appendRanks, validate, publicConfig, FIELDS, THEMES, appearance, normalizeLegacy };
 if (typeof module !== 'undefined' && module.exports) module.exports = schema;
 else root.NavigationSchema = schema;
 })(globalThis);
