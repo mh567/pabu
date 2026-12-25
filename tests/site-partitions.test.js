@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=116'));
+        assert.ok(assets.includes('core/app.js?v=121'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4354,4 +4354,22 @@ test('新版列表隔离 HTTP 新增到非首分类，确认发布后重新读�
     const guest = await (await site.request('/api/config')).json();
     assert.deepEqual(guest.categories,saved.config.categories);
     assert.deepEqual(app.config,{personal:true});
+});
+
+test('站点列表的触屏前后移动只操作当前草稿，不越界、不发布',()=>{
+    const {app,posts}=fixture();
+    const category=app.siteConfig.categories[0];
+    const first=category.bookmarks[0];
+    category.bookmarks.push({...first,id:'second'});
+    const surface=app.siteSurface={getConfig:()=>app.siteConfig,changed:()=>app.markConfigDirty()};
+    app.renderGrid=()=>{};
+    app.stepSiteLink(surface,0,0,first,-1);
+    assert.equal(category.bookmarks[0],first);
+    app.stepSiteLink(surface,0,0,first,1);
+    assert.equal(category.bookmarks[1],first);
+    app.stepSiteLink(surface,0,0,first,1);
+    assert.equal(category.bookmarks[1],first);
+    app.stepSiteLink(surface,0,1,first,-1);
+    assert.equal(category.bookmarks[0],first);
+    assert.equal(posts.length,0);
 });

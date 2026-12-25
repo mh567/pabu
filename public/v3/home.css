@@ -22,3 +22,5 @@
 #syncDialog .ui-dialog .btn-primary { background:linear-gradient(#c9e7ff,#92caff); color:#10284a; }
 #syncDialog .sync-hint { color:#c1d4eb; }
 #syncDialog .sync-error { color:#ffccd3; }
+#syncDialog .sync-devices :is(summary,button) { min-height:44px; padding:10px 0; cursor:pointer; }
+#syncDialog .sync-devices summary { color:#c9e7ff; }

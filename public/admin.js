@@ -592,6 +592,13 @@
                 return true;
             }
 
+            stepSiteLink(surface, i, j, item, direction) {
+                if (!surface || surface !== this.siteSurface) return;
+                const links = this.siteConfig?.categories[i]?.bookmarks;
+                if (links?.[j] !== item || !links[j + direction]) return;
+                this.moveBookmark(i, j, i, j + (direction > 0 ? 2 : -1), surface);
+            }
+
             mountSiteListTools() {
                 const tools = $('#adminPanelSite .site-tools');
                 const grid = $('#siteGrid');
@@ -652,6 +659,7 @@
                         const group = html('<div class="devrow"><b></b></div>');
                         group.firstChild.textContent = category.name;
                         group.append(action('上移', () => this.moveCategory(i, i - 1, surface), !i),
+                            action('下移', () => this.moveCategory(i, i + 1, surface), i === categories.length - 1),
                             action('重命名', () => this.renameHomeCategory(i, surface)),
                             action('删除空分类', () => this.deleteHomeCategory(i, surface), !!category.bookmarks.length || categories.length <= 1));
                         controls.append(group);
@@ -685,6 +693,12 @@
                                 if (drag?.current() && current()) this.moveBookmark(drag.i, drag.j, i, j + Number(i === drag.i && drag.j < j), surface);
                                 drag = null;
                             };
+                            for (const delta of [-1, 1]) {
+                                const button = action(delta < 0 ? '↑' : '↓',
+                                    () => this.stepSiteLink(surface, i, j, item, delta), !category.bookmarks[j + delta]);
+                                button.setAttribute('aria-label', (delta < 0 ? '上移 ' : '下移 ') + item.title);
+                                row.lastChild.append(button);
+                            }
                             row.lastChild.append(action('编辑', () => current() && this.editHomeBookmark(i, j, surface)),
                                 action('删除', () => current() && this.deleteHomeBookmark(i, j, surface)));
                             fragment.append(row);

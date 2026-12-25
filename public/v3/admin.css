@@ -133,6 +133,11 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 #modalBody.pa-admin .site-preview summary { display:inline-block; margin:8px 4px; border:1px solid #91a8b8; border-radius:10px; padding:10px; }
 #modalBody.pa-admin .site-tools { margin:10px 0; }
 #modalBody.pa-admin .pa-link :is(b,span,select) { min-width:0; overflow-wrap:anywhere; }
+#modalBody.pa-admin .pa-link>span:last-child { flex-wrap:wrap; gap:4px; }
+#modalBody.pa-admin .pa-link button { min-width:44px; min-height:44px; }
+@media(min-width:901px) {
+    #modalBody.pa-admin :is(.pa-link,.pa-list-head) { grid-template-columns:minmax(0,1fr) minmax(100px,160px) 192px; }
+}
 #modalBody.pa-admin .pa-link i { flex:none; cursor:grab; }
 #modalBody.pa-admin .pa-link small { display:block; color:#526985; font-size:12px; }
 #modalBody.pa-admin .pa-link select { width:100%; min-height:36px; font-size:13px; padding:6px 8px; }
@@ -145,7 +150,7 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 @media(max-width:560px) {
     #modalBody.pa-admin .pa-link { grid-template-columns:minmax(0,1fr) 78px; gap:6px; padding:12px 2px; }
     #modalBody.pa-admin .pa-link>span:last-child { justify-content:flex-start; padding-left:40px; }
-    #modalBody.pa-admin .pa-link button { min-height:38px; }
+
     #modalBody.pa-admin .pa-title button.primary { min-height:42px; }
 }
 #modalBody.pa-admin #enginesSection { display:block; max-height:none; height:auto; padding:0; overflow:visible; }

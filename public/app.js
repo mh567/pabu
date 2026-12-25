@@ -2251,6 +2251,7 @@
                     </div>
                 </div>
             `);
+            this.revokeCurrent = false;
             this.syncReturnFocus = document.activeElement;
             document.body.appendChild(overlay);
             this.syncDialogEl = overlay;
@@ -2276,7 +2277,10 @@
                 // 云端与其他设备不受影响，所以文案要说清这两点）。
                 if (id === 'syncRetry') return this.retrySyncAfterHalt();
                 if (id === 'syncPause' || id === 'syncResume') return this.setPersonalPause(id === 'syncPause');
-                if (id === 'syncStop') return this.setSyncState('confirm_stop');
+                if (id === 'syncStop' || id === 'syncRevokeCurrent') {
+                    this.revokeCurrent = id === 'syncRevokeCurrent';
+                    return this.setSyncState('confirm_stop');
+                }
                 if (id === 'syncStopBack') return this.setSyncState(this.syncHalted ? 'halted' : 'connected');
                 if (id === 'syncStopConfirm') return this.confirmStopSync();
                 // 撤销全部旧设备并重新连接：也是危险操作（会踢掉其他设备），
@@ -2499,7 +2503,10 @@
                         <button type="button" class="btn" id="syncPause" ${this.syncBusy ? 'disabled' : ''}>暂停本机同步</button>
                         <button type="button" class="btn" id="syncNow" ${this.syncBusy ? 'disabled' : ''} aria-busy="${this.syncBusy ? 'true' : 'false'}">${this.syncBusy ? '<span class="sync-spinner" aria-hidden="true"></span>同步中…' : '立即同步'}</button>
                     </div>
-                    <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices">撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；本机导航与云端内容都不动。</p>`;
+                    ${this.v3 ? `<details class="sync-devices" ${dialog.querySelector('.sync-devices')?.open ? 'open' : ''}><summary>设备管理</summary>
+                        <button type="button" class="sync-link" id="syncRevokeCurrent" ${this.syncBusy ? 'disabled' : ''}>撤销本设备</button>
+                        <p class="sync-note">仅停止这台设备的同步，保留本机导航和云端空间。</p>` : ''}
+                    <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices" ${this.syncBusy ? 'disabled' : ''}>撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；本机导航与云端内容都不动。</p>${this.v3 ? '</details>' : ''}`;
                 return;
             }
             if (this.syncState === 'halted' && this.syncConnection) {
@@ -2524,11 +2531,11 @@
             }
             if (this.syncState === 'confirm_stop') {
                 body.innerHTML = `
-                    <p class="sync-state">停止同步？</p>
+                    <p class="sync-state">${this.revokeCurrent ? '撤销本设备授权？' : '停止同步？'}</p>
                     <p class="sync-note">本机导航会原样保留。停止将移除本机连接，重新连接需要口令。离线时无法确认服务端撤销结果。云端空间与其他设备不受影响。</p>
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncStopBack">返回</button>
-                        <button type="button" class="btn btn-primary" id="syncStopConfirm" ${this.syncBusy ? 'disabled' : ''}>${this.syncBusy ? '停止中…' : '确认停止同步'}</button>
+                        <button type="button" class="btn btn-primary" id="syncStopConfirm" ${this.syncBusy ? 'disabled' : ''}>${this.syncBusy ? '停止中…' : this.revokeCurrent ? '确认撤销本设备' : '确认停止同步'}</button>
                     </div>`;
                 return;
             }
@@ -5952,6 +5959,7 @@
             if (!trimmed) return '请填写网址';
             let parsed;
             try { parsed = new URL(trimmed); } catch (e) { return '网址格式不正确'; }
+            if (parsed.username || parsed.password) return '网址不能包含登录凭据';
             if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '网址必须以 http:// 或 https:// 开头';
             if (iconUrl.trim()) {
                 if (iconUrl.trim().length > 2048) return '图标地址不能超过 2048 个字符';
@@ -5959,6 +5967,56 @@
                 if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || iconUrl.trim().includes('#')) return '图标地址必须使用无凭据且不含片段的 HTTP/HTTPS 地址';
             }
             return '';
+        }
+
+        checkHomeDraft(draft) {
+            if (!draft || !this.v3 || !this.editLayout || this.localSettingsSaving || draft !== this.localSettingsDraft) {
+                throw Error('草稿已变化，请重新编辑');
+            }
+        }
+
+        changeDraftAppearance(draft, themeStyle, theme) {
+            this.checkHomeDraft(draft);
+            window.NavigationSchema.validate({ ...this.localNavigationCandidate(), themeStyle, theme });
+            Object.assign(draft, { themeStyle, theme });
+        }
+
+        applyDraftCategories(draft, categories) {
+            this.checkHomeDraft(draft);
+            window.NavigationSchema.validate({ ...this.localNavigationCandidate(), categories });
+            draft.categories = categories;
+            this.renderGrid(this.homeSurface);
+            this.homeSurface.changed();
+        }
+
+        changeDraftCategory(draft, id, name) {
+            const categories = draft.categories.slice();
+            const index = categories.findIndex(c => c.id === id);
+            if (id !== null && index < 0) throw Error('分类已变化');
+            if (name === null) {
+                if (index < 0 || categories.length < 2) throw Error('至少保留一个分类');
+                if (categories[index].bookmarks.length) throw Error('请先移动分类中的书签');
+                categories.splice(index, 1);
+            } else {
+                name = name.trim();
+                if (!name || name === '全部' || categories.some(c => c.id !== id && c.name.trim() === name)) {
+                    throw Error('请输入不重复的分类名，全部为保留名称');
+                }
+                if (index < 0) categories.push({ id: uid(), name, bookmarks: [] });
+                else categories[index] = { ...categories[index], name };
+            }
+            this.applyDraftCategories(draft, categories);
+        }
+
+        addDraftBookmark(draft, [title, url, iconUrl, category]) {
+            const index = draft.categories.findIndex(c => c.id === category);
+            if (index < 0) throw Error('请先创建或选择分类');
+            const categories = draft.categories.slice();
+            const item = { id: uid(), title, url, ...(iconUrl ? { iconUrl } : {}) };
+            const target = categories[index];
+            categories[index] = { ...target, bookmarks: [...target.bookmarks, item] };
+            this.applyDraftCategories(draft, categories);
+            return item.id;
         }
 
         async addHomeBookmark(catIdx, surface = this.homeSurface) {
@@ -5981,13 +6039,13 @@
             else this.showToast('导航已添加，回到编辑栏点「保存配置」生效');
         }
 
-        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface, draftFields = null) {
+        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface, draftFields = null, refreshIcon = false) {
             surface = this.surfaceOf(surface);
             const bm = surface.getConfig().categories[catIdx]?.bookmarks[bmIdx];
             if (!bm) return;
             const iconsEnabled = () => !window.__pabuBasicHome && (surface.showIcons ?? (surface.getConfig().showBookmarkIcons === true));
             const result = draftFields && this.v3 && this.editLayout && surface === this.homeSurface
-                ? { values: draftFields, choices: {} }
+                ? { values: draftFields, choices: { refreshIcon } }
                 : await this.showUiDialog({
                 title: '编辑导航',
                 message: '更换分类时移至目标分类末尾。',
@@ -6033,7 +6091,14 @@
                 const message = await this.refreshBookmarkIcon(bm, surface);
                 if (message === null || !current()) return;
                 if (message) this.showToast(message, 'error');
-                else { this.showToast('图标已刷新'); this.renderGrid(surface); }
+                else {
+                    if (this.v3 && surface === this.homeSurface) {
+                        this.iconUpdates ??= new WeakMap();
+                        this.iconUpdates.set(bm, (this.iconUpdates.get(bm) || 0) + 1);
+                    }
+                    this.showToast('图标已刷新');
+                    this.renderGrid(surface);
+                }
             } else {
                 this.renderGrid(surface);
             }

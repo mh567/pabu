@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v116');
+            assert.equal((await res.json()).cache,'pabu-v121');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -696,4 +696,83 @@ test('新版修改书签使用已有字段校验并仅改动本机草稿',async(
     assert.equal(draft.categories[1].bookmarks.at(-1).title,'新标题');
     assert.equal(app.config.categories[0].bookmarks[0].title,'a');
     assert.equal(app.localSettingsChanged(),true);
+});
+
+function editingHome(){
+    const {app}=home();
+    app.v3=app.editLayout=true;
+    app.localSettingsDraft=structuredClone(app.config);
+    app.homeSurface={getConfig:()=>app.localSettingsDraft,changed(){}};
+    return app;
+}
+
+test('新版分类校验、保留已有书签、仅删除空分类且不写已保存配置',()=>{
+    const app=editingHome(), draft=app.localSettingsDraft;
+    for(const name of [' ',' 全部 ',' one '])assert.throws(()=>app.changeDraftCategory(draft,null,name),/分类/);
+    assert.throws(()=>app.changeDraftCategory(draft,'one',null),/书签/);
+    app.changeDraftCategory(draft,'one',' 新名称 ');
+    assert.equal(draft.categories[0].name,'新名称');
+    assert.equal(draft.categories[0].bookmarks.length,3);
+    app.changeDraftCategory(draft,null,'空');
+    app.changeDraftCategory(draft,draft.categories[2].id,null);
+    assert.equal(draft.categories.length,2);
+    assert.equal(app.config.categories[0].name,'one');
+    assert.throws(()=>app.changeDraftCategory(structuredClone(draft),null,'过期'),/草稿/);
+});
+
+test('新版添加书签在指定分类落位，错误不污染草稿',()=>{
+    const app=editingHome(), draft=app.localSettingsDraft;
+    for(const url of ['bad','https://user@example.test/'])assert.throws(()=>app.addDraftBookmark(draft,['标题',url,'','two']));
+    assert.throws(()=>app.addDraftBookmark(draft,['标题','https://example.test/','','gone']),/分类/);
+    const id=app.addDraftBookmark(draft,['标题','https://example.test/','https://example.test/i','two']);
+    assert.equal(draft.categories[1].bookmarks.length,4);
+    assert.equal(draft.categories[1].bookmarks[3].id,id);
+    assert.equal(app.config.categories[1].bookmarks.length,3);
+});
+
+test('新版修改书签支持移动后刷新图标',async()=>{
+    const app=editingHome();
+    app.localSettingsDraft.showBookmarkIcons=true;
+    let refreshed;
+    app.ensureBookmarkIcons=async()=>{};
+    app.refreshBookmarkIcon=async bm=>{refreshed=bm.id;return null};
+    await app.editHomeBookmark(0,0,app.homeSurface,['标题','https://example.test/','','two'],true);
+    assert.equal(refreshed,'onea');
+    assert.equal(app.localSettingsDraft.categories[1].bookmarks.at(-1).id,refreshed);
+});
+
+test('新版外观仅更新编辑草稿，沿用主题契约并拒绝无效选项',()=>{
+    const app=editingHome();
+    const draft=app.localSettingsDraft;
+    app.changeDraftAppearance(draft,'classic','dark');
+    assert.equal(app.localNavigationCandidate().theme,'dark');
+    assert.equal(app.localNavigationCandidate().themeStyle,'classic');
+    assert.equal(app.config.theme,'auto');
+    assert.throws(()=>app.changeDraftAppearance(draft,'invalid','light'));
+    assert.equal(draft.theme,'dark');
+    app.localSettingsSaving=true;
+    assert.throws(()=>app.changeDraftAppearance(draft,'prism','auto'));
+    assert.equal(draft.themeStyle,'classic');
+});
+
+test('新版设备管理区分本机撤销和全设备重连，旧版保持原入口',()=>{
+    const {app}=home(),body={};
+    app.syncDialogEl={querySelector:id=>id==='#syncDialogBody'?body:null};
+    app.syncConnection={spaceId:'synthetic'};
+    app.syncState='connected';
+    app.pendingNeedsReview=()=>false;
+    app.esc=s=>s;
+    for(const v3 of [false,true]){
+        app.v3=v3;
+        app.renderSyncDialog();
+        assert.equal(body.innerHTML.includes('设备管理'),v3);
+        assert.equal(body.innerHTML.includes('id="syncRevokeCurrent"'),v3);
+        assert.match(body.innerHTML,/id="syncStop"/);
+        assert.match(body.innerHTML,/id="syncResetDevices"/);
+    }
+    app.syncState='confirm_stop';
+    app.revokeCurrent=true;
+    app.renderSyncDialog();
+    assert.match(body.innerHTML,/确认撤销本设备/);
+    assert.doesNotMatch(body.innerHTML,/syncResetConfirm/);
 });
