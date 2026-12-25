@@ -21,7 +21,7 @@ async function open(t,width,path) {
         const config=await (await site.request('/api/config')).json();
         config.showBookmarkIcons=false;
         config.categories=[180,1].map((length,i)=>({id:'cat'+i,name:'分类'+i,
-            bookmarks:Array.from({length},(_,j)=>({id:'b'+i+'_'+j,title:'书签'+j,url:site.base+'/'+j}))}));
+            bookmarks:Array.from({length},(_,j)=>({id:'b'+i+'_'+j,title:'书签'+j,url:site.base+'/'+i+'/'+j}))}));
         config.searchEngines.push(...['A','B'].map(id=>({id:'test'+id,name:'测试'+id,url:site.base+'/'+id+'?q='})));
         await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
     }
@@ -64,11 +64,20 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
             }else await a.click();
             assert.equal(await settle(page),1600);
         }
-        await rail.evaluate(el=>{
+        const switches=await rail.evaluate(el=>{
             const tabs=el.querySelectorAll('[role=radio]');
-            for(const i of [2,1,2,1])tabs[i].click();
+            const screen=el.closest('.screen');
+            return [2,1,2,1].map(i=>{
+                tabs[i].click();
+                const selected=el.querySelectorAll('[role=radio][aria-checked=true]');
+                return [Array.from(selected,tab=>tab.textContent.trim()),screen.querySelectorAll('.site').length];
+            });
         });
+        const short=[['分类1'],1],long=[['分类0'],180];
+        assert.deepEqual(switches,[short,long,short,long]);
         assert.equal(await settle(page),1600);
+        assert.equal(await a.getAttribute('aria-checked'),'true');
+        assert.equal(await home.locator('.site').count(),180);
         await b.click();
         await page.mouse.move(160,320);
         await page.mouse.wheel(0,-800);
@@ -136,39 +145,82 @@ test('首次保存成功隐藏同步恢复区前交还焦点',async t=>{
     await page.locator('#syncDialog').waitFor({state:'detached'});
 });
 
+async function checkNarrowLayout(main,atBottom=false){
+    const issues=await main.evaluate((el,atBottom)=>{
+        const problems=[];
+        const outer=el.closest('.modal-content'),rail=outer.querySelector('.pa-rail');
+        const box=el.getBoundingClientRect();
+        if(scrollX||scrollY||outer.scrollLeft||outer.scrollTop)problems.push('外层发生滚动');
+        for(const node of [document.documentElement,outer,rail,rail.querySelector('.pa-nav'),el]){
+            if(node.scrollWidth>node.clientWidth)problems.push((node.className||node.tagName)+' 横向溢出');
+        }
+        const header=outer.querySelector('.modal-header').getBoundingClientRect();
+        if(box.top<Math.max(header.bottom,rail.getBoundingClientRect().bottom)-1||
+            box.bottom>innerHeight+1||box.left<0||box.right>innerWidth+1)problems.push('内容区超出可用范围');
+        const buttons=[el.querySelector('#saveBehavior'),el.querySelector('#discardBehavior')];
+        const actions=buttons.map(button=>button.getBoundingClientRect());
+        const span=Math.max(...actions.map(r=>r.bottom))-Math.min(...actions.map(r=>r.top));
+        if(el.clientHeight<span)problems.push('内容区无法容纳完整操作区');
+        if(atBottom){
+            if(Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)>1)problems.push('未滚到底部');
+            for(const button of buttons){
+                const r=button.getBoundingClientRect();
+                if(!r.width||!r.height||r.top<box.top||r.bottom>box.bottom||
+                    r.left<box.left||r.right>box.right)problems.push(button.id+' 未完整显示');
+                for(const y of [r.top+1,r.top+r.height/2,r.bottom-1]){
+                    if(!button.contains(document.elementFromPoint(r.left+r.width/2,y)))problems.push(button.id+' 被遮挡');
+                }
+            }
+        }
+        return problems;
+    },atBottom);
+    assert.deepEqual(issues,[]);
+}
+
 for(const width of [320,390,1440])test('后台快捷入口和方向键恢复深滚内容 '+width,async t=>{
     const page=await open(t,width,'/v3/admin/');
     const main=page.locator('.pa-main'),settings=page.locator('#adminTabSettings'),invites=page.locator('#adminTabInvites');
     const scroll=()=>main.evaluate(el=>el.scrollTop);
+    const checkPanel=async (active,inactive)=>{
+        await page.locator('#adminPanel'+active).waitFor({state:'visible'});
+        await page.locator('#adminPanel'+inactive).waitFor({state:'hidden'});
+        const tab=page.locator('#adminTab'+active);
+        assert.ok(await focused(tab));
+        assert.equal(await tab.getAttribute('aria-selected'),'true');
+        const rect=await tab.boundingBox();
+        assert.ok(rect.y>=0&&rect.y+rect.height<=700&&rect.x>=0&&rect.x+rect.width<=width+1);
+    };
     await invites.click();
     await main.evaluate(el=>{el.scrollTop=120;});
     const saved=await scroll();
     if(width<900)assert.ok(saved>0);
     await page.locator('#adminTabSync').click();
     await main.getByText('管理邀请码',{exact:true}).click();
-    assert.ok(await focused(invites));
+    await checkPanel('Invites','Settings');
     assert.equal(await scroll(),saved);
     await settings.click();
+    await main.locator('#saveBehavior').waitFor();
     await page.locator('#enginesSection').waitFor();
     const target=page.locator('#enginesSection .devrow').last();
     await target.waitFor();
     await target.evaluate(el=>el.scrollIntoView({block:innerWidth<900?'start':'center'}));
     await settle(page);
     const deep=await scroll(),before=await target.boundingBox();
-    assert.ok(deep>100);
+    assert.ok(deep>before.height);
+    if(width<900)await checkNarrowLayout(main);
     await settings.evaluate(el=>el.focus({preventScroll:true}));
     await page.keyboard.press('ArrowRight');
+    await checkPanel('Invites','Settings');
+    assert.equal(await scroll(),saved);
+    if(width<900)assert.deepEqual(await page.locator('#modal .modal-content').evaluate(el=>
+        [scrollX,scrollY,el.scrollLeft,el.scrollTop]),[0,0,0,0]);
     await page.keyboard.press('ArrowLeft');
     await settle(page);
-    assert.ok(await focused(settings));
+    await checkPanel('Settings','Invites');
     assert.equal(await scroll(),deep);
-    const tab=await settings.boundingBox(),box=await main.boundingBox(),row=await target.boundingBox();
-    assert.ok(tab.y>=0&&tab.y+tab.height<=700&&tab.x>=0&&tab.x+tab.width<=width+1);
+    const box=await main.boundingBox(),row=await target.boundingBox();
     assert.ok(row.y>=box.y-1&&row.y+row.height<=box.y+box.height+1);
-    if(width<900){
-        const rail=await page.locator('.pa-rail').boundingBox();
-        assert.ok(rail.y+rail.height<=row.y+1);
-    }
+    if(width<900)await checkNarrowLayout(main);
     assert.ok(await target.evaluate(el=>{
         const r=el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+2));
@@ -178,4 +230,14 @@ for(const width of [320,390,1440])test('后台快捷入口和方向键恢复深�
     await settle(page);
     assert.equal(await scroll(),deep);
     assert.ok(Math.abs((await target.boundingBox()).y-row.y)<=1);
+    if(width<900){
+        // 仅缩短布局视口，不模拟真实软键盘。
+        for(const height of [700,390]){
+            await page.setViewportSize({width,height});
+            await settle(page);
+            await main.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+            await settle(page);
+            await checkNarrowLayout(main,true);
+        }
+    }
 });

@@ -26,6 +26,8 @@ run governance 9 --require ./tests/helpers/governance-host.cjs --test --test-rep
 for count in 3 11; do
     grep -Fx "# 治理上下文 { issued: $count, returned: $count }" "$out/governance.log"
 done
+run position-focus 6 --test --test-reporter=tap tests/browser/position-focus.cjs
+grep -Fx '# tests 6' "$out/position-focus.log"
 run business 20 --test --test-reporter=tap --test-concurrency=1 \
     tests/browser/{engine-dropdown,local-navigation,site-admin,sync-space,themes}.cjs
 for group in imported initial; do test -s "$out/$group/pabu-navigation.json"; done
