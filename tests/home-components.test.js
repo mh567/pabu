@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v140');
+            assert.equal((await res.json()).cache,'pabu-v142');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -205,14 +205,15 @@ test('PAB12 仅末尾单个 {q} 在保存候选中还原前缀，保留编辑输
     }
 });
 
-test('PAB13 帮助按需加载 200 项，普通点击只提示，关闭归还焦点',()=>{
+for(const shadow of [false,true])test('PAB13 帮助按需加载 200 项，普通点击只提示，关闭归还焦点 shadow='+shadow,()=>{
     const {app,document}=home();
     const before=structuredClone(app.config),parts={};
     let markup,sample,returned=false,prevented=false;
     const overlay={querySelector:s=>parts[s]??={focus(){}},remove(){this.removed=true;}};
     document.body={append(){}};
     document.createElement=()=>({set innerHTML(v){markup=v;},content:{firstChild:overlay}});
-    document.activeElement={isConnected:true,focus(){returned=true;}};
+    const triggerButton={isConnected:true,focus(options){returned=options?.preventScroll;}};
+    document.activeElement=shadow?{isConnected:true,shadowRoot:{activeElement:triggerButton},focus(){}}:triggerButton;
     app.renderGrid=surface=>sample=surface;
     app.showHelp();
     assert.match(markup,/加载 200 项/);
@@ -797,4 +798,18 @@ test('V3 图标观察可见容器并在卸载时解绑，图片初始隐藏也�
     assert.match(props.className,/\bbookmark\b/);
     dispose();
     assert.deepEqual(released,observed);
+});
+
+test('V3 分类只补足遮挡距离，长列表保持原位，短列表限制在吸顶所需空间',async()=>{
+    const {railPosition}=await import('../src/v3/rail.mjs');
+    const before={top:0,y:1600,left:120};
+    const area={width:200,origin:320,maxY:2500};
+    const current={start:125,end:190};
+    assert.deepEqual(railPosition(before,area,current),{left:120,y:1600,reserve:320});
+    assert.equal(railPosition(before,area,{start:100,end:148}).left,100);
+    assert.equal(railPosition(before,area,{start:300,end:334}).left,134);
+    assert.equal(railPosition(before,area,{start:20,end:440}).left,120);
+    assert.equal(railPosition(before,{...area,maxY:600},current).y,600);
+    assert.equal(railPosition(before,{...area,maxY:0},current).y,320);
+    assert.equal(railPosition({...before,top:56,y:264},{...area,origin:300,maxY:0},current).y,244);
 });

@@ -26,3 +26,8 @@
 #syncDialog .sync-error { color:#ffccd3; }
 #syncDialog .sync-devices :is(summary,button) { min-height:44px; padding:10px 0; cursor:pointer; }
 #syncDialog .sync-devices summary { color:#c9e7ff; }
+
+/* Shadow DOM 内的原生弹窗由宿主标记，外层窗口可叠加，最后一层退出再解锁。 */
+:root[data-edition=v3]:has(#v3Home[data-modal], .share-shell:not(.standalone), .help-overlay, .ui-dialog-overlay) {
+    overflow-y:hidden;
+}

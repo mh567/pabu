@@ -429,6 +429,16 @@
              * 切换管理分区并同步键盘焦点状态。
              */
             selectAdminTab(panel) {
+                const body = this.v3 && $('#modal .modal-content');
+                const panels = this.v3 && $('.admin-panels');
+                if (body && panels) {
+                    // 窄屏滚动外层，桌面滚动内容区。身份变化时丢弃旧界面的位置。
+                    const changed = this.adminScroll && this.adminScroll.epoch !== this.privateEpoch;
+                    if (!this.adminScroll || changed) {
+                        this.adminScroll = { epoch: this.privateEpoch, positions: new Map() };
+                    }
+                    if (!changed) this.adminScroll.positions.set(this.adminTab, [body.scrollTop, panels.scrollTop]);
+                }
                 if (this.adminTab === 'invites' && panel !== 'invites') this.clearInviteDisplay();
                 this.adminTab = panel;
                 if (panel === 'overview') this.renderAdminOverview();
@@ -462,8 +472,6 @@
                                 return this.showUiDialog({ title: '预览站点导航', message: '当前站点导航已发布，暂无更改。',
                                     preview: this.siteCandidate('site'), sitePreview: true, notice: true, confirmText: '关闭' });
                             };
-                            $('#modalBody').scrollTop = 0;
-                            $('.admin-panels').scrollTop = 0;
                         }
                     }
                     tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1;
@@ -477,6 +485,11 @@
                 }
                 if (panel === 'sync') {
                     if (!this.syncSpacesRendered) this.renderSyncSpaces();
+                }
+                if (body && panels) {
+                    const [outer, inner] = this.adminScroll.positions.get(panel) || [0, 0];
+                    body.scrollTop = outer;
+                    panels.scrollTop = inner;
                 }
             }
 

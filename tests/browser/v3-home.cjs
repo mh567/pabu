@@ -12,7 +12,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     config.showBookmarkIcons = true;
     config.categories = Array.from({length:12},(_,i)=>({
         id:'cat_'+i, name:'类别'+(i+1),
-        bookmarks:Array.from({length:12},(_,j)=>({
+        bookmarks:Array.from({length:i<2?120:12},(_,j)=>({
             id:'bm_'+i+'_'+j, title:j?'书签'+i+'-'+j:'很长的书签标题'.repeat(6),
             url:site.base+'/bookmark/'+i+'/'+j, iconUrl:site.base+'/icon.svg'
         }))
@@ -32,7 +32,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     const home = page.locator('#v3Home');
     const first = home.locator('.site').first();
     await first.waitFor();
-    assert.equal(await home.locator('.site').count(),144);
+    assert.equal(await home.locator('.site').count(),360);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await home.locator('.engine').click();
     await home.locator('.picker .engineList').waitFor();
@@ -47,14 +47,23 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
     await home.locator('dialog .walls').waitFor();
+    const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
+    const locked=()=>page.evaluate(()=>getComputedStyle(document.documentElement).overflowY==='hidden');
+    assert.ok(await locked());
+    await home.getByText('返回设置',{exact:true}).click();
+    assert.ok(await focused(home.locator('dialog .rows button').first()));
     await page.keyboard.press('Escape');
-    await home.getByText('分享与取件',{exact:true}).first().click();
+    assert.ok(await focused(home.locator('[aria-label="偏好设置"]')));
+    assert.equal(await locked(),false);
+    const share=home.getByRole('button',{name:'分享与取件'});
+    await share.click();
     const desk=page.locator('.v3-share .share-desk');
     for(const tab of ['file','receive','text']){
         await desk.locator('[data-tab='+tab+']').click();
         await desk.locator('[data-panel='+tab+']').waitFor();
     }
     await desk.locator('[data-close]').click();
+    assert.ok(await focused(share));
     const input = home.locator('.find input');
     assert.equal(await input.evaluate(el=>getComputedStyle(el,'::placeholder').color),'rgba(0, 0, 0, 0)');
     await home.locator('.find input + span[aria-hidden]').waitFor();
@@ -95,6 +104,31 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await scroll(1600);
     assert.equal(await progress(),1);
     await page.emulateMedia({reducedMotion:'no-preference'});
+    const tabs=track.locator('[role=radio]');
+    const choose=async i=>width<600?tabs.nth(i).tap():tabs.nth(i).click();
+    await scroll(midpoint);
+    await choose(1);
+    assert.ok(Math.abs(await progress()-.5)<.04);
+    await scroll(900);
+    const position=()=>track.evaluate(el=>[scrollY,el.querySelector('.category').scrollLeft]);
+    // 两个目标都已可见时，记录手动横移后的偏移。
+    await tabs.nth(1).evaluate(el=>{
+        const box=el.closest('.category');
+        box.scrollLeft+=el.getBoundingClientRect().left-box.getBoundingClientRect().left-2;
+    });
+    const saved=await position();
+    await choose(2);
+    await choose(2);
+    assert.deepEqual(await position(),saved);
+    await tabs.nth(2).press('ArrowLeft');
+    assert.ok(await focused(tabs.nth(1)));
+    assert.deepEqual(await position(),saved);
+    await track.evaluate(el=>{
+        const items=el.querySelectorAll('[role=radio]');
+        for(const i of [2,1,2])items[i].click();
+    });
+    await tabs.nth(2).and(home.locator('[aria-checked=true]')).waitFor();
+    assert.deepEqual(await position(),saved);
     await home.locator('.allCats').click();
     const search = home.locator('dialog input[aria-label="查找分类"]');
     await search.fill('不存在');
@@ -103,6 +137,12 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.getByRole('button',{name:'类别12',exact:true}).click();
     await home.locator('section.subset').waitFor();
     assert.equal(await home.locator('.site').count(),12);
+    assert.ok(await focused(tabs.last()));
+    assert.equal(await progress(),1);
+    assert.ok(await tabs.last().evaluate(el=>{
+        const box=el.closest('.category').getBoundingClientRect(),r=el.getBoundingClientRect();
+        return r.left>=box.left-1&&r.right<=box.right+1;
+    }));
     const tab = await home.locator('.rail').boundingBox();
     const item = await first.boundingBox();
     assert.ok(item.y>=tab.y+tab.height&&item.y<800);
@@ -115,6 +155,23 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('[aria-label="编辑导航"]').click();
     await home.locator('.edit').waitFor();
     assert.equal(await page.locator('#localNavigationStatus').isVisible(),false);
+    await home.getByText('管理分类',{exact:true}).click();
+    const lastRow=home.locator('dialog .rows button').last();
+    await lastRow.focus();
+    const dialogTop=()=>home.locator('dialog').evaluate(el=>el.scrollTop);
+    const top=await dialogTop();
+    await lastRow.press('Enter');
+    await home.getByText('返回分类',{exact:true}).click();
+    assert.ok(await focused(lastRow));
+    assert.equal(await dialogTop(),top);
+    await page.keyboard.press('Escape');
+    await home.locator('.site').first().click();
+    await home.locator('.edit').getByText('修改',{exact:true}).click();
+    await home.getByText('从草稿移除',{exact:true}).click();
+    assert.ok(await focused(home.locator('dialog').getByText('取消',{exact:true})));
+    await page.keyboard.press('Escape');
+    assert.ok(await focused(home.getByText('从草稿移除',{exact:true})));
+    await page.keyboard.press('Escape');
     await home.getByText('＋ 添加书签').click();
     const title = home.locator('input[name=name]');
     await title.fill('临时草稿');

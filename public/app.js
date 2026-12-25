@@ -2253,7 +2253,7 @@
                 </div>
             `);
             this.revokeCurrent = false;
-            this.syncReturnFocus = document.activeElement;
+            this.syncReturnFocus = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
             document.body.appendChild(overlay);
             this.syncDialogEl = overlay;
             this.syncProof = null;
@@ -2394,7 +2394,7 @@
                 const restore = this.syncDialogEl.contains?.(document.activeElement);
                 this.syncDialogEl.remove();
                 this.syncDialogEl = this.syncReturnFocus = null;
-                if (restore && trigger?.isConnected && !trigger.disabled) trigger.focus();
+                if (restore && trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
             }
             this.syncJoinAttempt = null;
             // 口令与证明只服务于这次流程，关掉即弃。
@@ -6809,7 +6809,7 @@
             this.pickupAttempt = null;
             this.workspace = null;
             $('#app').inert = false;
-            this.shareFocus?.focus();
+            this.shareFocus?.focus({ preventScroll: true });
         }
 
         get resolvingPickup() {
@@ -6858,7 +6858,7 @@
                     }
                 }
                 this.workspace = root;
-                this.shareFocus = document.activeElement;
+                this.shareFocus = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
                 document.body.append(root);
                 if (this.shareOnly) {
                     root.classList.add('standalone');
@@ -7592,7 +7592,7 @@
         }
 
         showHelp() {
-            const returnFocus = document.activeElement;
+            const returnFocus = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
             const overlay = html(`<div class="help-overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
                 <div class="help-content"><button class="help-close" type="button">关闭</button>
                     <h3 id="helpTitle">Pabu 导航使用说明</h3>
@@ -7630,7 +7630,7 @@
                     overlay.querySelector('[role="status"]').textContent = '目标地址 ' + link.href;
                 };
             };
-            const close = () => { overlay.remove(); if (returnFocus?.isConnected) returnFocus.focus(); };
+            const close = () => { overlay.remove(); if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }); };
             overlay.onclick = event => { if (event.target === overlay || event.target.closest('.help-close')) close(); };
             overlay.onkeydown = event => {
                 if (event.key === 'Escape') {
@@ -7713,7 +7713,7 @@
         }
 
         showUiDialog({ loginSignal, title, message = '', preview = null, sitePreview = false, previewLabel = '预览站点导航', checkpoint = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
-            const previousFocus = document.activeElement;
+            const previousFocus = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
             // 分组内的选项同样计入取值与焦点流转，否则 choices.ttl 会永远读不到。
             // 顺序必须与模板渲染顺序一致（options 先、groups 后），allOptions 依赖这一点。
             const allOptions = [...options, ...groups.flatMap(group => group.options)];
@@ -7849,7 +7849,7 @@
                     }
                     loginSignal?.removeEventListener('abort', dismiss);
                     overlay.remove();
-                    if (previousFocus?.isConnected) previousFocus.focus();
+                    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
                     else if (this.adminPage && this.authenticated && !$('.ui-dialog-overlay')) {
                         // 认证接管可能移除编辑层原来的触发控件。
                         const panel = $('#modal');

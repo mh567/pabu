@@ -96,6 +96,7 @@ src/directory.ts
 src/glass.css
 src/glass.tsx
 src/v3/home.tsx
+src/v3/rail.mjs
 tests/admin-auth-http.test.js
 tests/admin-extension.test.js
 tests/admin-logout-race.cjs

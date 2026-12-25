@@ -1,4 +1,5 @@
-import {useState,useRef,useEffect,useMemo} from 'react'
+import {useState,useRef,useEffect,useLayoutEffect,useMemo} from 'react'
+import {railPosition} from './rail.mjs'
 import {createRoot} from 'react-dom/client'
 const glyph={
 search:'M17 17l5 5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
@@ -57,7 +58,16 @@ function Logo({app, site}) {
 }
 
 function Home({app,root,revision,onReady}) {
-    const [panel,show] = useState('')
+    const [panel,setPanel] = useState('')
+    const returns=useRef(new Map())
+    function show(next){
+        if(panel&&next&&panel!==next){
+            const trigger=root.activeElement?.dataset.returnKey
+            if(trigger)returns.current.set(panel,{trigger,top:modal.current.scrollTop})
+        }
+        if(!next)returns.current.clear()
+        setPanel(next)
+    }
     const [group,filter] = useState(null)
     const [fold,collapse] = useState([])
     const [match,find] = useState('')
@@ -136,29 +146,25 @@ function Home({app,root,revision,onReady}) {
         }
         query('')
     }
-    function switchGroup(id) {
+    const pendingRail=useRef(null)
+    const keyPosition=useRef(null)
+    const refreshRail=useRef(null)
+    function railSnapshot(){
         const rail=root.querySelector('.rail')
-        const pinned=rail.classList.contains('pinned')
+        return {top:rail.getBoundingClientRect().top,y:window.scrollY,left:rail.querySelector('.category').scrollLeft}
+    }
+    function switchGroup(id) {
+        if(id===active&&!match&&!panel)return
+        pendingRail.current={...(keyPosition.current||railSnapshot()),focus:panel==='查找分类'}
         if(match) clear()
         filter(id)
         show('')
-        requestAnimationFrame(()=>{
-            if(pinned){
-                // 吸顶时 scrollIntoView 只能看到固定位置，先恢复自然位置再定位。
-                rail.style.position='relative'
-                rail.scrollIntoView({block:'start',behavior:'instant'})
-                rail.style.removeProperty('position')
-            }
-            const selected=root.querySelector('.category [aria-checked=true]')
-            selected?.scrollIntoView({block:'nearest',inline:'nearest'})
-            if(panel==='查找分类')selected?.focus({preventScroll:true})
-        })
     }
     function pickEngine(id) {
         const option=[...byId('engineDropdown').querySelectorAll('.engine-option')].find(x=>x.dataset.id===id)
         option?.click()
-        show('')
-        requestAnimationFrame(()=>input.current.querySelector('input')?.focus())
+        dismiss()
+        input.current.querySelector('input')?.focus({preventScroll:true})
     }
     const [issue,setIssue]=useState('')
     const file=useRef(null)
@@ -187,16 +193,25 @@ function Home({app,root,revision,onReady}) {
     function leaveForm(next=''){
         if(leaveTarget!==null)return setLeaveTarget(null)
         if(fields()===originalFields.current)return show(next)
-        previousFocus.current=root.activeElement
+        previousFocus.current={element:root.activeElement,top:modal.current.scrollTop}
         setLeaveTarget(next)
     }
-    useEffect(()=>{
-        if(leaveTarget!==null)modal.current.querySelector('[data-continue]')?.focus()
-        else if(previousFocus.current){
-            previousFocus.current.focus()
+    useLayoutEffect(()=>{
+        if(leaveTarget!==null){
+            modal.current.scrollTop=0
+            modal.current.querySelector('[data-continue]')?.focus({preventScroll:true})
+        }else if(previousFocus.current){
+            modal.current.scrollTop=previousFocus.current.top
+            previousFocus.current.element?.focus({preventScroll:true})
             previousFocus.current=null
         }
     },[leaveTarget])
+    useLayoutEffect(()=>{
+        if(panel!=='修改书签')return
+        const button=modal.current.querySelector('[data-removal]')
+        button?.focus({preventScroll:true})
+        button?.scrollIntoView({block:'nearest'})
+    },[removing])
     function dismiss(){modal.current.close();show('')}
     function connect(){dismiss();app.openSyncDialog()}
     const [categoryId,chooseCategory]=useState(null)
@@ -268,19 +283,52 @@ function Home({app,root,revision,onReady}) {
         items.splice(index+delta,0,item)
         redraw(n=>n+1)
     }
-    useEffect(()=>{
+    useLayoutEffect(()=>{
         const d=modal.current
+        root.host.toggleAttribute('data-modal',!!panel)
         originalFields.current=fields()
         if(panel) {
             if(!d.open)d.showModal()
             setIssue('')
             confirmRemoval(false)
-            d.querySelector(panel==='导航备份'?'.choose':['查找分类','新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
-                panel==='管理引擎'?'.rows button':panel==='网站图标'?'input':'.title button')?.focus({preventScroll:true})
-            d.scrollTop=0
+            const saved=returns.current.get(panel)
+            returns.current.delete(panel)
+            const trigger=saved&&[...d.querySelectorAll('[data-return-key]')].find(
+                el=>!el.disabled&&el.dataset.returnKey===saved.trigger)
+            const target=trigger||d.querySelector(panel==='导航备份'?'.choose':['查找分类','新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
+                panel==='管理引擎'?'.rows button':panel==='网站图标'?'input':'.title button')
+            d.scrollTop=trigger?saved.top:0
+            target?.focus({preventScroll:true})
+            if(trigger)trigger.scrollIntoView({block:'nearest',inline:'nearest'})
         }
         else d.close()
     },[panel])
+    useLayoutEffect(()=>{
+        const before=pendingRail.current
+        if(!before)return
+        pendingRail.current=null
+        const rail=root.querySelector('.rail')
+        const screen=rail.closest('.screen')
+        const box=rail.querySelector('.category')
+        const selected=box.querySelector('[data-glass-highlight]')?.closest('[role=radio]')
+        if(!selected)return
+        // 从紧接分类条的普通流元素测量自然位置，避免切换 sticky 或滚动祖先。
+        const next=rail.nextElementSibling
+        const origin=next.getBoundingClientRect().top+window.scrollY-
+            parseFloat(getComputedStyle(next).marginTop)-rail.offsetHeight
+        const rect=selected.getBoundingClientRect()
+        const start=rect.left-box.getBoundingClientRect().left+box.scrollLeft
+        const position=railPosition(before,{
+            width:box.clientWidth,origin,maxY:document.documentElement.scrollHeight-innerHeight
+        },{start,end:start+rect.width})
+        if(getComputedStyle(rail).position==='sticky'){
+            screen.style.minHeight='calc(100dvh + '+position.reserve+'px)'
+            window.scrollTo({top:position.y,behavior:'instant'})
+            refreshRail.current?.()
+        }
+        box.scrollLeft=position.left
+        if(before.focus)selected.focus({preventScroll:true})
+    })
     function focusSearch(){
         const field=input.current?.querySelector('input')
         if(!field)return
@@ -301,8 +349,9 @@ function Home({app,root,revision,onReady}) {
         function update(){
             if(frame)cancelAnimationFrame(frame)
             frame=0
-            const y=rail.getBoundingClientRect().top
             const sticky=getComputedStyle(rail).position==='sticky'
+            if(window.scrollY===0||editing||!sticky)rail.closest('.screen').style.removeProperty('min-height')
+            const y=rail.getBoundingClientRect().top
             const pinned=sticky && y<=0
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
             if(clock){
@@ -323,6 +372,7 @@ function Home({app,root,revision,onReady}) {
         function schedule(){
             if(!frame)frame=requestAnimationFrame(update)
         }
+        refreshRail.current=update
         update()
         window.addEventListener('scroll',update,{passive:true})
         window.addEventListener('resize',schedule)
@@ -331,6 +381,7 @@ function Home({app,root,revision,onReady}) {
         observer.observe(rail.parentElement)
         observer.observe(hero)
         return ()=>{
+            refreshRail.current=null
             observer.disconnect()
             cancelAnimationFrame(frame)
             reduced.removeEventListener('change',schedule)
@@ -370,7 +421,7 @@ function Home({app,root,revision,onReady}) {
  observer.observe(list)
  return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
  },[searchKey,app.editLayout])
- useEffect(()=>{
+ useLayoutEffect(()=>{
  if(panel!=='切换引擎')return
  const d=modal.current,trigger=root.querySelector('.query .engine')
  function place(){
@@ -470,7 +521,10 @@ function Home({app,root,revision,onReady}) {
                 <Icon id="search"/>{prefs.clock&&<Clock compact/>}
             </button>
         </div>}
-        <div className="category">
+        <div className="category" onKeyDownCapture={()=>{keyPosition.current=railSnapshot()}}
+            onKeyDown={()=>{keyPosition.current=null}} onBlurCapture={e=>{
+                if(!e.currentTarget.contains(e.relatedTarget))keyPosition.current=null
+            }}>
             <GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>
         </div>{config.categories.length>4&&<button className="allCats" aria-haspopup="dialog" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
@@ -501,7 +555,10 @@ function Home({app,root,revision,onReady}) {
         <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
         <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={save}>保存</GlassButton>
     </div>:<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onClick={e=>{if(e.target===modal.current)leaveForm()}}>
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onClickCapture={e=>{
+            const trigger=e.target.closest('[data-return-key]')
+            if(trigger)trigger.focus({preventScroll:true})
+        }} onClick={e=>{if(e.target===modal.current)leaveForm()}}>
         {leaveTarget!==null&&<div className="stack discardPrompt" role="alert">
             <div className="title"><h2>放弃本次表单输入？</h2></div>
             <p>已应用到草稿的修改会保留。</p>
@@ -548,14 +605,14 @@ function Home({app,root,revision,onReady}) {
                     select(null)
                     show('')
                 }}>确认移除</button>
-                <button type="button" onClick={()=>confirmRemoval(false)}>取消</button>
-            </div>:<button className="danger" type="button" onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
+                <button type="button" data-removal onClick={()=>confirmRemoval(false)}>取消</button>
+            </div>:<button className="danger" type="button" data-removal onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
         </form>}
         {panel==='多端同步'&&<div className="stack">
             <small>本机导航 · 未连接</small><h3>在设备间同步导航</h3>
             <p>同步服务可读取导航数据。持有口令的人可读写此空间。</p>
             <button className="primary" onClick={connect}>使用口令连接</button>
-            <div className="syncLinks"><button className="softLink" onClick={()=>show('新建同步空间')}>新建同步空间</button>
+            <div className="syncLinks"><button data-return-key="new-sync" className="softLink" onClick={()=>show('新建同步空间')}>新建同步空间</button>
                 {app.canEditHome()&&<button className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
         </div>}
         {panel==='新建同步空间'&&<div className="stack">
@@ -588,11 +645,11 @@ function Home({app,root,revision,onReady}) {
         </div>}
         {panel==='管理引擎'&&editing&&<div className="stack">
             <div className="rows">{config.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
-                <button onClick={()=>{setEngineId(e.id);show('编辑引擎')}}><span><b>{e.name}</b><small>{e.url}</small></span>{e.id===config.searchEngine&&<em className="tag">默认</em>}</button>
+                <button data-return-key={'engine:'+e.id} onClick={()=>{setEngineId(e.id);show('编辑引擎')}}><span><b>{e.name}</b><small>{e.url}</small></span>{e.id===config.searchEngine&&<em className="tag">默认</em>}</button>
                 <button disabled={!i} aria-label={'上移 '+e.name} onClick={()=>moveEngine(i,-1)}>↑</button>
                 <button disabled={i===config.searchEngines.length-1} aria-label={'下移 '+e.name} onClick={()=>moveEngine(i,1)}>↓</button>
             </div>)}</div>
-            <button disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
+            <button data-return-key="add-engine" disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
             <div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
         </div>}
         {editing&&['添加引擎','编辑引擎'].includes(panel)&&<form className="stack" onSubmit={changeEngine}>
@@ -638,11 +695,11 @@ function Home({app,root,revision,onReady}) {
             <button onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
         </div>}
         {panel==='管理分类'&&editing&&<div className="stack">
-            <div className="rows">{config.categories.map(c=><button key={c.id} onClick={()=>{chooseCategory(c.id);show('编辑分类')}}>
+            <div className="rows">{config.categories.map(c=><button key={c.id} data-return-key={'category:'+c.id} onClick={()=>{chooseCategory(c.id);show('编辑分类')}}>
                 <span><b>{c.name}</b><small>{c.bookmarks.length} 个书签</small></span><em>›</em>
             </button>)}</div>
             <div className="actions"><button onClick={dismiss}>返回编辑</button>
-                <button className="primary" disabled={config.categories.length>=100} onClick={()=>{chooseCategory(null);show('新增分类')}}>新增分类</button>
+                <button data-return-key="add-category" className="primary" disabled={config.categories.length>=100} onClick={()=>{chooseCategory(null);show('新增分类')}}>新增分类</button>
             </div>
         </div>}
         {editing&&(panel==='新增分类'||(panel==='编辑分类'&&category))&&<div className="stack">
@@ -675,7 +732,7 @@ function Home({app,root,revision,onReady}) {
             <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
             {app.canEditHome()&&<button onClick={()=>edit('localEnginesDetails')}>管理搜索引擎<span>›</span></button>}
         </div></>}
-        {panel==='偏好设置'&&<div className="rows">{rows.map(([label,sub])=><button key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>}
+        {panel==='偏好设置'&&<div className="rows">{rows.map(([label,sub])=><button key={label} data-return-key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>}
         {panel==='查找分类'&&<div className="stack">
             <input aria-label="查找分类" placeholder="查找分类" value={term} onChange={e=>search(e.target.value)}/>
             <div className="rows">{!matchingCategories.length&&<p role="status">没有匹配的分类</p>}

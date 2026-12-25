@@ -11,7 +11,7 @@ const base = () => ({
     categories: [{ id: 'c', name: '基础', bookmarks: [{ id: 'b', title: '初始', url: 'https://item.test/' }] }]
 });
 
-function fixture(fetch) {
+function fixture(fetch, tabs = []) {
     const nodes = new Map();
     const $ = id => nodes.get(id) || null;
     const document = { readyState: 'loading', addEventListener() {}, querySelector: $, querySelectorAll: () => [] };
@@ -22,7 +22,7 @@ function fixture(fetch) {
     vm.runInContext(read('app.js').replace('    let app;', '    window.test = { App, API }; let app;'), ctx);
     vm.runInContext(read('admin.js'), ctx);
     const { App, API } = window.test;
-    Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(window.createAdminMethods({ $, $$: () => [], API, uid: () => 'new-link' })));
+    Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(window.createAdminMethods({ $, $$: selector => selector === '.admin-tab' ? tabs : [], API, uid: () => 'new-link' })));
     const posts = [];
     if (!fetch) API.post = async (route, body) => { posts.push(structuredClone(body)); return { success: true, revision: body.revision + 1 }; };
     const app = Object.assign(Object.create(App.prototype), {
@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=140'));
+        assert.ok(assets.includes('core/app.js?v=142'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4372,4 +4372,29 @@ test('站点列表的触屏前后移动只操作当前草稿，不越界、不�
     app.stepSiteLink(surface,0,1,first,-1);
     assert.equal(category.bookmarks[0],first);
     assert.equal(posts.length,0);
+});
+
+test('V3 后台重复选择保留位置，分区返回恢复内外滚动，身份变化清空',()=>{
+    const tabs=['site','settings'].map(panel=>({
+        dataset:{panel},classList:{toggle(){}},lastChild:{textContent:panel},setAttribute(){}
+    }));
+    const {app,nodes}=fixture(undefined,tabs);
+    nodes.set('#adminTitle',{});
+    nodes.set('.pa-title',{querySelector:()=>({})});
+    const body={scrollTop:200},panels={scrollTop:70};
+    nodes.set('#modal .modal-content',body);
+    nodes.set('.admin-panels',panels);
+    app.v3=true;
+    app.selectAdminTab('site');
+    assert.equal(body.scrollTop,200);
+    app.selectAdminTab('settings');
+    assert.deepEqual([body.scrollTop,panels.scrollTop],[0,0]);
+    body.scrollTop=35;
+    app.selectAdminTab('site');
+    assert.deepEqual([body.scrollTop,panels.scrollTop],[200,70]);
+    app.privateEpoch++;
+    app.selectAdminTab('settings');
+    assert.equal(body.scrollTop,0);
+    app.selectAdminTab('site');
+    assert.equal(panels.scrollTop,0);
 });
