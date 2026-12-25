@@ -125,6 +125,7 @@ tests/browser/sync-space.cjs
 tests/browser/themes.cjs
 tests/browser/transfer-flows.cjs
 tests/browser/v3-home.cjs
+tests/browser/v3-upgrade.cjs
 tests/caption-actions.test.js
 tests/config-shadowing.test.js
 tests/db-scope.test.js
@@ -139,6 +140,7 @@ tests/helpers/browser-host.cjs
 tests/helpers/download-fault.cjs
 tests/helpers/governance-host.cjs
 tests/helpers/governance-pages.cjs
+tests/helpers/home-start.cjs
 tests/helpers/installation.js
 tests/helpers/local-select.cjs
 tests/helpers/relay-download.cjs

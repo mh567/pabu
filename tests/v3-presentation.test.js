@@ -45,12 +45,17 @@ test('目录按单次扫描分组，保留同组顺序和搜索结果',async()=>
     assert.equal(groupSites([]).size,0);
 });
 
-test('新版等待首帧时跳过基础网格，失败时恢复',()=>{
-    const app=read('app.js');
-    assert.ok(app.includes('if (this.deferHomeGrid && surface === this.homeSurface) return;'));
-    assert.ok(/controller\.abort\(\);\s*this\.restoreHomeGrid\(\)/.test(app));
-    assert.ok(fs.readFileSync('src/v3/home.tsx','utf8').includes('app.restoreHomeGrid?.()'));
-});
+for(const [state,connected,screen] of [['正常',true,true],['脱离文档',false,true],['空宿主',true,false]]){
+    test('核心检查首页挂载结果 '+state,async()=>{
+        const {writes,attached}=await require('./helpers/home-start.cjs')((_app,_signal,env)=>env.attach(connected,screen));
+        assert.equal(attached,connected&&screen);
+        if(connected&&screen)assert.deepEqual(writes,[]);
+        else {
+            assert.equal(writes.length,1);
+            assert.ok(writes[0][0].includes('原书签'));
+        }
+    });
+}
 
 test('本机背景写入成功才结束预览，失败保留已保存的偏好',()=>{
     const src=fs.readFileSync('src/v3/home.tsx','utf8');

@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v230');
+            assert.equal((await res.json()).cache,'pabu-v236');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -1245,27 +1245,30 @@ for(const action of ['同组新增','异组新增','过期','删除','改址'])t
     if(valid)assert.equal(draft.categories[0].bookmarks[0],item);
 });
 
-test('V3 首帧跳过基础书签构建，回退时完整还原，预览不受影响',()=>{
-    const {app,document}=home();
-    delete app.renderGrid;
-    const host={querySelectorAll:()=>[],replaceChildren(){}};
-    const surface={host,isEditing:()=>false,getConfig:()=>app.config};
-    document.createDocumentFragment=()=>({appendChild(){}});
-    document.createElement=()=>({content:{firstChild:{dataset:{},querySelector:()=>({
-        style:{setProperty(){}},classList:{add(){}},appendChild(){}
-    })}}});
-    app.homeSurface=surface;
-    app.config.categories=Array.from({length:100},(_,i)=>({
-        id:String(i),name:'分类'+i,bookmarks:Array.from({length:20},()=>({title:'书签'}))
-    }));
-    let calls=0;
-    app.createBookmark=()=>{calls++;return {}};
-    app.deferHomeGrid=true;
-    app.renderGrid();
-    assert.equal(calls,0);
-    app.renderGrid({...surface,preview:true});
-    assert.equal(calls,2000);
-    app.restoreHomeGrid();
-    assert.equal(calls,4000);
-    assert.equal(app.deferHomeGrid,false);
+test('首帧等待期间仅构建预览，旧组件移除宿主后按最新配置恢复基础网格一次',async()=>{
+    const {writes}=await require('./helpers/home-start.cjs')(async(app,signal,env)=>{
+        env.attach();
+        app.config={categories:Array.from({length:100},(_,i)=>({
+            id:String(i),name:'分类'+i,bookmarks:Array.from({length:20},(_,j)=>({title:'更新'+i+'-'+j,url:'https://example.test/'}))
+        }))};
+        app.render();
+        assert.equal(env.writes.length,0);
+        app.renderGrid({...app.homeSurface,preview:true});
+        assert.equal(env.writes[0].length,2000);
+        env.detach();
+    });
+    assert.equal(writes.length,2);
+    assert.equal(writes[1].length,2000);
+    assert.ok(writes[1][1999].includes('更新99-19'));
+});
+
+test('组件报错并触发核心回退时，不重复构建基础网格',async()=>{
+    const {writes}=await require('./helpers/home-start.cjs')((app,signal,env)=>{
+        env.attach();
+        env.detach();
+        app.restoreHomeGrid();
+        throw Error('组件清理后报错');
+    });
+    assert.equal(writes.length,1);
+    assert.ok(writes[0][0].includes('原书签'));
 });

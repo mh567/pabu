@@ -4861,6 +4861,7 @@
                 if (this.adminPage) this.identityMarker = this.readIdentityMarker();
                 else {
                     this.deferHomeGrid = this.v3 && !window.__pabuBasicHome;
+                    this.homeGridRestored = false;
                     this.initialSession = this.boundedSessionProbe();
                     this.initialSession.catch(() => {});
                     await this.loadLocalNavigation();
@@ -4894,6 +4895,14 @@
                                 });
                             await Promise.race([ready, new Promise((_, reject) =>
                                 signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+                            // 缓存 218 的组件首帧报错后会移除宿主、提示用户并正常结束 mount。
+                            const host = $('#app > #v3Home');
+                            if (!host?.isConnected || host.hidden || !host.shadowRoot?.querySelector('.screen')) {
+                                controller.abort();
+                                // 仍在文档中的空宿主会让外层样式继续隐藏基础入口。
+                                if (host?.isConnected) host.remove();
+                                this.restoreHomeGrid();
+                            }
                         } catch {
                             controller.abort();
                             this.restoreHomeGrid();
@@ -5233,6 +5242,9 @@
         }
 
         restoreHomeGrid() {
+            // 组件与核心可能先后收到同一异常。只恢复一次，读取当前配置。
+            if (this.homeGridRestored) return;
+            this.homeGridRestored = true;
             this.deferHomeGrid = false;
             this.renderGrid();
         }

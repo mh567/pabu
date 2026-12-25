@@ -307,6 +307,10 @@ dialog.guard33[open]{display:block}
 .screen .walls span{color:white;background:#0c1e38cc;border-radius:16px;padding:3px 10px;font-size:13px}
 .screen[data-light]{color:#172f48}
 .screen[data-light] :is(footer,.directory small){color:inherit;text-shadow:none}
+.screen[data-light] footer button:is(:hover,:focus-visible){color:#103c65;text-decoration:underline;text-underline-offset:4px}
+.screen[data-light] footer button:focus-visible{outline-color:#103c65}
+.screen[data-light] .editing .allCats{background:#314963;color:#fff}
+.screen[data-light] .editing .allCats:is(:hover,:focus-visible){background:#17324e}
 .screen[data-light] .clock{text-shadow:none}
 .screen[data-light] :is(nav,.query,.shortcuts){color:white;background:#314963;border-radius:32px}
 .screen[data-light] .directory>div{border-color:#233b551f}

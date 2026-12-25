@@ -1003,14 +1003,20 @@ export async function mount(app, signal) {
     byId('app').prepend(host)
     let revision=0
     const observer=new MutationObserver(refresh)
-    let ready
-    const firstRender=new Promise(resolve=>{ready=resolve})
-    const onReady=element=>{if(element)ready()}
-    const ui=createRoot(node,{onUncaughtError(){
+    let ready,fail,rendered=false
+    const firstRender=new Promise((resolve,reject)=>{ready=resolve;fail=reject})
+    const onReady=element=>{
+        if(!element||signal.aborted)return
+        rendered=true
         ready()
+    }
+    const ui=createRoot(node,{onUncaughtError(error){
+        if(signal.aborted)return
         observer.disconnect()
         gutter.disconnect()
         host.remove()
+        // 首帧由核心的加载失败路径统一处理，已完成挂载后的异常由组件接管。
+        if(!rendered){fail(error);return}
         app.restoreHomeGrid?.()
         app.showToast('新版组件加载失败，已保留基础入口','error')
     }})
