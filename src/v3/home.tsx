@@ -984,7 +984,7 @@ export async function mount(app, signal) {
         return (await response.text()).replaceAll(':root',':host')
     }))
     const style=document.createElement('style')
-    style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
+    style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:var(--pabu-text-label)/1.45 var(--pabu-font-ui);-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
     root.append(style)
     style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
     const node=document.createElement('div')

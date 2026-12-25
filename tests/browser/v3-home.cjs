@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { installation } = require('../helpers/installation');
 const { chromium } = require('../helpers/browser-host.cjs');
 
-for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 ' + width, async t => {
+const viewports = [[320,568],[390,844],[768,1024],[1440,900]];
+for (const [width,height] of viewports) test('V3 长列表、搜索和表单保护 ' + width + '×' + height, async t => {
     assert.equal(process.env.PABU_BROWSER_ISOLATED,'1');
     const site = await installation(t);
     await site.start();
@@ -23,7 +24,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     }));
     const browser = await chromium.launch();
     t.after(()=>browser.close());
-    const ctx = await browser.newContext({viewport:{width,height:800},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
+    const ctx = await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
     await ctx.route('**/*',route=>{
         const url = new URL(route.request().url());
         if(url.origin!==site.base||url.pathname==='/api/icon')return route.abort();
@@ -247,7 +248,7 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     }));
     const tab = await home.locator('.rail').boundingBox();
     const item = await first.boundingBox();
-    assert.ok(item.y>=tab.y+tab.height&&item.y<800);
+    assert.ok(item.y>=tab.y+tab.height&&item.y<height);
     await input.fill('书签0-1');
     await home.locator('.site').filter({hasText:'书签0-1'}).first().waitFor();
     await input.fill('');

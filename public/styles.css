@@ -1,3 +1,33 @@
+/* Pabu · shared by document pages and the v3 shadow host. See DESIGN.md. */
+:root {
+    --pabu-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --pabu-font-prism: "Sylph Inter Tight", var(--pabu-font-ui);
+    --pabu-text-small: 12px;
+    --pabu-text-body: 14px;
+    --pabu-text-label: 15px;
+    --pabu-text-input: 16px;
+    --pabu-text-title: 18px;
+    --pabu-space-1: 4px;
+    --pabu-space-2: 8px;
+    --pabu-space-3: 12px;
+    --pabu-space-4: 16px;
+    --pabu-space-5: 20px;
+    --pabu-space-6: 24px;
+    --pabu-radius-control: 12px;
+    --pabu-radius-panel: 24px;
+    --pabu-radius-pill: 999px;
+    --pabu-target: 44px;
+    --pabu-field: 42px;
+    --pabu-share-width: 688px;
+    --pabu-glass-panel: linear-gradient(145deg,#394f6eda,#132542f0 75%);
+    --pabu-glass-ink: #f6faff;
+    --pabu-glass-sub: #c1d4eb;
+    --pabu-glass-rim: #ffffff36;
+}
+@media (pointer: coarse), (max-width: 600px) {
+    :root { --pabu-field: var(--pabu-target); }
+}
+
 :root {
     --bg: #fafafa;
     --bg-card: #ffffff;
@@ -49,7 +79,7 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: var(--pabu-font-ui);
     background: var(--bg);
     color: var(--text);
     line-height: 1.5;
@@ -1993,7 +2023,7 @@ img.bookmark-icon {
     --ctl-press-shadow: inset 0 5px 11px rgba(0,0,0,.55),inset 0 0 0 1px rgba(0,0,0,.16),inset 0 -1px rgba(255,255,255,.07);
     --ctl-press-motion: 28ms;
 }
-body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC",sans-serif; }
+body { font-family: var(--pabu-font-ui); }
 /* 1040 → 1440：给背板外侧的两侧模块留位置（936 背板 + 2×220 模块 + 间隙）。
    背板本身仍是 936px 居中，宽度未变。 */
 .app { max-width: 1440px; padding: 35px 22px 56px; }
@@ -2505,31 +2535,31 @@ body { font-family: -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang 
 /* 首页与独立链接共用收发面板，取件正文留在原上下文。 */
 .share-shell {
     position: fixed; inset: 0; z-index: 980; display: grid; place-items: center;
-    padding: 12px; background: rgba(5,14,30,.48); color: #f6f9ff;
-    font: 14px/1.55 system-ui,sans-serif; color-scheme: dark;
+    padding: var(--pabu-space-3); background: rgba(5,14,30,.48); color: #f6f9ff;
+    font: var(--pabu-text-body)/1.55 var(--pabu-font-ui); color-scheme: dark;
 }
 .share-shell.standalone { background: radial-gradient(ellipse at top left,#375673,#14213a 72%); }
 .share-desk {
     width: min(564px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto;
-    box-sizing: border-box; padding: clamp(16px,4vw,22px); border-radius: 24px;
+    box-sizing: border-box; padding: clamp(16px,4vw,22px); border-radius: var(--pabu-radius-panel);
     border: 1px solid #ffffff42; background: linear-gradient(145deg,#263e5cef,#101f37f5);
     box-shadow: inset 0 1px #ffffff25,0 24px 72px #04112c55; backdrop-filter: blur(22px);
 }
 .share-desk [hidden] { display: none !important; }
-.share-desk :is(header,nav,form) { display:flex; align-items:center; gap:8px; }
-.share-desk header { justify-content:space-between; font-size:18px; }
-.share-desk nav { margin:14px 0 18px; padding:4px; border-radius:16px; background:#030d203b; }
+.share-desk :is(header,nav,form) { display:flex; align-items:center; gap:var(--pabu-space-2); }
+.share-desk header { justify-content:space-between; font-size:var(--pabu-text-title); }
+.share-desk nav { margin:14px 0 18px; padding:var(--pabu-space-1); border-radius:16px; background:#030d203b; }
 .share-desk :is(input,textarea,button) {
-    min-width:0; box-sizing:border-box; border:1px solid #ffffff2b; border-radius:12px;
-    padding:10px 14px; min-height:44px; background:#ffffff12; color:inherit; font:14px/1.4 system-ui;
+    min-width:0; box-sizing:border-box; border:1px solid #ffffff2b; border-radius:var(--pabu-radius-control);
+    padding:10px 14px; min-height:var(--pabu-target); background:#ffffff12; color:inherit; font:var(--pabu-text-body)/1.4 var(--pabu-font-ui);
 }
 .share-desk button { cursor:pointer; }
 .share-desk button:hover { background:#ffffff26; }
 .share-desk :focus-visible { outline:2px solid #93dbff; outline-offset:1px; }
 .share-desk nav button { flex:1; border:0; background:transparent; }
 .share-desk :is(button[aria-pressed=true],button[data-send],button[data-file],form button) { background:#ceebff; color:#132944; }
-.share-desk form input { flex:1; font-size:16px; }
-.share-desk textarea { display:block; width:100%; resize:vertical; margin-bottom:12px; font-size:16px; }
+.share-desk form input { flex:1; font-size:var(--pabu-text-input); }
+.share-desk textarea { display:block; width:100%; resize:vertical; margin-bottom:12px; font-size:var(--pabu-text-input); }
 .share-desk :is(p,[data-output]) { margin:12px 0; overflow-wrap:anywhere; }
 .share-desk iframe { width:100%; border:0; height:min(360px,50dvh); max-height:65dvh; display:block; }
 .share-desk .paste-result { color:var(--text); overflow-wrap:anywhere; }

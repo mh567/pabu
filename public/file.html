@@ -54,7 +54,7 @@
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+            font-family: var(--pabu-font-ui);
             background: var(--bg); color: var(--text); min-height: 100dvh;
             display: flex; align-items: center; justify-content: center;
             padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
@@ -63,7 +63,7 @@
         .container {
             width: 100%; max-width: 520px; background: var(--panel);
             border: 1px solid var(--border); border-radius: 16px;
-            padding: 24px;
+            padding: var(--pabu-space-6);
             box-shadow: inset 0 1px var(--inner-light), 0 20px 48px rgba(35,27,21,.21);
             backdrop-filter: blur(23px) saturate(118%); -webkit-backdrop-filter: blur(23px) saturate(118%);
         }
@@ -72,7 +72,7 @@
         .file-meta { font-size: 12px; color: var(--text-muted); margin-bottom: 18px; }
         .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-            min-height: 38px; padding: 7px 15px; background: linear-gradient(170deg,var(--control-top),var(--control-bottom)); color: var(--text);
+            min-height: var(--pabu-field); padding: 7px 15px; background: linear-gradient(170deg,var(--control-top),var(--control-bottom)); color: var(--text);
             border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
             box-shadow: inset 0 1px var(--inner-light); cursor: pointer; text-decoration: none;
             transition: transform 110ms, border-color 140ms, background 140ms;
@@ -83,7 +83,7 @@
         .btn:focus-visible, .pin-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
         .pin-form { display: flex; gap: 12px; flex-wrap: wrap; }
         .pin-input {
-            flex: 1; min-width: 120px; padding: 10px 16px; font-size: 18px;
+            flex: 1; min-height: var(--pabu-field); min-width: 120px; padding: 10px 16px; font-size: 18px;
             text-align: center; letter-spacing: 8px; border: 1px solid var(--border);
             border-radius: 8px; background: linear-gradient(180deg,var(--input-top),var(--input-bottom)); color: var(--text);
             box-shadow: inset 0 1px 2px var(--inner-dark), inset 0 -1px var(--inner-light);
@@ -97,7 +97,8 @@
         .error .btn { margin-top: 22px; }
         .msg { padding: 12px; border-radius: 8px; margin-top: 12px; font-size: 14px; }
         .msg.error-msg { border: 1px solid var(--border); background: var(--input-top); color: var(--accent); }
-        @media (max-width: 480px) { body { padding: 14px; } .container { padding: 20px 17px; } .pin-form .btn { min-height: 44px; } }
+        @media (max-width: 480px) { body { padding: 14px; } .container { padding: 20px 17px; } }
+        @media (max-width: 600px), (pointer: coarse) { .container :is(.btn,.pin-input) { min-height: var(--pabu-target); min-width: var(--pabu-target); } }
         @media (prefers-reduced-motion: reduce) { .btn, .progress span { transition: none; } .btn:hover, .btn:active { transform: none; } }
         @media (prefers-reduced-transparency: reduce) { .container { background: var(--input-bottom); backdrop-filter: none; -webkit-backdrop-filter: none; } }
     </style>
@@ -129,7 +130,7 @@
         }
         .container {
             max-width: 440px;
-            border-radius: 24px;
+            border-radius: var(--pabu-radius-panel);
             background: linear-gradient(145deg, rgba(52,75,105,.79), rgba(13,30,53,.9));
             border-color: rgba(226,243,255,.3);
             box-shadow: inset 0 1px rgba(255,255,255,.28), 0 22px 60px rgba(0,8,24,.38);
@@ -140,21 +141,21 @@
         .file-name { font-size: 19px; }
         .file-meta { line-height: 1.6; }
         .btn {
-            min-height: 44px;
-            border-radius: 12px;
+            min-height: var(--pabu-target);
+            border-radius: var(--pabu-radius-control);
             background: linear-gradient(180deg, #c7e7ff, #9ed2ff);
             border-color: rgba(232,247,255,.55);
             color: #102a49;
             box-shadow: inset 0 1px rgba(255,255,255,.7), 0 5px 14px rgba(1,14,34,.17);
-            font-size: 14px;
+            font-size: var(--pabu-text-body);
         }
         .btn:disabled { opacity: .72; color: #102a49; }
-        .pin-input { min-height: 48px; border-radius: 12px; font-size: 20px; }
+        .pin-input { min-height: 48px; border-radius: var(--pabu-radius-control); font-size: 20px; }
         .notice { line-height: 1.65; }
         .status { min-height: 24px; color: #e0edfc; line-height: 1.55; }
         .progress { height: 7px; border: 1px solid rgba(226,243,255,.16); background: rgba(4,17,36,.68); }
         .progress span { background: linear-gradient(90deg,#70b9ff,#d5efff); }
-        .msg.error-msg { border-radius: 12px; background: rgba(110,37,50,.25); color: #ffd3d9; }
+        .msg.error-msg { border-radius: var(--pabu-radius-control); background: rgba(110,37,50,.25); color: #ffd3d9; }
         }
         #completion {
             display: flex;
@@ -201,7 +202,7 @@
         <div id="errorBox" class="error" hidden>
             <p class="mark" aria-hidden="true">◇</p>
             <p id="errorText">文件不存在或已过期</p>
-            <button type="button" class="btn" data-receipt-home>返回首页</button>
+            <button type="button" class="btn" aria-describedby="errorText" data-receipt-home>返回首页</button>
         </div>
 
         <div id="pinPanel" hidden>
@@ -270,6 +271,7 @@
                 $('#downloadPanel').hidden = true;
                 $('#errorText').textContent = message;
                 $('#errorBox').hidden = false;
+                $('[data-receipt-home]').focus();
             }
 
             function formatBytes(bytes) {
@@ -482,7 +484,6 @@
                         $('#pinPanel').hidden = false;
                         $('#pinError').hidden = false;
                         $('#pinError').textContent = error.message;
-                        $('#pinInput').focus();
                         return;
                     }
                     fail(error.code === 'pin_destroyed' ? 'PIN 错误次数过多，文件已销毁' : (error.message || '取件失败'));
@@ -524,7 +525,10 @@
                 $('#pinForm').inert = true;
                 try { await start(pinValue); } finally {
                     receipt.busy = false;
-                    if (!receipt.discarded) $('#pinForm').inert = false;
+                    if (!receipt.discarded) {
+                        $('#pinForm').inert = false;
+                        if (!$('#pinPanel').hidden && !$('#pinError').hidden) $('#pinInput').focus();
+                    }
                 }
             });
 

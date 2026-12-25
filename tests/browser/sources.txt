@@ -5,9 +5,11 @@ DEPLOYMENT.md
 DESIGN.md
 PRODUCT.md
 README.md
+TESTING.md
 docs/architecture.md
 docs/current-work.md
 docs/development-workflow.md
+docs/test-matrix.md
 docs/favicon-client-mechanisms-research.md
 docs/favicon-implementation-plan.md
 docs/favicon-optimization-design.md
@@ -80,6 +82,7 @@ public/wallpapers/night.webp
 scripts/build-glass.mjs
 scripts/build-v3.mjs
 scripts/storage-shell.cjs
+scripts/test-matrix.cjs
 server-config.example.json
 server-config/defaults.js
 server-config/index.js
@@ -183,6 +186,7 @@ tests/sync-store.test.js
 tests/text-share-v2.test.js
 tests/theme-switcher.test.js
 tests/themes.test.js
+tests/test-matrix.test.js
 tests/transfer-browser.test.js
 tests/transfer-http.test.js
 tests/transfer-store.test.js

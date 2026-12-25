@@ -6997,11 +6997,19 @@
             if (draft || leavingReceipt) {
                 this.clearingReceipt = true;
                 try {
+                    const focused = document.activeElement;
+                    const target = focused === view && view?.contentWindow
+                        ? view.contentWindow.document.activeElement : focused;
                     const warnings = [];
                     if (held) warnings.push('清除当前副本后，同码不可再领。请先复制或保存。');
                     else if (leavingReceipt) warnings.push('取件尚在进行，放弃后同码可能不可再领。');
                     if (draft) warnings.push('未发送的文本也会清除。');
                     if (!await this.confirmAction(warnings.join(''), close ? '关闭收发窗口？' : '清除本次取件？', true, '确认清除')) {
+                        if (this.workspace !== root || view !== output.firstChild) return;
+                        if (target?.isConnected && target !== document.body && !target.disabled && target.getClientRects().length) {
+                            target.focus({ preventScroll: true });
+                            return;
+                        }
                         return this.openShareWorkspace(leavingReceipt ? 'receive' : 'text');
                     }
                 } finally { this.clearingReceipt = false; }
@@ -7113,7 +7121,8 @@
                 find('[data-close]').onclick = () => this.clearShareReceipt(true);
                 find('[data-next]').onclick = () => this.clearShareReceipt(false);
                 root.onkeydown = event => {
-                    if (event.key === 'Escape' && !event.isComposing) {
+                    if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+                        event.preventDefault();
                         event.stopPropagation();
                         this.clearShareReceipt(true);
                     }
@@ -8151,10 +8160,20 @@
         };
         if (window.frameElement?.hasAttribute('data-receipt')) {
             document.documentElement.classList.add('receipt-frame');
-            if (back) back.onclick = () => {
+            const closeReceipt = event => {
                 const frame = window.frameElement;
-                if (frame?.isConnected) frame.closest('.share-desk')?.parentElement.querySelector('[data-close]')?.click();
+                const output = frame?.parentElement;
+                if (!frame?.isConnected || frame.contentWindow !== window ||
+                    !output?.matches('[data-output]') || output.firstChild !== frame) return;
+                const close = frame.closest('.share-desk')?.parentElement.querySelector('[data-close]');
+                if (!close) return;
+                event?.preventDefault();
+                close.click();
             };
+            if (back) back.onclick = closeReceipt;
+            window.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) closeReceipt(event);
+            });
             if (typeof ResizeObserver === 'function') {
                 const frame = window.frameElement;
                 const observer = new ResizeObserver(([entry]) => {

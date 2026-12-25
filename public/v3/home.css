@@ -6,17 +6,17 @@
 #app > #v3Home:not([hidden]) ~ .backboard > .local-navigation-feedback {
     position:fixed; z-index:20; bottom:calc(96px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
     width:max-content; max-width:92vw; max-height:35dvh; overflow:auto; overflow-wrap:anywhere;
-    padding:10px 14px; color:#132944; background:#fff; border-radius:12px;
+    padding:10px 14px; color:#132944; background:#fff; border-radius:var(--pabu-radius-control);
 }
 #app > #v3Home:not([hidden]) ~ .backboard > .local-navigation-feedback:not(:has(> :not([hidden]))) { display:none; }
-#app:has(> #v3Home[hidden]) .site-footer { position:sticky; bottom:0; background:var(--glass-strong); padding:12px; z-index:4; }
+#app:has(> #v3Home[hidden]) .site-footer { position:sticky; bottom:0; background:var(--glass-strong); padding:var(--pabu-space-3); z-index:4; }
 
 :root[data-edition=v3] .ui-dialog-overlay { background:#03102750; backdrop-filter:blur(4px); }
 :root[data-edition=v3] .ui-dialog-overlay .ui-dialog {
-    width:min(408px,calc(100vw - 32px)); padding:20px; max-height:92dvh; overflow-y:auto;
+    width:min(408px,calc(100vw - 32px)); padding:var(--pabu-space-5); max-height:92dvh; overflow-y:auto;
     background:linear-gradient(145deg,#394f6eda,#132542f0 75%); color:#f6faff; color-scheme:dark;
     --text:#f6faff; --text-secondary:#c1d4eb; --accent:#addaff; --border:#ffffff36;
-    border:1px solid #ffffff36; border-radius:24px; backdrop-filter:blur(26px) saturate(145%);
+    border:1px solid #ffffff36; border-radius:var(--pabu-radius-panel); backdrop-filter:blur(26px) saturate(145%);
     box-shadow:inset 0 1px 1px #ffffff38,0 18px 54px #020a2040;
 }
 #syncDialog .ui-dialog :is(h3,label,button,input) { color:#f6faff; }
@@ -24,7 +24,7 @@
 #syncDialog .ui-dialog .btn-primary { background:linear-gradient(#c9e7ff,#92caff); color:#10284a; }
 #syncDialog .sync-hint { color:#c1d4eb; }
 #syncDialog .sync-error { color:#ffccd3; }
-#syncDialog .sync-devices :is(summary,button) { min-height:44px; padding:10px 0; cursor:pointer; }
+#syncDialog .sync-devices :is(summary,button) { min-height:var(--pabu-target); padding:10px 0; cursor:pointer; }
 #syncDialog .sync-devices summary { color:#c9e7ff; }
 
 /* Shadow DOM 内的原生弹窗由宿主标记，外层窗口可叠加，最后一层退出再解锁。 */
@@ -33,24 +33,24 @@
 }
 
 /* 云端空间及设备操作沿用同一套文字与触控间距。 */
-#syncDialog .sync-dialog { box-sizing:border-box; font-size:15px; line-height:1.55; overflow-wrap:anywhere; }
+#syncDialog .sync-dialog { box-sizing:border-box; font-size:var(--pabu-text-label); line-height:1.55; overflow-wrap:anywhere; }
 #syncDialog #syncDialogTitle { font-size:19px; line-height:1.4; margin:0 40px 16px 0; }
 #syncDialog .sync-dialog-body { min-width:0; text-align:left; }
 #syncDialog .sync-dialog-body :is(p,code,label,input,button) { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 #syncDialog .sync-dialog-body :is(code,button) { white-space:normal; }
-#syncDialog .sync-dialog-body :is(.sync-note,.sync-hint,.sync-error) { font-size:14px; line-height:1.6; margin:6px 0 12px; }
-#syncDialog .sync-actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
-#syncDialog .sync-actions .btn { min-height:44px; height:auto; margin:0; font-size:14px; line-height:1.4; }
+#syncDialog .sync-dialog-body :is(.sync-note,.sync-hint,.sync-error) { font-size:var(--pabu-text-body); line-height:1.6; margin:6px 0 12px; }
+#syncDialog .sync-actions { display:flex; flex-wrap:wrap; gap:var(--pabu-space-2); margin:16px 0; }
+#syncDialog .sync-actions .btn { min-height:var(--pabu-target); height:auto; margin:0; font-size:var(--pabu-text-body); line-height:1.4; }
 #syncDialog .sync-devices { margin-top:16px; padding:4px 14px; background:#08172e52; border:1px solid #ffffff24; border-radius:16px; }
-#syncDialog .sync-devices summary { font-size:16px; font-weight:600; line-height:24px; }
-#syncDialog .sync-devices .sync-link { display:block; text-align:left; font-size:15px; line-height:1.5; font-weight:600; color:#ffced4; }
+#syncDialog .sync-devices summary { font-size:var(--pabu-text-input); font-weight:600; line-height:24px; }
+#syncDialog .sync-devices .sync-link { display:block; text-align:left; font-size:var(--pabu-text-label); line-height:1.5; font-weight:600; color:#ffced4; }
 #syncDialog .sync-devices .sync-note { color:#d2deef; margin-top:0; }
 #syncDialog .sync-devices .sync-danger-zone { padding-top:4px; border-top:1px solid #ffffff29; }
 #syncDialog .sync-devices br { display:none; }
 @media(max-width:420px){
- #syncDialog .ui-dialog.sync-dialog { padding:16px; width:calc(100vw - 24px); }
+ #syncDialog .ui-dialog.sync-dialog { padding:var(--pabu-space-4); width:calc(100vw - 24px); }
  #syncDialog .sync-actions .btn { flex:1 1 100%; }
- #syncDialog .sync-dialog-body input { font-size:16px; box-sizing:border-box; }
+ #syncDialog .sync-dialog-body input { font-size:var(--pabu-text-input); box-sizing:border-box; }
  #syncDialog .sync-devices { padding-inline:10px; }
 }
 

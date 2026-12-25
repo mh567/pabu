@@ -1,6 +1,6 @@
 ---
 name: Pabu
-description: 自托管导航工作区，提供经典浅深色与暗玻璃主题。
+description: 自托管导航工作区，提供经典浅深色、棱镜与液态玻璃主题。
 colors:
   classic-light-bg: "#efede8"
   classic-light-surface: "#faf8f4"
@@ -32,7 +32,7 @@ rounded:
   pill: "999px"
 typography:
   interface:
-    fontFamily: "'Sylph Inter Tight', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
   category-title:
     fontSize: "15px"
     fontWeight: 600
@@ -54,7 +54,47 @@ components:
 
 # 设计系统：Pabu
 
-## Overview
+## 页面开发基线
+
+两版首页、管理、收发与取件共用此基线。下文的材质和旧版交互细节适用于对应主题与入口，业务流程以 README 和当前实现为准。个人用户打开首页后首先要能搜索和辨认书签。收发用户需要看清取件码、文件与确认状态。管理员需要分清个人草稿、站点预览和发布操作，确认按钮不得挤出可视范围。
+
+| 参考 | Pabu 的取舍 |
+| --- | --- |
+| [Apple Layout](https://developer.apple.com/design/human-interface-guidelines/layout) | 依任务优先级排列内容，跨窗口保留相对位置，固定工具条避开安全区。网页随可用空间重排。 |
+| [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines) | 用 Grid 和 Flex 自然换行，按边缘或基线对齐，保证触控、键盘焦点和缩放可用。 |
+| [Interfaces Better Colors](https://interfaces.dev/skills/better-colors) | 分离色板与语义角色，分别核验明暗模式和透明层。新增色阶可用 OKLCH 调整明度和彩度，保留 sRGB 回退。 |
+
+### 共享变量
+
+运行时唯一入口是 [public/styles.css](public/styles.css) 顶部的 `--pabu-*`，下表省略前缀。数值是本项目 CSS 像素基线。变量从文档根继承至新版首页 Shadow DOM。原生页面、React 组件及 Tailwind 生成样式共用这些值，修改源文件后按 [开发流程](docs/development-workflow.md) 重新生成资源。
+
+| 角色 | 变量与默认值 | 使用规则 |
+| --- | --- | --- |
+| 字体 | font-ui 系统字体栈，font-prism 自托管拉丁字体 | 表单继承，中文优先苹方或微软雅黑。取件码使用等宽数字。 |
+| 字号 | text-small 12，text-body 14，text-label 15，text-input 16，text-title 18 | 注释与密集书签、正文、分类、触屏输入、弹窗标题依次使用。正文行高 1.45 至 1.6，标题 600。 |
+| 间距 | space-1 至 space-6 对应 4、8、12、16、20、24 | 图标与文字留 8，同组字段留 12，面板内留 16 至 24。组间留白大于组内，长列表不额外嵌套卡片。 |
+| 圆角 | radius-control 12，radius-panel 24，radius-pill 999 | 输入框和常规按钮同形，弹窗与收发面板同形。内层圆角不超过外层，胶囊限分段选择、搜索和开关。 |
+| 尺寸 | target 44，field 42，share-width 688 | 触屏目标至少 44 × 44，桌面密集操作命中区至少 24 × 24。桌面字段最小高度 42，触屏升至 44。独立新版收发页标题与面板共用宽度上限。 |
+
+### 网格与响应式布局
+
+- 搜索与分组围绕同一中轴，标题、列表和表单左边缘对齐，同行文字按基线，图标按视觉中心，光学校正限 1px。小屏两侧至少留 12px，宽屏限制内容宽度，多余空间平分到两侧。
+- 旧版普通桌面纯文字分组保持 8 列、42px 行高、8px 间隙，与屏外高度估算同步。新版默认图标网格宽屏 6 列，至 680px 收为 4 列，目录从 4 列至 650px 收为 2 列。单元用 minmax(0,1fr)，保留文字模式独立列数。
+- 600px 及以下或粗指针优先触控，560px 及以下收紧收发面板内边距到 16px。后台侧栏空间不足时转为页内导航。登录弹窗宽度上限取父容器的 100%，避免重复占用安全区和两侧留白。长文件名和错误允许换行，书签省略时保留完整可访问名称。弹层限制在动态视口内，内容区允许纵向滚动，底部留出安全区。
+- 经典和棱镜沿用下文色板及 --bg、--text、--accent、--focus。新版玻璃使用 glass-panel、glass-ink、glass-sub、glass-rim，后台使用独立浅色表面。普通文字对最终合成底色目标至少 4.5:1，大字和关键控件边界至少 3:1。分别在明暗壁纸检查，优先加深衬底。状态附文字或图标，保留 focus-visible、减少动态效果和强制颜色支持。
+
+### 渲染验收
+
+按 [测试规范](TESTING.md) 选级并记录结果，按 [业务矩阵](docs/test-matrix.md) 补测断点、异常状态和关键操作。下列页面检查适用于所有等级的页面变更。
+
+用项目 Skill [pabu-design](.agents/skills/pabu-design/SKILL.md)。修改共享变量需覆盖 /、/admin、/share.html、/v3/、/v3/admin/、/v3/share/ 和受影响的取件页。局部修改覆盖实际消费者。使用合成数据，不消费真实取件码。
+
+1. 在 320、390、768、1440px 宽度实际打开页面，检查画面和计算样式。涉及断点时补测临界值两侧，涉及弹层时补测矮屏、滚动和关闭后焦点。
+2. 检查页面横向滚动、容器内部裁切、操作区重叠、输入空间、长中文与 URL、触控尺寸、Tab 焦点及放大后的换行。对共享组件比较两版和不同主题。禁止用全局隐藏溢出掩盖问题。
+3. 直接修复并重新渲染，记录路由、视口、状态和未测范围。构建通过不能替代浏览器检查。
+
+## 经典与棱镜主题
+
 
 经典主题继续提供浅色与深色选择；`prism` 是固定深色风格，`theme` 仍控制经典主题的明暗偏好。棱镜主题将暗玻璃、方向反射与中性灰阶用于现有首页、导航管理界面和浮层，沿用现有布局与交互。
 
@@ -77,7 +117,7 @@ components:
 
 ## Typography
 
-Latin 字符使用自托管 Sylph Inter Tight Variable（字重 100 至 900）；字体文件是 Latin 子集，中文回落至 SF Pro Display、PingFang SC、Microsoft YaHei 和系统 sans-serif。
+棱镜主题的 Latin 字符使用自托管 Sylph Inter Tight Variable（字重 100 至 900）；字体文件是 Latin 子集，棱镜主题的中文沿用 font-ui 系统字体栈。
 
 ### Hierarchy
 - 分类标题：600，桌面 15px、手机 14px，行高 1.33，字距 `0`。分类标题是分组标签，字号与 12px 书签标题保持一个可辨的层级差（桌面 1.25 倍、手机约 1.17 倍），字重不跟着降，避免和书签抢层级。行高取 1.33 是为了让标题行盒仍约为 20px（15 × 1.33 ≈ 20），缩小字号时分类网格不会上下跳动。
@@ -96,7 +136,7 @@ Latin 字符使用自托管 Sylph Inter Tight Variable（字重 100 至 900）�
 
 ## Shapes
 
-分类卡片圆角为 32px，手机为 28px；胶囊控件为 999px；输入框为 12px。卡片边框为 1px 中性白灰细边。各部件保留自己的圆角和间距，不推导统一尺寸。
+分类卡片圆角为 32px，手机为 28px；胶囊控件为 999px；输入框为 12px。卡片边框为 1px 中性白灰细边。同角色复用共享变量，分类卡片和胶囊保留各自轮廓。
 
 ## Components
 
@@ -114,7 +154,7 @@ Latin 字符使用自托管 Sylph Inter Tight Variable（字重 100 至 900）�
 
 棱镜的强调色是近白色，因此**选中态一律是「白面 + 深色标记」**：底面用白，标记（旋钮、勾号）用深色。这与原生 checkbox 在棱镜下的实际画法一致（accent 填白、勾自动取对比色），也与背景、搜索框的浅色反光同一套语言。
 
-反过来做（白底压白标）会整个看不见——后台的模块开关与备忘待办的勾选框都踩过：轨道与底色取 `--accent` 的白，旋钮与勾也是白，两层一叠状态就消失了。经典主题的强调色是陶土色，白标记压在陶土底上看得清，因此只有棱镜需要单独定。
+白色轨道搭配深色标记，经典浅色主题的陶土色底可用白色标记。
 
 ### 搜索与按钮
 - 搜索框最小高度 62px，胶囊表面采用纵向反光渐变与 `blur(16px) saturate(150%)`。

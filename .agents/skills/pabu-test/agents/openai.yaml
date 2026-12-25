@@ -1,0 +1,6 @@
+interface:
+  display_name: "Pabu 测试与验收"
+  short_description: "按 Pabu 变更范围选择回归用例，执行必测项并记录修复与复测证据"
+  default_prompt: "使用 $pabu-test 对当前 Pabu 变更分级，执行适用检查并报告结果和未覆盖项。"
+policy:
+  allow_implicit_invocation: true

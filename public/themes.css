@@ -86,7 +86,7 @@
 }
 
 :root[data-theme-style="prism"] body {
-    font-family: 'Sylph Inter Tight','SF Pro Display','PingFang SC','Microsoft YaHei',sans-serif;
+    font-family: var(--pabu-font-prism);
     /* 静态大范围环境光随文档延伸，长页面下半部仍保留青灰层次。
        这里刻意**不用** background-attachment: fixed：Windows 上固定背景
        会在每次滚动时重绘，实测棱镜滚动一次的 PictureLayer::Update 由
@@ -146,7 +146,7 @@
 :root[data-theme-style="prism"] .category-header { margin-bottom: 12px; padding-bottom: 0; background: none; border: 0; }
 :root[data-theme-style="prism"] .category-title { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--text); text-transform: none; line-height: 1.33; }
 :root[data-theme-style="prism"] :is(.bookmark,.bookmark-text-only) {
-    border-radius: 12px;
+    border-radius: var(--pabu-radius-control);
     --bookmark-face: linear-gradient(175deg,#ffffff24 0%,#ffffff0b 45%,#00000009 100%),rgba(20,31,41,.16);
     --bookmark-hover-face: linear-gradient(175deg,#ffffff32 0%,#ffffff13 45%,#ffffff04 100%),rgba(20,31,41,.22);
     --bookmark-pressed-face: linear-gradient(180deg,#00000020,#ffffff04),rgba(31,41,49,.45);
@@ -161,22 +161,22 @@
     min-height: 62px;
     padding: 8px;
     border: 1px solid #ffffff14;
-    border-radius: 999px;
+    border-radius: var(--pabu-radius-pill);
     background: var(--prism-pill);
     box-shadow: var(--prism-pill-shadow);
     backdrop-filter: blur(10px) saturate(140%);
     -webkit-backdrop-filter: blur(10px) saturate(140%);
 }
 :root[data-theme-style="prism"] .search::before { display: none; }
-:root[data-theme-style="prism"] .home-theme-trigger { border-radius: 12px; border-color: #ffffff14; background: var(--prism-pill); box-shadow: var(--prism-pill-shadow); color: var(--text); width: 80px; justify-content: center; text-align: center; }
+:root[data-theme-style="prism"] .home-theme-trigger { border-radius: var(--pabu-radius-control); border-color: #ffffff14; background: var(--prism-pill); box-shadow: var(--prism-pill-shadow); color: var(--text); width: 80px; justify-content: center; text-align: center; }
 :root[data-theme-style="prism"] .home-theme-trigger:hover:not(:disabled),
 :root[data-theme-style="prism"] .home-theme-trigger[aria-expanded="true"] { border-color: #ffffff30; background: linear-gradient(175deg,#ffffff30,#ffffff0b),rgba(18,29,39,.24); }
 :root[data-theme-style="prism"] .home-theme-trigger:active:not(:disabled) { box-shadow: var(--press-shadow); }
-:root[data-theme-style="prism"] .home-theme-menu { border-radius: 12px; }
+:root[data-theme-style="prism"] .home-theme-menu { border-radius: var(--pabu-radius-control); }
 :root[data-theme-style="prism"] .home-theme-menu [role="option"] { border-radius: 8px; justify-content: center; text-align: center; }
 :root[data-theme-style="prism"] .home-theme-menu [role="option"]:is(:hover,.is-active) { background: rgba(255,255,255,.07); }
 :root[data-theme-style="prism"] .home-theme-menu [aria-selected="true"] { background: linear-gradient(175deg,#ffffff24,#ffffff08); box-shadow: inset 0 1px #ffffff30,0 3px 6px -4px #0006; font-weight: 600; }
-:root[data-theme-style="prism"] .local-select-button { border-radius: 12px; background: var(--prism-pill); box-shadow: var(--prism-pill-shadow); }
+:root[data-theme-style="prism"] .local-select-button { border-radius: var(--pabu-radius-control); background: var(--prism-pill); box-shadow: var(--prism-pill-shadow); }
 :root[data-theme-style="prism"] .local-select-button:hover:not(:disabled) { background: linear-gradient(175deg,#ffffff30,#ffffff0b),rgba(18,29,39,.24); }
 :root[data-theme-style="prism"] .local-select-button:active:not(:disabled) { box-shadow: var(--press-shadow); }
 
@@ -186,7 +186,7 @@
 :root[data-theme-style="prism"] .search-caption { margin: 14px 0 32px; font-size: 12px; }
 :root[data-theme-style="prism"] :is(.search-mode,.search-engine,.btn:not(.btn-danger),.special-line-iconbtn,.special-line-btn,.memo-card-manage) {
     border-color: #ffffff12;
-    border-radius: 999px;
+    border-radius: var(--pabu-radius-pill);
     background: var(--prism-pill);
     color: var(--text-secondary);
     box-shadow: var(--prism-pill-shadow);
@@ -195,7 +195,7 @@
 :root[data-theme-style="prism"] :is(.search-mode,.search-engine,.search-btn)::before { display: none; }
 :root[data-theme-style="prism"] :is(.search-mode,.search-engine,.btn:not(.btn-danger),.special-line-iconbtn,.special-line-btn,.memo-card-manage):hover:not(:disabled) { color: var(--text); border-color: #ffffff30; background: linear-gradient(180deg,#ffffff24,#ffffff09); transform: none; box-shadow: var(--prism-pill-shadow); }
 :root[data-theme-style="prism"] .search-engine {
-    border-radius: 12px;
+    border-radius: var(--pabu-radius-control);
     width: 80px;
     min-width: 80px;
     padding: 0 8px;
@@ -218,7 +218,7 @@
     box-shadow: var(--prism-pill-shadow);
 }
 :root[data-theme-style="prism"] .engine-dropdown {
-    border-radius: 12px;
+    border-radius: var(--pabu-radius-control);
     padding: 5px;
 }
 :root[data-theme-style="prism"] .engine-dropdown::before {
@@ -250,7 +250,7 @@
 :root[data-theme-style="prism"] :is(.search-btn,.search-btn:hover,.btn-primary,.btn-primary:hover:not(:disabled),.special-line-save,.special-line-save:hover,.special-line-btn--primary,.special-line-btn--primary:hover) {
     color: var(--text);
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--pabu-radius-pill);
     background: linear-gradient(165deg,#34434d,#242f38) padding-box,var(--prism-edge) border-box;
     box-shadow: inset 0 1px #ffffff26,0 3px 8px -3px #0009;
 }
@@ -260,12 +260,13 @@
 
 :root[data-theme-style="prism"] :is(.engine-dropdown,.fav-dropdown,.help-content,.toast,.paste-result,.special-line-channel-menu) { background: var(--glass-strong); border-color: var(--border); box-shadow: inset 0 1px #ffffff12,var(--shadow-lg); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); }
 :root[data-theme-style="prism"] :is(.modal-content,.fav-dialog,.ui-dialog,.module-panel,.container) { background: var(--prism-reflection),var(--glass-strong); border-color: #ffffff18; border-radius: 28px; box-shadow: var(--prism-slab-shadow); backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%); }
+:root.admin-page[data-theme-style="prism"] .ui-dialog:has(input[type=password]) { border-radius: var(--pabu-radius-panel); }
 :root[data-theme-style="prism"] :is(.modal-backdrop,.help-overlay,.ui-dialog-overlay,.fav-dialog-overlay,.module-overlay) { background: #02030580; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 :root[data-theme-style="prism"] .modal-header { background: none; border-bottom: 1px solid var(--border); padding: 20px 26px; }
 :root[data-theme-style="prism"] .modal-header h2 { font-size: 23px; font-weight: 600; letter-spacing: -.025em; }
 :root[data-theme-style="prism"] .modal-body { padding: 24px 26px 30px; }
 :root[data-theme-style="prism"] .admin-tabs { padding: 4px; gap: 6px; border: 0; background: transparent; }
-:root[data-theme-style="prism"] .admin-tab { border-radius: 999px; font-size: 14px; color: var(--text-secondary); }
+:root[data-theme-style="prism"] .admin-tab { border-radius: var(--pabu-radius-pill); font-size: 14px; color: var(--text-secondary); }
 :root[data-theme-style="prism"] .admin-tab[aria-selected="true"] { background: var(--prism-pill); color: var(--text); box-shadow: var(--prism-pill-shadow); }
 :root[data-theme-style="prism"] .setting-row { padding-top: 14px; padding-bottom: 14px; }
 :root[data-theme-style="prism"] .setting-row label { font-size: 14px; }
@@ -282,12 +283,12 @@
 :root[data-theme-style="prism"] .memo-todo-check:checked { border-color: #ffffff; background: linear-gradient(180deg, #ffffff, var(--accent)); }
 :root[data-theme-style="prism"] .memo-todo-check-wrap::after { background: #1b232b; }
 :root[data-theme-style="prism"] :is(.modal,.fav-dialog,.ui-dialog) :is(input,textarea,select):focus { border-color: var(--focus); box-shadow: none; outline: 2px solid var(--focus); outline-offset: 2px; }
-:root[data-theme-style="prism"] :is(.modal,.fav-dialog,.ui-dialog) :is(input,textarea,select) { border-radius: 12px; }
+:root[data-theme-style="prism"] :is(.modal,.fav-dialog,.ui-dialog) :is(input,textarea,select) { border-radius: var(--pabu-radius-control); }
 :root[data-theme-style="prism"] :is(.memo-card,.memo-tabs)::before { display: none; }
 :root[data-theme-style="prism"] .module-widget { padding: 18px; }
 :root[data-theme-style="prism"] :is(.module-widget-title,.module-card-title,.special-line-title-text) { font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
 :root[data-theme-style="prism"] :is(.memo-tab[aria-selected="true"],.memo-panel-close) { background: var(--prism-pill); box-shadow: var(--prism-pill-shadow); }
-:root[data-theme-style="prism"] :is(.memo-tabs,.memo-tab) { border-radius: 999px; }
+:root[data-theme-style="prism"] :is(.memo-tabs,.memo-tab) { border-radius: var(--pabu-radius-pill); }
 :root[data-theme-style="prism"] .memo-row:hover { box-shadow: none; }
 :root[data-theme-style="prism"] .memo-card .module-widget-head { background: none; border-bottom: 1px solid var(--border); }
 :root[data-theme-style="prism"] :is(.local-settings-error,.local-navigation-feedback [data-state="error"]) { color: var(--admin-error); }
@@ -404,7 +405,7 @@
             radial-gradient(ellipse 44vw 53vh at 100% 34vh, #ffd4be, transparent 92%),
             radial-gradient(ellipse 66vw 82vh at 3% -10vh, #83dcf7, transparent 93%),
             linear-gradient(152deg,#bcdcff, #e8f6ff 38%, #d4eff7 65%, #adc6ff) var(--bg);
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+        font-family: var(--pabu-font-ui);
     }
     & :is(button,input,textarea,select) { font-family: inherit; }
     & .app { max-width: 1112px; padding: clamp(20px,4vh,48px) clamp(18px,5vw,56px) 64px; }
@@ -521,7 +522,7 @@
         border: 0; border-top: var(--line); border-radius: 0; background: transparent; box-shadow: none;
     }
     & .help-section { padding-top: 14px; }
-    & .admin-select .local-select-menu { border-radius: 12px; }
+    & .admin-select .local-select-menu { border-radius: var(--pabu-radius-control); }
     & .local-select-menu [aria-selected="true"] { background: var(--bg-hover); color: var(--accent-hover); }
     &.admin-page .modal-content, & .container {
         background: transparent; border: none; border-radius: 0; box-shadow: none;

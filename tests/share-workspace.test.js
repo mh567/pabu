@@ -89,7 +89,7 @@ function gate(){
 }
 function page(markup,fetch,path='/f/lake-317',click=()=>{},shareCode=ShareCode){
     const nodes={},events={},window={addEventListener:(k,v)=>events[k]=v};
-    const get=k=>nodes[k]??={hidden:true,style:{},dataset:{},value:'2468',focus(){},
+    const get=k=>nodes[k]??={hidden:true,style:{},dataset:{},value:'2468',focus(){window.focused=this;},
         replaceChildren(child){this.textContent=child.textContent;},addEventListener(k,v){this['on'+k]=v;}};
     const document={querySelector:get,getElementById:k=>get('#'+k),createElement:()=>({click,remove(){}}),
         body:{appendChild(){}}};
@@ -212,6 +212,7 @@ test('B07 文件不存在与过期分别给出稳定反馈，限流保持原提�
         const p=page(read('file.html'),()=>Response.json(data,{status}));
         await tick();
         assert.match(p.get('#errorText').textContent,pattern);
+        assert.equal(p.window.focused,p.get('[data-receipt-home]'));
     }
 });
 test('PAB36 新分享链接直接指向文件页，过期后仍能查看失效提示',async()=>{
@@ -281,7 +282,7 @@ function standaloneShare(extra={}){
         querySelector:s=>s==='.container'?null:node(s),documentElement:node('html'),
         createElement:tag=>tag==='header'?node('header'):({set innerHTML(value){document.template=value;},content:{firstChild:{...node('template'),style:{}}}})};
     const ctx={window,document,ShareCode,location:{origin},URL,...extra};
-    vm.runInNewContext(read('app.js'),ctx);
+    vm.runInNewContext(read('app.js'),ctx,{filename:require.resolve('../public/app.js')});
     return {ctx,window,app:window.app,document,node,tabs,events};
 }
 
@@ -300,13 +301,28 @@ test('独立收发实际启动，切换页签复用同一嵌入页，嵌入模�
     let closed=0;
     frame.isConnected=true;
     frame.closest=selector=>selector==='.share-desk'?{parentElement:{querySelector:key=>key==='[data-close]'?{click(){closed++;}}:null}}:null;
-    const child={frameElement:frame};
+    const child={frameElement:frame,addEventListener(k,fn){this[k]=fn;}};
+    frame.contentWindow=child;
+    frame.parentElement=node('[data-output]');
+    frame.parentElement.matches=s=>s==='[data-output]';
     vm.runInNewContext(read('app.js'),{...ctx,window:child,ResizeObserver:class{
         constructor(fn){resize=fn;} observe(){} disconnect(){}
-    }});
+    }},{filename:require.resolve('../public/app.js')});
     assert.equal(child.app,undefined);
     node('[data-receipt-home]').onclick();
     assert.equal(closed,1);
+    let prevented=0;
+    const escape={key:'Escape',preventDefault(){prevented++;}};
+    child.keydown({...escape,isComposing:true});
+    child.keydown({...escape,defaultPrevented:true});
+    child.keydown({...escape,key:'Tab'});
+    assert.equal(closed,1);
+    child.keydown(escape);
+    assert.equal(closed,2);
+    frame.isConnected=false;
+    child.keydown(escape);
+    assert.equal(prevented,1);
+    assert.equal(closed,2);
     assert.equal(typeof resize,'function');
     resize([{contentRect:{height:205}}]);
     assert.ok(parseInt(frame.style.height)>=205);
@@ -976,4 +992,49 @@ test('文本和文件直达仅从同源新版首页、收发页返回新版', as
             assert.equal(close,true);
         }
     }
+});
+
+test('文件 PIN 错误解除 inert 后交还焦点，再次验证可进入下载',async()=>{
+    let tries=0;
+    const p=page(read('file.html'),path=>{
+        if(path.endsWith('/meta'))return Response.json({exists:true,hasPin:true});
+        if(++tries===1)return Response.json({code:'pin_required',error:'请重试'},{status:403});
+        return Response.json({name:'sample',size:2});
+    });
+    await tick();
+    const input=p.get('#pinInput');
+    input.focus=()=>{if(!p.get('#pinForm').inert)p.window.focused=input;};
+    p.window.focused=null;
+    await p.submit();
+    assert.equal(p.get('#pinError').hidden,false);
+    assert.equal(p.window.focused,input);
+    await p.submit();
+    assert.equal(p.get('#pinError').hidden,true);
+    assert.equal(p.window.focused,p.get('#downloadBtn'));
+    assert.equal(tries,2);
+});
+
+test('取件忙碌时重复关闭只确认一次，取消后原副本与焦点保留',async()=>{
+    const {app,document,node}=standaloneShare();
+    const answer=gate();
+    let asks=0,restored=0;
+    const target={isConnected:true,getClientRects:()=>[{}],focus(){restored++;}};
+    const state={busy:true};
+    const frame={contentWindow:{document:{activeElement:target},receiptState:state}};
+    document.activeElement=node('[data-output]').firstChild=frame;
+    node('textarea').value='';
+    app.confirmAction=()=>{asks++;return answer.promise;};
+    const first=app.clearShareReceipt(true);
+    await app.clearShareReceipt(true);
+    assert.equal(asks,1);
+    answer.resolve(false);
+    await first;
+    assert.equal(restored,1);
+    assert.equal(node('[data-output]').firstChild,frame);
+    state.retained=true;
+    state.busy=false;
+    await app.clearShareReceipt(false);
+    assert.equal(asks,2);
+    assert.equal(restored,2);
+    assert.equal(node('[data-output]').firstChild,frame);
 });

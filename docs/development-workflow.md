@@ -8,13 +8,19 @@
 - 变更部署方式时同步更新 `pabu.sh`、`DEPLOYMENT.md` 和 README 部署章节，并对管理脚本执行 `bash -n` 检查。
 - 发布前必须同步 `package.json`、`package-lock.json`（含根 packages 条目）、`version.json` 和 `CHANGELOG.json` 首条版本，Git tag 使用相同版本。`tests/release-version.test.js` 覆盖一致性、真实版本接口和连续两次更新的识别行为。
 
+## 测试与验收
+
+1. 开发前按 [测试规范](../TESTING.md) 和 [pabu-test](../.agents/skills/pabu-test/SKILL.md) 选择等级。按 [业务矩阵](test-matrix.md) 列出入口和用例。页面改动同时执行 [设计规范](../DESIGN.md)。
+2. 先完成下方适用的构建及清单更新，再运行专项和本页开头的必测项。可用 `node scripts/test-matrix.cjs` 生成本轮空表，按需指定编号。独立浏览器和回退演练沿用本页的授权与隔离要求。
+3. 修复后复跑原用例、受影响的关联项及共同基线。交付时按测试规范记录本轮实测、未覆盖项和证据，区分自动化、HTTP、浏览器模拟与真机结果。
+
 ## 个人存储与静态入口
 
 - 修改 public/index.html、navigation-schema.js、share-code.js、local-navigation.js、app.js、styles.css、admin.css 或 themes.css 后，执行 `node scripts/storage-shell.cjs` 更新首页标记和 public/sw.js 的完整性清单。该命令使用已有 esbuild，生成 public/core 下的 navigation-schema.js、share-code.js、local-navigation.js 和 app.js，连同首页内载荷一起逐项核验。发布白名单应包含四个新文件，原 public 根目录脚本仍保留。脚本同时从 public/admin.css 中的 `/* home */` 至 `/* /home */` 区段生成 public/home-controls.css，媒体条件写在起始标记的 home 后。共享控件修改源区段并核对生成文件，避免手改产物。首页样式失败回退由同一流程生成，各包同时读取 public/themes.css 中 `/* home controls */` 后的控件规则和 public/styles.css 中 `/* home touch */` 后的触屏规则。两段均延伸至文件末尾，其他样式应放在标记前。保持响应字节与构建产物一致，避免代理改写。开发清单版本由脚本的 development 指定。切换发布时另取新代号，并核对对应版本测试。禁止用同一缓存代号覆盖已发布的不同版本。
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
 
-v0.10.6 发布缓存为 248，恢复演练预留 249。此前首页开发缓存为 242，恢复演练预留 243。此前开发缓存 236、230 和 224，分别预留 237、231 和 225。226 至 228、232 至 234、238 至 240、244 至 246、250 至 252 用于合成切换测试。
+v0.10.7 候选缓存为 254，恢复演练预留 255，256 至 258 用于合成切换测试。v0.10.6 发布缓存为 248，恢复演练预留 249。此前首页开发缓存为 242，恢复演练预留 243。此前开发缓存 236、230 和 224，分别预留 237、231 和 225。226 至 228、232 至 234、238 至 240、244 至 246、250 至 252 用于合成切换测试。
 
 首页混版验收在下述授权隔离环境中运行 `node --test tests/browser/v3-upgrade.cjs`。需能读取本地 17fc1fa 的 Git 对象。从候选归档运行时将 PABU_GIT_ROOT 指向包含该对象的项目工作树，将 PABU_EVIDENCE 指向本次专用的空截图目录。测试核对实际入口、执行核心与首页模块摘要，延迟交付已取回的回环响应以验证真实超时。混版故障要分别注入首帧和挂载后的更新，核对实际可见书签及网格写入次数，另测隐藏、编辑、宿主替换和主动清理。
 
@@ -26,9 +32,9 @@ v0.10.6 发布缓存为 248，恢复演练预留 249。此前首页开发缓存�
 
 ```sh
 mkdir tmp/pabu-shell
-node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 248
-node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 248
-node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 249
+node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 254
+node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 254
+node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 255
 ```
 
 脚本在父目录创建 .pabu-v 开头的独占登记文件，已登记或构建中断的代号均需更换。跨构建机或跨目录仍需核对实际发布台账。归档每套目录外的 SHA-256 文件清单，逐项校验并确认兼容包与正常包的 app.js 和 local-navigation.js 一致。仅打包公开静态目录。保留历史只读包与本地数据库，禁止恢复旧写入器或强制刷新已有页面。演练覆盖离线中断、两级回退及恢复。真实工作线程切换和旧标签写入仍需授权隔离页验证。
