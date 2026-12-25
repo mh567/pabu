@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v142');
+            assert.equal((await res.json()).cache,'pabu-v144');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -812,4 +812,72 @@ test('V3 分类只补足遮挡距离，长列表保持原位，短列表限制�
     assert.equal(railPosition(before,{...area,maxY:600},current).y,600);
     assert.equal(railPosition(before,{...area,maxY:0},current).y,320);
     assert.equal(railPosition({...before,top:56,y:264},{...area,origin:300,maxY:0},current).y,244);
+});
+
+const homeSource=fs.readFileSync('src/v3/home.tsx','utf8');
+function homeFunction(start,end,context){
+    const source=homeSource.slice(homeSource.indexOf('function '+start+'('),homeSource.indexOf(end,homeSource.indexOf('function '+start+'(')));
+    return vm.runInNewContext('('+source.trim()+')',context);
+}
+
+test('同批连续按分类时受控组件按已提交值去重，末次选择和坐标都生效',()=>{
+    const pendingRail={},positions=[];
+    let committed='A',queued='A';
+    function commit(){
+        committed=queued;
+        if(pendingRail.current)positions.push(pendingRail.current.y);
+        pendingRail.current=null;
+    }
+    const change=homeFunction('switchGroup','function pickEngine',{
+        active:committed,match:'',panel:'',pendingRail,keyPosition:{current:null},
+        railSnapshot:()=>({y:320}),filter:value=>queued=value,show(){},
+        flushSync:fn=>{fn();commit();}
+    });
+    for(const id of ['B','A','B','C','A']){
+        if(id!==committed)change(id);
+    }
+    commit();
+    assert.equal(committed,'A');
+    assert.deepEqual(positions,[320,320,320,320,320]);
+});
+
+test('编辑态短分类保留吸顶高度，回顶或低高度撤销',()=>{
+    const run=homeSource.match(/const sticky=getComputedStyle\(rail\).position==='sticky'[\s\S]*?(?=const y=rail)/)[0];
+    for(const [scrollY,position,removed] of [[88,'sticky',false],[0,'sticky',true],[88,'relative',true]]){
+        let cleared=false;
+        const rail={closest:()=>({style:{removeProperty(){cleared=true;}}})};
+        vm.runInNewContext(run,{window:{scrollY},editing:true,rail,getComputedStyle:()=>({position})});
+        assert.equal(cleared,removed);
+    }
+    assert.match(read('v3/surfaces.css'),/@media\(max-height:400px\)\{\s*\.screen \.rail,\.screen \.edit\{position:relative/);
+});
+
+test('搜索回车分享并确认清除后聚焦重挂载的输入框',async()=>{
+    const {app}=home();
+    let focused=false;
+    const editor={value:''},old={value:'>文本',isConnected:false,focus(){}};
+    const input={current:{querySelector:()=>old}};
+    app.openShareWorkspace=()=>{
+        app.shareFocus=old;
+        app.workspace={remove(){},querySelector:s=>s==='textarea'?editor:{reset(){}}};
+    };
+    app.confirmAction=async()=>true;
+    const open=homeFunction('openShare','function action',{input,app,hint:'text',clear(){
+        input.current={querySelector:()=>({isConnected:true,focus:opts=>focused=opts.preventScroll})};
+    }});
+    open('text');
+    assert.equal(editor.value,'文本');
+    await app.clearShareReceipt(true);
+    assert.equal(focused,true);
+});
+
+test('删除引擎取消时可定位原按钮，放弃修改后仍用提示前的位置',()=>{
+    const button=homeSource.match(/<button [^\n]*?删除引擎<\/button>/)[0];
+    assert.ok(button.includes('data-return-key="delete-engine"'));
+    const returns={current:new Map()},element={dataset:{returnKey:'delete-engine'}};
+    const show=homeFunction('show','const [group',{panel:'编辑引擎',root:{activeElement:{dataset:{}}},
+        returns,modal:{current:{scrollTop:0}},setPanel(){}});
+    show('删除引擎',{element,top:89});
+    assert.equal(returns.current.get('编辑引擎').top,89);
+    assert.equal(returns.current.get('编辑引擎').trigger,'delete-engine');
 });

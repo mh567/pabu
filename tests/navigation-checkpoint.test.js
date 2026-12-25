@@ -5857,3 +5857,29 @@ test('PAB14换代 停止广播 '+phase+outcome+timing,{timeout:10000},async t=>{
     assert.equal(writes.length,0);
     assert.ok(require('node:util').isDeepStrictEqual(await db.readSync(),stopped));
 });
+
+test('同步弹窗双向循环焦点，嵌套弹窗独立处理，关闭后恢复入口',async()=>{
+    const {app,document}=await conflictFixture();
+    delete app.renderSyncDialog;
+    const {button,overlay,other}=focusDialog(document);
+    const close=overlay.querySelector('#syncClose');
+    button.focus();
+    await app.openSyncDialog();
+    const last=document.activeElement;
+    assert.notEqual(last,close);
+    // 设备管理收起时，summary 是最后一个可聚焦节点。
+    overlay.querySelectorAll=selector=>[close,...(selector.includes('summary')?[last]:[]),
+        {disabled:true},{hidden:true},{getClientRects:()=>[]}];
+    close.getClientRects=last.getClientRects=()=>[{}];
+    const tab=(target,shiftKey)=>overlay.events.keydown({target,key:'Tab',shiftKey,preventDefault(){},stopPropagation(){}});
+    tab(last,false);
+    assert.equal(document.activeElement.id,'syncClose');
+    tab(close,true);
+    assert.equal(document.activeElement.id,last.id);
+    other.focus();
+    tab(other,false);
+    assert.equal(document.activeElement.id,'other');
+    close.focus();
+    await app.closeSyncDialog();
+    assert.equal(document.activeElement.id,'syncBtn');
+});

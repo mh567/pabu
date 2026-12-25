@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=142'));
+        assert.ok(assets.includes('core/app.js?v=144'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4397,4 +4397,29 @@ test('V3 后台重复选择保留位置，分区返回恢复内外滚动，身�
     assert.equal(body.scrollTop,0);
     app.selectAdminTab('site');
     assert.equal(panels.scrollTop,0);
+});
+
+test('新版方向键及概览链接聚焦标签时保持分区滚动位置',()=>{
+    let scroll=0,keydown,focused;
+    const tabs=['site','settings'].map((panel,i)=>({
+        dataset:{panel},addEventListener(){},getAttribute:()=>String(i===0),
+        focus(opts){focused=panel;if(!opts?.preventScroll)scroll=0;}
+    }));
+    const {app,nodes,ctx}=fixture(undefined,tabs);
+    ctx.window.matchMedia=query=>({matches:query==='(max-width: 899px)'});
+    nodes.set('.admin-tabs',{addEventListener:(_,fn)=>keydown=fn});
+    nodes.set('.admin-tab[aria-selected="true"]',tabs[1]);
+    app.v3=true;
+    app.selectAdminTab=()=>{scroll=320;};
+    app.bindAdminTabs();
+    keydown({key:'ArrowRight',preventDefault(){}});
+    assert.equal(focused,'settings');
+    assert.equal(scroll,320);
+    assert.match(read('v3/admin.css'),/\.pa-rail:focus-within \{ position:sticky; top:0/);
+    const handler=read('admin.js').match(/#overviewLinks'\).onclick = (event => \{[\s\S]*?\n +\});/)[1];
+    vm.runInNewContext('('+handler+')({target:{dataset:{overviewPanel:"settings"}}})',Object.assign(app,{$:s=>nodes.get(s)}));
+    assert.equal(scroll,320);
+    ctx.window.matchMedia=()=>({matches:false});
+    keydown({key:'ArrowRight',preventDefault(){}});
+    assert.equal(scroll,0,'桌面标签栏仍可跟随焦点独立滚动');
 });

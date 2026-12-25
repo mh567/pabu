@@ -2315,6 +2315,16 @@
                 }
             });
             overlay.addEventListener('keydown', event => {
+                if (event.key === 'Tab' && overlay.contains(document.activeElement)) {
+                    const controls = [...overlay.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')]
+                        .filter(el => !el.disabled && !el.hidden && el.tabIndex !== -1 && el.getClientRects().length);
+                    const first = controls[0], last = controls.at(-1);
+                    if (first && document.activeElement === (event.shiftKey ? first : last)) {
+                        event.preventDefault();
+                        (event.shiftKey ? last : first).focus();
+                    }
+                    return;
+                }
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     event.stopPropagation();
@@ -2329,7 +2339,8 @@
             });
             this.renderSyncDialog();
             const first = overlay.querySelector('#syncDialogBody input, #syncDialogBody button');
-            if (first) first.focus();
+            const target = first && !first.disabled ? first : overlay.querySelector('#syncClose');
+            target?.focus({ preventScroll: true });
         }
 
         async closeSyncDialog({ localOnly = false } = {}) {
@@ -6809,7 +6820,9 @@
             this.pickupAttempt = null;
             this.workspace = null;
             $('#app').inert = false;
-            this.shareFocus?.focus({ preventScroll: true });
+            const trigger = typeof this.shareFocus === 'function' ? this.shareFocus() : this.shareFocus;
+            this.shareFocus = null;
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         }
 
         get resolvingPickup() {

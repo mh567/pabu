@@ -1,5 +1,6 @@
 import {useState,useRef,useEffect,useLayoutEffect,useMemo} from 'react'
 import {railPosition} from './rail.mjs'
+import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 const glyph={
 search:'M17 17l5 5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
@@ -60,10 +61,10 @@ function Logo({app, site}) {
 function Home({app,root,revision,onReady}) {
     const [panel,setPanel] = useState('')
     const returns=useRef(new Map())
-    function show(next){
+    function show(next,source){
         if(panel&&next&&panel!==next){
-            const trigger=root.activeElement?.dataset.returnKey
-            if(trigger)returns.current.set(panel,{trigger,top:modal.current.scrollTop})
+            const trigger=(source?.element||root.activeElement)?.dataset.returnKey
+            if(trigger)returns.current.set(panel,{trigger,top:source?.top??modal.current.scrollTop})
         }
         if(!next)returns.current.clear()
         setPanel(next)
@@ -133,7 +134,11 @@ function Home({app,root,revision,onReady}) {
             if (editor.value) return
             editor.value=raw.slice(1)
         }
-        if(path===hint) clear()
+        if(path===hint){
+            // 清空会重建搜索框，关闭时再从当前容器取节点。
+            app.shareFocus=()=>input.current?.querySelector('input')
+            clear()
+        }
     }
     function action(item,layer) {
         if(hint) return openShare(hint)
@@ -154,11 +159,15 @@ function Home({app,root,revision,onReady}) {
         return {top:rail.getBoundingClientRect().top,y:window.scrollY,left:rail.querySelector('.category').scrollLeft}
     }
     function switchGroup(id) {
-        if(id===active&&!match&&!panel)return
         pendingRail.current={...(keyPosition.current||railSnapshot()),focus:panel==='查找分类'}
-        if(match) clear()
-        filter(id)
-        show('')
+        // 受控标签会忽略与已提交值相同的请求，下一次按键前同步选中值和位置。
+        flushSync(()=>{
+            if(match) clear()
+            filter(id)
+            show('')
+        })
+        // 重复选择可能没有产生布局提交，不让旧坐标影响下一次渲染。
+        pendingRail.current=null
     }
     function pickEngine(id) {
         const option=[...byId('engineDropdown').querySelectorAll('.engine-option')].find(x=>x.dataset.id===id)
@@ -304,6 +313,10 @@ function Home({app,root,revision,onReady}) {
         else d.close()
     },[panel])
     useLayoutEffect(()=>{
+        // 编辑模式会隐藏搜索区，不能沿用另一种布局的吸顶距离。
+        root.querySelector('.screen').style.removeProperty('min-height')
+    },[root,editing])
+    useLayoutEffect(()=>{
         const before=pendingRail.current
         if(!before)return
         pendingRail.current=null
@@ -350,7 +363,7 @@ function Home({app,root,revision,onReady}) {
             if(frame)cancelAnimationFrame(frame)
             frame=0
             const sticky=getComputedStyle(rail).position==='sticky'
-            if(window.scrollY===0||editing||!sticky)rail.closest('.screen').style.removeProperty('min-height')
+            if(window.scrollY===0||!sticky)rail.closest('.screen').style.removeProperty('min-height')
             const y=rail.getBoundingClientRect().top
             const pinned=sticky && y<=0
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
@@ -564,9 +577,9 @@ function Home({app,root,revision,onReady}) {
             <p>已应用到草稿的修改会保留。</p>
             <button data-continue className="primary" onClick={()=>setLeaveTarget(null)}>继续编辑</button>
             <button className="danger" onClick={()=>{
+                show(leaveTarget,previousFocus.current)
                 previousFocus.current=null
                 setLeaveTarget(null)
-                show(leaveTarget)
             }}>放弃输入</button>
         </div>}
         <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button onClick={()=>leaveForm()} aria-label="关闭"><Icon id="close"/></button></div>
@@ -660,7 +673,7 @@ function Home({app,root,revision,onReady}) {
             {issue&&<p role="alert">{issue}</p>}
             <button type="submit" className="primary">应用到草稿</button>
             <div className="actions"><button type="button" onClick={()=>leaveForm('管理引擎')}>返回</button>
-                {selected&&<button type="button" className="danger" disabled={engineId===config.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
+                {selected&&<button type="button" className="danger" data-return-key="delete-engine" disabled={engineId===config.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
         </form>}
         {panel==='删除引擎'&&editing&&selected&&<div className="stack">
             <p>从草稿中移除「{selected.name}」？</p>

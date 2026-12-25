@@ -402,6 +402,12 @@
                 }
             }
 
+            focusAdminTab(tab) {
+                // 窄屏标签与分区共享外层滚动，桌面侧栏则要跟随焦点独立滚动。
+                const preventScroll = this.v3 && root.matchMedia('(max-width: 899px)').matches;
+                tab?.focus({ preventScroll });
+            }
+
             bindAdminTabs() {
                 const tabs = $$('.admin-tab');
                 if (!tabs.length) return;
@@ -421,7 +427,7 @@
                     if (next === null) return;
                     event.preventDefault();
                     select(tabs[next]);
-                    tabs[next].focus();
+                    this.focusAdminTab(tabs[next]);
                 });
             }
 
@@ -920,7 +926,7 @@
                     const panel = event.target.dataset.overviewPanel;
                     if (!panel) return;
                     this.selectAdminTab(panel);
-                    $('.admin-tab[aria-selected="true"]')?.focus();
+                    this.focusAdminTab($('.admin-tab[aria-selected="true"]'));
                 };
                 $('#refreshOverview').onclick = () => this.renderAdminOverview();
                 this.syncInvitesRendered = false;
