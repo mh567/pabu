@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '132';
+const development = '136';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
@@ -16,6 +16,9 @@ function pin(root, version) {
     const file = name => path.join(root, name);
     const hash = bytes => 'sha384-' + createHash('sha384').update(bytes).digest('base64');
     let html = fs.readFileSync(file('index.html'), 'utf8');
+    const { version: release } = require('../version.json');
+    if (!/^\d+\.\d+\.\d+$/.test(release)) throw Error('发布版本号无效');
+    html = html.replace(/<meta name="pabu-version" content="[^"]*">/, `<meta name="pabu-version" content="${release}">`);
     const worker = fs.readFileSync(file('sw.js'), 'utf8');
     const shell = {}, sources = [], batch = [];
     fs.mkdirSync(file('core'), { recursive: true });

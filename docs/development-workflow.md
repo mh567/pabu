@@ -14,7 +14,7 @@
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
 
-新版首页组件变更后执行 `node scripts/build-v3.mjs`，原型样式和壁纸位于 `public/v3`。v0.10.0 发布缓存代号为 132，回退与恢复演练使用 132-safe、132-compat 和 133。开发验收缓存 130 和恢复演练代号 131 已使用。
+新版首页组件变更后执行 `node scripts/build-v3.mjs`，原型样式和壁纸位于 `public/v3`。更新 version.json 后执行 `node scripts/storage-shell.cjs` 同步首页版本。v0.10.1 发布缓存代号为 136，开发缓存 134 和演练代号 135 已使用。v0.10.0 发布缓存代号为 132，回退与恢复演练使用 132-safe、132-compat 和 133。开发验收缓存 130 和恢复演练代号 131 已使用。
 
 ### B09 回退演练
 

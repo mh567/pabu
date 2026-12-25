@@ -23,6 +23,8 @@ function setting(key, fallback) {
 }
 
 // 图标请求、私网判定、失败回退和缓存仍由现有加载器负责。
+const release=document.querySelector('meta[name="pabu-version"]')?.content
+
 function Logo({app, site}) {
     const host = useRef(null)
     useEffect(() => {
@@ -52,7 +54,7 @@ function Logo({app, site}) {
     return <span ref={host} className="logo bookmark"/>
 }
 
-function Home({app,root,revision}) {
+function Home({app,root,revision,onReady}) {
     const [panel,show] = useState('')
     const [group,filter] = useState(null)
     const [fold,collapse] = useState([])
@@ -325,9 +327,9 @@ function Home({app,root,revision}) {
     const rows=[
         ['外观与布局','壁纸、时钟、书签图标'],
         ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
-        ['多端同步','设备、同步状态、冲突处理'],['使用说明','搜索、导航与分享']
+        ['多端同步','设备、同步状态、冲突处理'],['使用说明',release ? 'Pabu v'+release+' · V3 界面' : '搜索、导航与分享']
     ]
-    return <div className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
+    return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
         style={{backgroundImage:'linear-gradient(180deg,rgba(6,14,37,.42),rgba(8,13,38,.24) 25%,rgba(5,12,31,.56) 53%,rgba(4,11,24,.69)), url(/v3/'+(prefs.night?'night':'lake')+'.jpg)'}}>
  <header><div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
         {editing?<span>编辑导航 · {data.sites.length} 个书签</span>:<nav>
@@ -390,7 +392,7 @@ function Home({app,root,revision}) {
         <button aria-label="后移" disabled={pos<0||pos===config.categories[cat]?.bookmarks.length-1} onClick={()=>move(1)}><Icon id="right"/></button>
         <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
         <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={save}>保存</GlassButton>
-    </div>:<footer><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button></footer>}
+    </div>:<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
     <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={()=>show('')} onClick={e=>{if(e.target===modal.current) show('')}}>
         <article><div className="title"><h2>{panel}</h2><button onClick={()=>show('')} aria-label="关闭"><Icon id="close"/></button></div>
         {editing&&(panel==='添加书签'||(panel==='修改书签'&&pos>=0))&&<form key={panel} className="stack" onSubmit={e=>{
@@ -583,13 +585,13 @@ function Home({app,root,revision}) {
     </div>
 }
 
-export async function mount(app) {
+export async function mount(app, signal) {
     const host=document.createElement('div')
     host.id='v3Home'
     host.className='dark'
     const root=host.attachShadow({mode:'open'})
     const styles=await Promise.all(['ui','surfaces'].map(async name=>{
-        const response=await fetch('/v3/'+name+'.css')
+        const response=await fetch('/v3/'+name+'.css',{signal})
         if(!response.ok)throw Error('样式读取失败')
         return (await response.text()).replaceAll(':root',':host')
     }))
@@ -599,22 +601,32 @@ export async function mount(app) {
     style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
     const node=document.createElement('div')
     root.append(node)
+    signal.throwIfAborted()
     byId('app').prepend(host)
     let revision=0
     const observer=new MutationObserver(refresh)
+    let ready
+    const firstRender=new Promise(resolve=>{ready=resolve})
+    const onReady=element=>{if(element)ready()}
     const ui=createRoot(node,{onUncaughtError(){
+        ready()
         observer.disconnect()
         host.remove()
         app.showToast('新版组件加载失败，已保留基础入口','error')
     }})
+    signal.addEventListener('abort',()=>{
+        observer.disconnect()
+        host.remove()
+        ui.unmount()
+    },{once:true})
     function refresh(){
-
         host.inert=byId('grid').inert
-        ui.render(<Home app={app} root={root} revision={++revision}/>)
+        ui.render(<Home app={app} root={root} revision={++revision} onReady={onReady}/>)
     }
     observer.observe(byId('grid'),{childList:true,attributes:true,attributeFilter:['class','inert']})
     observer.observe(byId('localSettingsError'),{attributes:true,attributeFilter:['hidden']})
     observer.observe(byId('syncBtn'),{attributes:true,attributeFilter:['data-state']})
     observer.observe(byId('engineDropdown'),{childList:true,subtree:true,attributes:true,attributeFilter:['aria-checked']})
     refresh()
+    return firstRender
 }

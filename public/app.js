@@ -4721,12 +4721,28 @@
                 if (this.adminPage) {
                     document.title = 'Pabu 管理后台';
                 } else {
+                    if (this.v3 && !window.__pabuBasicHome) {
+                        // 等外层样式和组件首帧一起就绪，避免先显示基础导航。
+                        const controller = new AbortController();
+                        const timeout = setTimeout(() => controller.abort(), 12000);
+                        try {
+                            const { signal } = controller;
+                            const ready = Promise.all([window.v3HomeStyle, import('/v3/home.js')])
+                                .then(([styled, module]) => {
+                                    if (!styled || signal.aborted) throw Error('新版首页不可用');
+                                    return module.mount(this, signal);
+                                });
+                            await Promise.race([ready, new Promise((_, reject) =>
+                                signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+                        } catch {
+                            controller.abort();
+                            this.showToast('新版组件加载失败，已保留基础入口', 'error');
+                        } finally {
+                            clearTimeout(timeout);
+                        }
+                    }
                     $('#loader').remove();
                     $('#app').hidden = false;
-                    if (this.v3 && !window.__pabuBasicHome) {
-                        import('/v3/home.js').then(module => module.mount(this))
-                            .catch(() => this.showToast('新版组件加载失败，已保留基础入口', 'error'));
-                    }
                 }
                 requestAnimationFrame(() => {
                     if (this.adminPage) this.openAdminPage();

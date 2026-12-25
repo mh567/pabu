@@ -14,6 +14,8 @@ test('release: package, lockfile, runtime version and latest changelog agree', (
     assert.equal(json('package-lock.json').version, version);
     assert.equal(json('package-lock.json').packages[''].version, version);
     assert.equal(json('version.json').version, version);
+    const home = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+    assert.ok(home.includes(`<meta name="pabu-version" content="${version}">`));
     assert.equal(json('CHANGELOG.json').versions[0].version, version);
     assert.equal(json('CHANGELOG.json').versions[0].releaseDate, json('version.json').releaseDate);
 });
@@ -96,6 +98,17 @@ test('release: v0.8.15 upgrades once and the repeat skips', t => {
 test('release: v0.9.0 upgrades once and the repeat skips', t => {
     // v0.9.0:version.json，源码包也能离线执行。
     const installed = { version: '0.9.0', releaseDate: '2026-12-24' };
+    const { app, result } = runUpdate(t, installed);
+    assert.equal(result.status, 0, result.stderr);
+    for (const event of ['STOP_SERVICE', 'COPY_SOURCE', 'START_SERVICE', '已是最新版本，无需更新']) {
+        assert.equal(result.stdout.split('\n').filter(line => line === event).length, 1, result.stdout);
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(app, 'version.json'))), json('version.json'));
+});
+
+test('release: v0.10.0 upgrades once and the repeat skips', t => {
+    // v0.10.0:version.json，源码包也能离线执行。
+    const installed = { version: '0.10.0', releaseDate: '2026-12-25' };
     const { app, result } = runUpdate(t, installed);
     assert.equal(result.status, 0, result.stderr);
     for (const event of ['STOP_SERVICE', 'COPY_SOURCE', 'START_SERVICE', '已是最新版本，无需更新']) {
