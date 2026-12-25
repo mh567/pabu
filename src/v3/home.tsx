@@ -152,9 +152,11 @@ function Home({app,root,revision,onReady}) {
         const html=document.documentElement
         html.dataset.v3Look=look==='classic'?config.theme:look
         html.style.setProperty('--v3-scene',wall.background)
+        if(wall.ratio)html.style.setProperty('--v3-ratio',String(wall.ratio))
         return ()=>{
             delete html.dataset.v3Look
             html.style.removeProperty('--v3-scene')
+            html.style.removeProperty('--v3-ratio')
         }
     },[look,config.theme,wall])
     async function withEditDraft(apply,preview=false){

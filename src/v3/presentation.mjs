@@ -1,7 +1,7 @@
 const shade='linear-gradient(180deg,#060e256b,#080d2640 25%,#050c1f90 53%,#040b18b0)'
 export const walls={
-    night:{label:'山夜',background:shade+',url(/v3/night.jpg) center/cover #101c32'},
-    lake:{label:'湖光',background:shade+',url(/v3/lake.jpg) center/cover #233e58'},
+    night:{label:'山夜',ratio:2400/1601,background:shade+',url(/v3/night.jpg) center/cover #101c32'},
+    lake:{label:'湖光',ratio:2000/1333,background:shade+',url(/v3/lake.jpg) center/cover #233e58'},
     milk:{label:'乳白',light:true,background:'radial-gradient(ellipse at 14% 4%,white,transparent 60%),radial-gradient(ellipse at 92% 95%,#c4d9ea,transparent 68%),#eff4f6'},
     paper:{label:'暖纸',light:true,background:'#f4efe5'},
     ink:{label:'墨蓝',background:'#172940'}

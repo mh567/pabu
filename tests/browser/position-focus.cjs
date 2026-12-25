@@ -41,6 +41,57 @@ async function open(t,width,path,classicScrollbars=false) {
 const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(scrollY)))));
 
+// 短页无滑块。对照同一视口的覆盖模式，直接比较书签右侧到轨道末端的实际像素。
+async function checkWallpaperEdge(page,home) {
+    const sample=async()=>{
+        await settle(page);
+        const png=await page.screenshot();
+        return page.evaluate(async data=>{
+            const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+            const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+            const canvas=document.createElement('canvas');
+            canvas.width=18;
+            canvas.height=200;
+            const ctx=canvas.getContext('2d');
+            ctx.drawImage(image,image.width-18,300,18,200,0,0,18,200);
+            image.close();
+            return Array.from(ctx.getImageData(0,0,18,200).data);
+        },png.toString('base64'));
+    };
+    for(const [id,label] of [['night','山夜'],['lake','湖光'],['milk','乳白'],['night','山夜']]){
+        if(await home.locator('.screen').getAttribute('data-wall')!==id){
+            await home.locator('[aria-label="偏好设置"]').click();
+            const dialog=home.locator('dialog');
+            await dialog.getByText('外观与布局',{exact:true}).click();
+            await dialog.getByText(label,{exact:true}).click();
+            await dialog.getByText('保存背景').click();
+            await page.keyboard.press('Escape');
+            await dialog.waitFor({state:'hidden'});
+        }
+        if(id!=='milk')await page.evaluate(async id=>{
+            const img=new Image();
+            img.src='/v3/'+id+'.jpg';
+            await img.decode();
+        },id);
+        assert.equal(await home.locator('.screen').getAttribute('data-wall'),id);
+        assert.equal(await page.evaluate(()=>innerWidth-document.documentElement.clientWidth),17);
+        const track=await sample();
+        const overlay=await page.addStyleTag({content:'html{overflow-y:hidden!important;scrollbar-gutter:auto!important}'});
+        try {
+            await settle(page);
+            assert.equal(await page.evaluate(()=>innerWidth-document.documentElement.clientWidth),0);
+            const reference=await sample();
+            const errors=track.map((v,i)=>Math.abs(v-reference[i]));
+            const mean=errors.reduce((a,b)=>a+b,0)/errors.length;
+            console.log('右缘',page.viewportSize().width,id,mean,Math.max(...errors));
+            assert.ok(mean<1&&Math.max(...errors)<=4,label+'右缘像素不连续');
+        } finally {
+            await overlay.evaluate(el=>el.remove());
+            await settle(page);
+        }
+    }
+}
+
 async function checkGutter(t,classic) {
     const page=await open(t,390,'/v3/',classic);
     const home=page.locator('#v3Home'),tabs=home.locator('.rail [role=radio]');
@@ -77,6 +128,14 @@ async function checkGutter(t,classic) {
         await measure(name+'锁滚',true);
         await page.keyboard.press('Escape');
         await measure(name+'恢复',false);
+        if(classic&&name==='短页'){
+            await checkWallpaperEdge(page,home);
+            const viewport=page.viewportSize();
+            await page.setViewportSize({width:1440,height:800});
+            try {await checkWallpaperEdge(page,home);}
+            finally {await page.setViewportSize(viewport);}
+            await measure('恢复窄屏',false);
+        }
     }
     await tabs.first().click();
     await measure('返回全部',false);

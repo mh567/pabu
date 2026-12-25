@@ -68,3 +68,14 @@ test('本机背景写入成功才结束预览，失败保留已保存的偏好',
         assert.equal(storage.get('pabu.v3.wall'),blocked?undefined:'"milk"');
     }
 });
+
+test('紧凑按钮与可见分类组对齐，编辑态保留删除按钮边距',()=>{
+    assert.ok(/main:not\(\.editing\) \.rail \.category\s*\{\s*padding-inline:0/.test(read('v3/surfaces.css')));
+});
+
+test('经典滚动条轨道取同一画布右端，禁止另起一张缩放壁纸',()=>{
+    const css=read('v3/home.css');
+    assert.ok(/\[data-v3-look=liquid\]::-webkit-scrollbar-track\s*\{[^}]*background:var\(--v3-scene\)/.test(css));
+    assert.ok(css.includes('background-size:var(--v3-layer-size)'));
+    assert.ok(read('v3/surfaces.css').includes('background-size:var(--v3-layer-size)'));
+});

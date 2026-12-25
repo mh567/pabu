@@ -230,6 +230,8 @@ dialog.guard33[open]{display:block}
  overflow-y:hidden;overflow-x:auto;flex:0 1 auto;width:max-content;min-width:0;flex-wrap:nowrap;
  overscroll-behavior-x:contain;touch-action:auto;
 }
+/* 浏览态以分类胶囊可见边界参与居中，编辑态为删除按钮保留留白。 */
+.screen main:not(.editing) .rail .category{padding-inline:0}
 .screen .category [role=radiogroup]{width:max-content;max-width:none;flex:none;flex-wrap:nowrap}
 .screen .category [role=radio]{flex:none;white-space:nowrap}
 .screen .allCats{flex:none;display:grid;place-items:center;width:44px;height:44px}
@@ -294,7 +296,11 @@ dialog.guard33[open]{display:block}
 @media(max-width:380px){.screen header:has(.editActions) .brand{font-size:0;gap:0}}
 
 /* 与根画布共用固定背景，保留搜索组件的本地背景采样。 */
-.screen[data-look=liquid]{background:var(--v3-scene);background-attachment:fixed}
+.screen[data-look=liquid]{
+ background:var(--v3-scene);background-attachment:fixed;
+ background-size:var(--v3-layer-size);
+ background-position:left center,calc(0px - var(--v3-crop)) center;
+}
 .screen[data-look=prism]{background-attachment:fixed!important}
 .screen .walls{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:12px}
 .screen .walls button{height:76px;display:grid;place-items:end center;padding:8px;border:1px solid #ffffff40}

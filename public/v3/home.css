@@ -62,6 +62,22 @@
     background:var(--v3-scene);
     background-attachment:fixed;
 }
+/* 固定背景不会延伸进经典轨道。按原图比例算出覆盖整个视口的尺寸，
+   正文从左端开始，轨道从右端对齐，两侧各裁掉相同宽度。 */
+:root[data-edition=v3][data-v3-look=liquid] {
+    --v3-image-width:max(100vw, calc(100vh * var(--v3-ratio, 0)));
+    --v3-crop:calc((var(--v3-image-width) - 100vw) / 2);
+    /* 只有照片提供宽高比，渐变的两层都使用完整视口。 */
+    --v3-image-height:max(100vh, calc(100vw / var(--v3-ratio)));
+    --v3-layer-size:100vw 100vh, var(--v3-image-width) var(--v3-image-height, 100vh);
+    background-size:var(--v3-layer-size);
+    background-position:left center, calc(0px - var(--v3-crop)) center;
+}
+:root[data-edition=v3][data-v3-look=liquid]::-webkit-scrollbar-track {
+    background:var(--v3-scene);
+    background-size:var(--v3-layer-size);
+    background-position:right center, calc(100% + var(--v3-crop)) center;
+}
 @supports not selector(::-webkit-scrollbar) {
     :root[data-edition=v3][data-v3-look] { scrollbar-color:#8293a8 transparent; }
 }
