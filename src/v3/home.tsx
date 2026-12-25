@@ -66,6 +66,7 @@ function Home({app,root,revision,onReady}) {
             const trigger=(source?.element||root.activeElement)?.dataset.returnKey
             if(trigger)returns.current.set(panel,{trigger,top:source?.top??modal.current.scrollTop})
         }
+        if(panel==='删除引擎'&&next!=='编辑引擎')returns.current.delete('编辑引擎')
         if(!next)returns.current.clear()
         setPanel(next)
     }
@@ -154,9 +155,15 @@ function Home({app,root,revision,onReady}) {
     const pendingRail=useRef(null)
     const keyPosition=useRef(null)
     const refreshRail=useRef(null)
+    // 短列表只限制当前落点。连续切换时保留阅读位置，离开落点后以实际滚动为准。
+    const clippedRail=useRef(null)
     function railSnapshot(){
         const rail=root.querySelector('.rail')
-        return {top:rail.getBoundingClientRect().top,y:window.scrollY,left:rail.querySelector('.category').scrollLeft}
+        const saved=clippedRail.current
+        const left=rail.querySelector('.category').scrollLeft
+        // 滚动落点可能被取整，吸顶栏仍有不足一像素的偏差。
+        if(saved?.landed===window.scrollY)return {top:0,y:saved.requested,left}
+        return {top:rail.getBoundingClientRect().top,y:window.scrollY,left}
     }
     function switchGroup(id) {
         pendingRail.current={...(keyPosition.current||railSnapshot()),focus:panel==='查找分类'}
@@ -313,9 +320,10 @@ function Home({app,root,revision,onReady}) {
         else d.close()
     },[panel])
     useLayoutEffect(()=>{
+        clippedRail.current=null
         // 编辑模式会隐藏搜索区，不能沿用另一种布局的吸顶距离。
         root.querySelector('.screen').style.removeProperty('min-height')
-    },[root,editing])
+    },[root,editing,match])
     useLayoutEffect(()=>{
         const before=pendingRail.current
         if(!before)return
@@ -334,9 +342,13 @@ function Home({app,root,revision,onReady}) {
         const position=railPosition(before,{
             width:box.clientWidth,origin,maxY:document.documentElement.scrollHeight-innerHeight
         },{start,end:start+rect.width})
+        clippedRail.current=null
         if(getComputedStyle(rail).position==='sticky'){
             screen.style.minHeight='calc(100dvh + '+position.reserve+'px)'
             window.scrollTo({top:position.y,behavior:'instant'})
+            if(before.top<=0&&window.scrollY<before.y){
+                clippedRail.current={requested:before.y,landed:window.scrollY}
+            }
             refreshRail.current?.()
         }
         box.scrollLeft=position.left
@@ -364,6 +376,7 @@ function Home({app,root,revision,onReady}) {
             frame=0
             const sticky=getComputedStyle(rail).position==='sticky'
             if(window.scrollY===0||!sticky)rail.closest('.screen').style.removeProperty('min-height')
+            if(!sticky||clippedRail.current?.landed!==window.scrollY)clippedRail.current=null
             const y=rail.getBoundingClientRect().top
             const pinned=sticky && y<=0
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)

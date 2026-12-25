@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v144');
+            assert.equal((await res.json()).cache,'pabu-v146');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -846,7 +846,7 @@ test('编辑态短分类保留吸顶高度，回顶或低高度撤销',()=>{
     for(const [scrollY,position,removed] of [[88,'sticky',false],[0,'sticky',true],[88,'relative',true]]){
         let cleared=false;
         const rail={closest:()=>({style:{removeProperty(){cleared=true;}}})};
-        vm.runInNewContext(run,{window:{scrollY},editing:true,rail,getComputedStyle:()=>({position})});
+        vm.runInNewContext(run,{window:{scrollY},clippedRail:{current:null},editing:true,rail,getComputedStyle:()=>({position})});
         assert.equal(cleared,removed);
     }
     assert.match(read('v3/surfaces.css'),/@media\(max-height:400px\)\{\s*\.screen \.rail,\.screen \.edit\{position:relative/);
@@ -880,4 +880,59 @@ test('删除引擎取消时可定位原按钮，放弃修改后仍用提示前�
     show('删除引擎',{element,top:89});
     assert.equal(returns.current.get('编辑引擎').top,89);
     assert.equal(returns.current.get('编辑引擎').trigger,'delete-engine');
+});
+
+test('真实分类切换按短页落点连续往返，主动滚动更新阅读位置',async()=>{
+    const {railPosition}=await import('../src/v3/rail.mjs');
+    const source=homeSource.slice(homeSource.indexOf('const pendingRail='),homeSource.indexOf('function pickEngine'));
+    const layout=homeSource.slice(homeSource.indexOf('const before=pendingRail.current'),homeSource.indexOf('    })\n    function focusSearch'));
+    for(const origin of [320,100,320.25]){
+        let maxY=2400,sticky=true;
+        const window={scrollY:1600,scrollTo({top}){this.scrollY=Math.round(top);}};
+        const screen={style:{}};
+        const box={clientWidth:180,scrollLeft:0,getBoundingClientRect:()=>({left:0}),
+            querySelector:()=>({closest:()=>({getBoundingClientRect:()=>({left:10,width:30})})})};
+        const rail={offsetHeight:48,closest:()=>screen,querySelector:()=>box,
+            getBoundingClientRect:()=>({top:Math.max(0,origin-window.scrollY)}),
+            nextElementSibling:{getBoundingClientRect:()=>({top:origin+48-window.scrollY})}};
+        const state=vm.runInNewContext(source+'\nfunction commit(){'+layout+'}\n({switchGroup,keyPosition,railSnapshot,commit})',{
+            window,railPosition,root:{querySelector:()=>rail},useRef:current=>({current}),
+            panel:'',match:'',innerHeight:800,document:{documentElement:{get scrollHeight(){return maxY+800;}}},
+            getComputedStyle:()=>({position:sticky?'sticky':'relative',marginTop:'0'}),
+            filter(id){maxY=id==='A'?2400:id==='C'?700:0;window.scrollY=Math.min(window.scrollY,Math.max(origin,maxY));},
+            show(){},flushSync(fn){fn();state.commit();}
+        });
+        function select(id,key=false){
+            if(key)state.keyPosition.current=state.railSnapshot();
+            state.switchGroup(id);
+            state.keyPosition.current=null;
+            return window.scrollY;
+        }
+        for(const key of [false,true,false]){
+            assert.equal(select('B',key),Math.round(origin));
+            assert.equal(select('A',key),1600);
+        }
+        assert.equal(select('C'),700);
+        window.scrollY=540;
+        assert.equal(select('B'),Math.round(origin));
+        assert.equal(select('A'),540);
+        select('B');
+        sticky=false;
+        assert.equal(select('A'),Math.round(origin));
+        sticky=true;
+        assert.equal(select('C'),Math.round(origin));
+    }
+});
+
+test('跳过编辑页确认删除后，新引擎不继承旧编辑页返回记录',()=>{
+    const returns={current:new Map()};
+    const context={returns,panel:'编辑引擎',root:{activeElement:{dataset:{returnKey:'delete-engine'}}},
+        modal:{current:{scrollTop:89}},setPanel(next){context.panel=next;}};
+    const show=homeFunction('show','const [group',context);
+    show('删除引擎');
+    assert.equal(returns.current.get('编辑引擎').top,89);
+    context.root.activeElement.dataset={};
+    show('管理引擎');
+    show('编辑引擎');
+    assert.equal(returns.current.has('编辑引擎'),false);
 });

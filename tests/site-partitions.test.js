@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=144'));
+        assert.ok(assets.includes('core/app.js?v=146'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4415,7 +4415,21 @@ test('新版方向键及概览链接聚焦标签时保持分区滚动位置',()=
     keydown({key:'ArrowRight',preventDefault(){}});
     assert.equal(focused,'settings');
     assert.equal(scroll,320);
-    assert.match(read('v3/admin.css'),/\.pa-rail:focus-within \{ position:sticky; top:0/);
+    const css=read('v3/admin.css').split('@media(max-width:899px)').slice(1).join('');
+    assert.doesNotMatch(css,/\.pa-rail:focus-within/);
+    assert.match(css,/\.pa-main \{[^}]*min-height:0;[^}]*overflow:auto/);
+    const shortcut=read('admin.js').match(/action.onclick = (\(\) => \{[\s\S]*?\n +\});/)[1];
+    focused=null;
+    app.selectAdminTab=panel=>{
+        assert.equal(panel,'invites');
+        scroll=178;
+        nodes.set('.admin-tab[aria-selected="true"]',{focus(opts){focused=panel;if(!opts.preventScroll)scroll=0;}});
+    };
+    vm.runInNewContext('('+shortcut+')()',Object.assign(app,{panel:'sync',$:s=>nodes.get(s)}));
+    assert.equal(focused,'invites');
+    assert.equal(scroll,178);
+    nodes.set('.admin-tab[aria-selected="true"]',tabs[1]);
+    app.selectAdminTab=()=>{scroll=320;};
     const handler=read('admin.js').match(/#overviewLinks'\).onclick = (event => \{[\s\S]*?\n +\});/)[1];
     vm.runInNewContext('('+handler+')({target:{dataset:{overviewPanel:"settings"}}})',Object.assign(app,{$:s=>nodes.get(s)}));
     assert.equal(scroll,320);

@@ -112,6 +112,7 @@ tests/browser/group-layout.cjs
 tests/browser/local-navigation.cjs
 tests/browser/rtc-fallback.cjs
 tests/browser/rtc-throughput.cjs
+tests/browser/position-focus.cjs
 tests/browser/run-isolated.sh
 tests/browser/run-transfer.sh
 tests/browser/site-admin.cjs

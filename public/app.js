@@ -712,8 +712,7 @@
                     this.localError = null;
                     if (this.orphanDiscarded) {
                         this.orphanDiscarded = false;
-                        const recovery = this.syncDialogEl?.querySelector('#syncNavigationRecovery');
-                        if (recovery) recovery.hidden = true;
+                        this.updateNavigationRecovery();
                     }
                     if (undo || replacement) {
                         this.config = structuredClone(record.config);
@@ -2430,12 +2429,22 @@
             }
         }
 
+        updateNavigationRecovery() {
+            const dialog = this.syncDialogEl;
+            const panel = dialog?.querySelector('#syncNavigationRecovery');
+            if (!panel) return;
+            const hide = !this.needsNavigationRecovery();
+            if (hide && panel.contains?.(document.activeElement)) {
+                dialog.querySelector('#syncClose')?.focus({ preventScroll: true });
+            }
+            panel.hidden = hide;
+        }
+
         renderSyncDialog() {
             const dialog = this.syncDialogEl;
             const body = dialog && dialog.querySelector('#syncDialogBody');
             if (!body) return;
-            const recoveryPanel = dialog.querySelector('#syncNavigationRecovery');
-            if (recoveryPanel) recoveryPanel.hidden = !this.needsNavigationRecovery();
+            this.updateNavigationRecovery();
             const notice = dialog.querySelector('#syncLocalNotice');
             if (notice) notice.hidden = true;
             // 重绘会移除原焦点节点。先移到常驻关闭按钮，其他弹层的焦点保持原位。

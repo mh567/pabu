@@ -389,7 +389,6 @@
                     const heading = document.createElement('header');
                     heading.className = 'pa-title';
                     heading.innerHTML = '<div><small>PABU　/　ADMINISTRATION</small><h1></h1><p></p></div><button class="primary" type="button">管理邀请码</button>';
-                    heading.querySelector('button').onclick = () => this.selectAdminTab('invites');
                     main.prepend(heading);
                     $('#modalBody').classList.add('pa-admin');
                     for (const [i, tab] of $$('.admin-tab').entries()) {
@@ -403,7 +402,7 @@
             }
 
             focusAdminTab(tab) {
-                // 窄屏标签与分区共享外层滚动，桌面侧栏则要跟随焦点独立滚动。
+                // 窄屏标签固定在内容区上方，桌面侧栏需要跟随焦点独立滚动。
                 const preventScroll = this.v3 && root.matchMedia('(max-width: 899px)').matches;
                 tab?.focus({ preventScroll });
             }
@@ -438,7 +437,7 @@
                 const body = this.v3 && $('#modal .modal-content');
                 const panels = this.v3 && $('.admin-panels');
                 if (body && panels) {
-                    // 窄屏滚动外层，桌面滚动内容区。身份变化时丢弃旧界面的位置。
+                    // 保留内容区和外层的滚动位置，身份变化时丢弃旧界面的位置。
                     const changed = this.adminScroll && this.adminScroll.epoch !== this.privateEpoch;
                     if (!this.adminScroll || changed) {
                         this.adminScroll = { epoch: this.privateEpoch, positions: new Map() };
@@ -473,7 +472,11 @@
                             action.hidden = !['sync', 'site'].includes(panel);
                             action.textContent = panel === 'site' ? '预览发布 ↗' : '管理邀请码';
                             action.onclick = () => {
-                                if (panel === 'sync') return this.selectAdminTab('invites');
+                                if (panel === 'sync') {
+                                    this.selectAdminTab('invites');
+                                    this.focusAdminTab($('.admin-tab[aria-selected="true"]'));
+                                    return;
+                                }
                                 if (this.sectionDirty('site')) return this.save();
                                 return this.showUiDialog({ title: '预览站点导航', message: '当前站点导航已发布，暂无更改。',
                                     preview: this.siteCandidate('site'), sitePreview: true, notice: true, confirmText: '关闭' });
