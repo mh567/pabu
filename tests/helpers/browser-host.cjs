@@ -109,4 +109,4 @@ const chromium = {
         return protect(await require('playwright').chromium.launchPersistentContext(dir, options()));
     }
 };
-module.exports = { chromium, protect, release };
+module.exports = { chromium, protect, release, isolatedOptions: options };

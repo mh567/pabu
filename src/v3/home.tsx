@@ -130,7 +130,11 @@ function Home({app,root,revision}) {
         if(match) clear()
         filter(id)
         show('')
-        requestAnimationFrame(()=>root.querySelector('.rail')?.scrollIntoView({block:'nearest'}))
+        requestAnimationFrame(()=>{
+            const selected=root.querySelector('.category [aria-checked=true]')
+            selected?.scrollIntoView({block:'nearest',inline:'nearest'})
+            if(panel==='查找分类')selected?.focus({preventScroll:true})
+        })
     }
     function pickEngine(id) {
         const option=[...byId('engineDropdown').querySelectorAll('.engine-option')].find(x=>x.dataset.id===id)
@@ -354,7 +358,7 @@ function Home({app,root,revision}) {
         </div>
         <div className="rail"><div className="category">
             <GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
-                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" highlightClassName="bg-white/35"/>
+                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>
         </div>{config.categories.length>4&&<button className="allCats" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
         {editing&&<div className="manage">
             <button onClick={()=>show('管理分类')}>管理分类</button>

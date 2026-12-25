@@ -14,6 +14,7 @@ docs/favicon-optimization-design.md
 docs/favicon-research.md
 docs/v3.3-components.md
 docs/v3.3-design.md
+docs/v3.3-operation-matrix.md
 docs/v3.3-refactor.md
 docs/v3.3-requirements.md
 lib/admin-password.js
@@ -104,6 +105,7 @@ tests/api-boundary.test.js
 tests/bookmark-backup.test.js
 tests/bookmark-icons.test.js
 tests/browser-host.test.js
+tests/browser/category-frames.cjs
 tests/browser/engine-dropdown.cjs
 tests/browser/group-layout.cjs
 tests/browser/local-navigation.cjs
@@ -138,6 +140,7 @@ tests/helpers/transfer-audit.cjs
 tests/helpers/transfer-checks.cjs
 tests/helpers/transfer-host.cjs
 tests/helpers/upgrade-retry.cjs
+tests/category-lens.test.js
 tests/home-components.test.js
 tests/homepage-material.test.js
 tests/icon-http-handler.test.js

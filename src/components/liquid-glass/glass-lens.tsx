@@ -30,11 +30,11 @@
 //   data-glass-traveling  — paint the selected label as unselected, so it reads under clear glass
 // Without WebGL2 or with reduced motion the highlight simply jumps. COPY VERBATIM. MIT.
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { drawAround } from './dom-snapshot'
 import { GlassStyles } from './glass-layer'
-import { SPRINGS, clamp, getGlassEngine, lerp, stepSpring, surfaceColorOf, type GlassView, type Rgb, type Spring } from './engine'
+import { SPRINGS, clamp, getGlassEngine, lerp, mixRgb, stepSpring, surfaceColorOf, type GlassView, type Rgb, type Spring } from './engine'
 
 /** One option is designed 80 units tall; the optics are scaled to the slider's 120-unit lens. */
 const OPTION_UNITS = 80
@@ -162,13 +162,15 @@ export type GlassLensProps = {
   /** Drag axis. Omit to follow `aria-orientation` / `data-orientation` on the container, or the options' layout. */
   orientation?: 'horizontal' | 'vertical'
   disabled?: boolean
+  /** Keep live DOM labels above the moving lens, without a second refracted copy. */
+  foregroundLabels?: boolean
 }
 
-export function GlassLens({ value, orientation, disabled = false }: GlassLensProps) {
+export function GlassLens({ value, orientation, disabled = false, foregroundLabels = false }: GlassLensProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const syncRef = useRef<((slide: boolean) => void) | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
     const root = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
@@ -272,7 +274,14 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       }
       return best
     }
+    // Keep the old pill visible until the compositor has a lens frame to replace it.
+    let pendingPill: HTMLElement | null = null
+    const releasePill = () => {
+      pendingPill?.style.removeProperty('transform')
+      pendingPill = null
+    }
     const stop = () => {
+      releasePill()
       active = false
       press.x = press.v = 0
       apart = leaving = false
@@ -290,6 +299,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       }, 400)
     }
     let wasTraveling = false
+    let landed: Box | null = null
     const start = () => {
       if (active || !target) return
       place(target)
@@ -323,21 +333,31 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
         const d = stepSpring(mh, goal.h, spring, dt)
         const f = goal.r !== null && stepSpring(mr, goal.r, spring, dt)
         // The lens stays clear until it is within 6 % of an option's size along its axis from its target.
-        const traveling = !dragging && Math.hypot(mx.x - goal.x, my.x - goal.y) > (vertical ? target.h : target.w) * 0.06
+        const nearTarget = Math.hypot(mx.x - goal.x, my.x - goal.y) <= (vertical ? target.h : target.w) * 0.06
+        // A long slide can overshoot by more than the threshold. Don't reopen on rebound.
+        if (dragging) landed = null
+        else if (foregroundLabels && nearTarget && !apart) landed = target
+        const traveling = !dragging && !nearTarget && landed !== target
         // A lens that arrives by itself is lit softly as it lands (the engine's rule, above GLOW).
-        if (wasTraveling && !traveling && !pressed && !apart && !leaving) engine.light(view, { brief: true })
+        if (!foregroundLabels && wasTraveling && !traveling && !pressed && !apart && !leaving) engine.light(view, { brief: true })
         wasTraveling = traveling
         // Glass apart from the selection stays clear, on its way out too.
         const open = pressed || traveling || apart
         if (!open || leaving) delete root.dataset.glassTraveling
-        else if ('glassMoving' in root.dataset) root.dataset.glassTraveling = ''
+        else if ('glassMoving' in root.dataset && !('glassTraveling' in root.dataset)) root.dataset.glassTraveling = ''
         const e = stepSpring(press, open ? 1 : 0, SPRINGS.press, dt)
         const g = stepSpring(bud, leaving ? 0 : 1, SPRINGS.press, dt)
         if (leaving && bud.x < 0.02) {
           stop()
           return false
         }
-        const moving = a || b || c || d || e || f || g
+        // Hand back to CSS once the remaining displacement is subpixel, including
+        // the size change caused by the press spring. Keep velocity on a real retarget.
+        const settled = foregroundLabels && !pressed && !apart && !dragging && !leaving &&
+          Math.hypot(mx.x - goal.x, my.x - goal.y, mw.x - goal.w, mh.x - goal.h) < 0.5 &&
+          Math.hypot(mx.v, my.v, mw.v, mh.v) < 8 &&
+          Math.abs(press.x) * Math.max(goal.w * TRAVEL_W, goal.h * TRAVEL_H) < 0.5 && Math.abs(press.v) < 0.4
+        const moving = !settled && (a || b || c || d || e || f || g)
         // The lens has landed, and stays for as long as its light does: handed back to the flat
         // highlight sooner, the rest of the light would go out in one frame.
         if (!moving && !pressed && !apart && !engine.lit(view)) stop()
@@ -392,6 +412,11 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
           edgeClear: 0,
           refraction: {
             paint: (back, front) => {
+              if (foregroundLabels) {
+                back.fillStyle = getComputedStyle(root).backgroundColor
+                back.fillRect(0, 0, root.offsetWidth + padX * 2, root.offsetHeight + padTop + padBottom)
+                return
+              }
               back.translate(padX, padTop)
               front.translate(padX, padTop)
               paintOptions(back, front, root, selectedColor, through, () => {
@@ -406,10 +431,10 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
             blurEdge: lerp(2.2, 4, frost),
             frost,
           },
-          cursorLight: true,
-          pointerLight: true,
+          cursorLight: !foregroundLabels,
+          pointerLight: !foregroundLabels,
           // What the lens's rim mirrors while it travels (clear): the page around the options.
-          reflection: {
+          reflection: foregroundLabels ? undefined : {
             height: tall,
             paint: (around, reach) => {
               drawAround(around, document.body, { left: box.left - padX, top: box.top - padTop, width: root.offsetWidth + 2 * padX, height: root.offsetHeight + padTop + padBottom }, reach, {
@@ -428,6 +453,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       // The flat highlight hides only once the lens has drawn its first frame.
       drawn: () => {
         if (!active || 'glassMoving' in root.dataset) return
+        releasePill()
         root.dataset.glassMoving = ''
         root.dataset.glassTraveling = ''
       },
@@ -449,11 +475,13 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       const b = el.getBoundingClientRect()
       if (b.width < 2 || b.height < 2) return null
       const c = engine.resolveColor(getComputedStyle(hl).backgroundColor)
-      color = [c[0], c[1], c[2]]
       const s = engine.resolveColor(surfaceColorOf(root.parentElement))
       surface = [s[0], s[1], s[2]]
       const t = engine.resolveColor(getComputedStyle(root).backgroundColor)
       track = [lerp(s[0], t[0], t[3]), lerp(s[1], t[1], t[3]), lerp(s[2], t[2], t[3])]
+      // The shader takes opaque RGB. Composite the highlight just as CSS does at rest.
+      color = mixRgb(track, [c[0], c[1], c[2]], c[3])
+      if (foregroundLabels) surface = track
       const st = getComputedStyle(el)
       if (!active) selectedColor = st.color
       // The corners the highlight shows: its own, or its option's when the option clips it.
@@ -483,13 +511,19 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
         fade?.cancel()
         fade = null
       }
-      if (!slide || byKey || !next || !old || !view.visible || reduced.matches) {
+      if (!slide || (byKey && !foregroundLabels) || !next || !old || !view.visible || reduced.matches) {
         target = next
         if (active && !pressed) stop()
         return
       }
       selectedColor = keepColor
       start()
+      if (foregroundLabels && !('glassMoving' in root.dataset)) {
+        releasePill()
+        pendingPill = root.querySelector<HTMLElement>('[data-glass-highlight]')
+        if (pendingPill) pendingPill.style.transform =
+          `translate(${mx.x - next.x}px, ${my.x - next.y}px) scale(${mw.x / next.w}, ${mh.x / next.h})`
+      }
       target = next
       engine.wake()
     }
@@ -560,6 +594,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       if (moved && (dragX !== null || dragY !== null) && e.type === 'pointerup') {
         const near = nearest(dragX ?? mx.x, dragY ?? my.x)
         if (near && !near.el.querySelector('[data-glass-highlight]')) {
+          near.el.focus({ preventScroll: true })
           near.el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
           near.el.click()
         } else apart = false // Dragged back over the selected option, the glass settles on it like any dragged lens.
@@ -624,6 +659,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
     engine.add(view)
 
     return () => {
+      releasePill()
       engine.remove(view)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       io.disconnect()
@@ -643,9 +679,9 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
     }
-  }, [disabled, orientation])
+  }, [disabled, orientation, foregroundLabels])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncRef.current?.(true)
   }, [value])
 
@@ -655,7 +691,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       <canvas
         ref={canvasRef}
         aria-hidden
-        style={{ position: 'absolute', zIndex: 30, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }}
+        style={{ position: 'absolute', zIndex: foregroundLabels ? 10 : 30, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }}
       />
     </>
   )

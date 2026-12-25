@@ -1,3 +1,8 @@
+/* Keep the text in one plane while the glass swells underneath. */
+.screen .category [role=radiogroup]{background-color:rgb(16 29 54 / 92%)!important}
+.screen .category [role=radio]{color:#fff;transition:none;font-weight:600;text-shadow:0 1px 3px #071b38}
+.screen .category .categoryPill{background-color:rgb(255 255 255 / 20%);box-shadow:inset 0 1px #ffffff40}
+.screen .category [role=radio]:focus-visible{outline:2px solid #addefe;outline-offset:-2px}
 :root{--radius:24px;--control:12px;--rim:#ffffff36;--line32:#e3f1ff24;--sub:#c1d4eb;--ink32:#f6faff;--wash32:#0a193551;--panel32:linear-gradient(145deg,#394f6eda,#132542f0 75%);--lift:inset 0 1px 1px #ffffff38,0 18px 54px #020a2040;--highlight:#ffffff20;--accent:#addaff;--glass-filter:blur(26px) saturate(145%);--font32:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
 .pa-admin{--sub:#516984;--ink32:#142e4e;--rim:#ffffffd4;--line32:#1e47711f;--wash32:#ffffffa8;--panel32:linear-gradient(140deg,#fafdffea,#e9f3fff5);--highlight:#448dd920;--accent:#105e9f}
 @keyframes surface-in{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
