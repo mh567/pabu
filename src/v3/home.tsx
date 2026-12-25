@@ -61,9 +61,9 @@ function Logo({app, site}) {
 function Home({app,root,revision,onReady}) {
     const [panel,setPanel] = useState('')
     const returns=useRef(new Map())
-    const editRequest=useRef(0)
+    const editRequest=useRef({sequence:0})
     function show(next,source){
-        editRequest.current++
+        editRequest.current={sequence:0}
         if(panel&&next&&panel!==next){
             const trigger=(source?.element||root.activeElement)?.dataset.returnKey
             if(trigger)returns.current.set(panel,{trigger,top:source?.top??modal.current.scrollTop})
@@ -101,16 +101,24 @@ function Home({app,root,revision,onReady}) {
     useEffect(()=>{if(!editing)previewTheme(null)},[editing])
     const previewing=editing&&themeDraft===config
     const look=previewing||prefs.followTheme?window.NavigationSchema.appearance(config).style:'liquid'
-    async function appearance(style,mode){
-        const opening=app.enterEditLayout()
+    async function withEditDraft(apply,preview=false){
+        // 同一面板的预览按选择顺序生效，编辑入口只响应最后一次点击。
+        const panelRequest=editRequest.current
+        const sequence=preview?null:++panelRequest.sequence
+        const isCurrent=()=>editRequest.current===panelRequest&&(preview||sequence===panelRequest.sequence)
+        const opening=app.editLayout?app.localSettingsDraft:app.enterEditLayout(isCurrent)
         const draft=app.editLayout?app.localSettingsDraft:await opening
-        if(!draft||draft!==app.localSettingsDraft||app.localSettingsSaving)return
-        try{
-            app.changeDraftAppearance(draft,style,mode)
-            previewTheme(draft)
-            redraw(n=>n+1)
-            setIssue('')
-        }catch(error){setIssue(error.message)}
+        if(isCurrent()&&app.editLayout&&draft&&draft===app.localSettingsDraft&&!app.localSettingsSaving)apply(draft)
+    }
+    async function appearance(style,mode){
+        return withEditDraft(draft=>{
+            try{
+                app.changeDraftAppearance(draft,style,mode)
+                previewTheme(draft)
+                redraw(n=>n+1)
+                setIssue('')
+            }catch(error){setIssue(error.message)}
+        },true)
     }
     const active=!match&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
@@ -285,14 +293,8 @@ function Home({app,root,revision,onReady}) {
         if(!app.editLayout){
             clear()
             select(null)
-            const request=++editRequest.current
-            const isCurrent=()=>editRequest.current===request
-            const opening=app.enterEditLayout(isCurrent)
-            const draft=app.editLayout?app.localSettingsDraft:await opening
-            if(!isCurrent()||!draft||draft!==app.localSettingsDraft)return
         }
-        if(!app.editLayout)return
-        show(section==='localEnginesDetails'?'管理引擎':'')
+        return withEditDraft(()=>show(section==='localEnginesDetails'?'管理引擎':''))
     }
     async function save(){
         if(!app.editLayout||app.localSettingsSaving)return

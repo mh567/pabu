@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v164');
+            assert.equal((await res.json()).cache,'pabu-v170');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -876,7 +876,7 @@ test('删除引擎取消时可定位原按钮，放弃修改后仍用提示前�
     const button=homeSource.match(/<button [^\n]*?删除引擎<\/button>/)[0];
     assert.ok(button.includes('data-return-key="delete-engine"'));
     const returns={current:new Map()},element={dataset:{returnKey:'delete-engine'}};
-    const show=homeFunction('show','const [group',{editRequest:{current:0},panel:'编辑引擎',root:{activeElement:{dataset:{}}},
+    const show=homeFunction('show','const [group',{editRequest:{current:{sequence:0}},panel:'编辑引擎',root:{activeElement:{dataset:{}}},
         returns,modal:{current:{scrollTop:0}},setPanel(){}});
     show('删除引擎',{element,top:89});
     assert.equal(returns.current.get('编辑引擎').top,89);
@@ -928,7 +928,7 @@ test('真实分类切换按短页落点连续往返，主动滚动更新阅读�
 
 test('跳过编辑页确认删除后，新引擎不继承旧编辑页返回记录',()=>{
     const returns={current:new Map()};
-    const context={editRequest:{current:0},returns,panel:'编辑引擎',root:{activeElement:{dataset:{returnKey:'delete-engine'}}},
+    const context={editRequest:{current:{sequence:0}},returns,panel:'编辑引擎',root:{activeElement:{dataset:{returnKey:'delete-engine'}}},
         modal:{current:{scrollTop:89}},setPanel(next){context.panel=next;}};
     const show=homeFunction('show','const [group',context);
     show('删除引擎');
@@ -1041,46 +1041,61 @@ for(const [icons,results,expected] of [
     assert.equal(writes.length,ids.length+2);
 });
 
-for(const success of [true,false])for(const action of ['返回设置','Esc','切换面板','重新编辑','继续编辑','新建草稿']){
-    test('等待引擎保存期间'+action+(success?'成功':'失败'),async()=>{
+function editHandlers(ctx){
+    const handler=(start,end)=>vm.runInNewContext('('+homeSource.slice(homeSource.indexOf(start),homeSource.indexOf(end,homeSource.indexOf(start)))+')',ctx);
+    ctx.withEditDraft=handler('async function withEditDraft(','async function appearance(');
+    return {
+        preview:handler('async function appearance(','const active=!match'),
+        edit:handler('async function edit(','async function save(')
+    };
+}
+
+for(const previewing of [false,true])for(const success of [true,false])for(const action of ['返回设置','Esc','切换面板','重新编辑','继续编辑','新建草稿']){
+    test((previewing?'主题预览':'进入编辑')+'等待引擎保存期间'+action+(success?'成功':'失败'),async()=>{
         const {app,document,nodes}=home();
         bindHomeSearch(app,document,nodes,directory(2).search);
         const gate=Promise.withResolvers(),panels=[];
-        let opened=0;
+        let opened=0,writes=0,stored;
+        app.config.themeStyle='liquid';
+        document.querySelector('#grid').querySelectorAll=()=>[];
         Object.assign(app,{v3:true,localQueue:Promise.resolve(),localPending:0,localSaved:structuredClone(app.config),
-            syncContextSnapshot:()=>({}),setLocalStatus(){},renderEngines(){},showToast(){},syncEditLayoutUI(){opened++;},
+            render(){},applyTheme(){},syncContextSnapshot:()=>({}),setLocalStatus(){},renderEngines(){},showToast(){},syncEditLayoutUI(){opened++;},
             setLocalDrawerOpen(){},updateLocalBackup(){},markSyncDirty(){},
             localStore:{async write(config){
                 await gate.promise;
-                if(!success)throw Error('写入失败');
+                if(++writes===1&&!success)throw Error('写入失败');
+                stored=structuredClone(config);
                 return {config,revision:2};
             }}});
-        const ctx={app,editRequest:{current:0},panel:'管理引擎',returns:{current:new Map()},root:{},
+        const ctx={app,editRequest:{current:{sequence:0}},panel:previewing?'外观与布局':'管理引擎',
+            previewTheme(){},redraw(){},setIssue:m=>assert.equal(m,''),returns:{current:new Map()},root:{},
             modal:{current:{querySelector:()=>null}},originalFields:{current:''},leaveTarget:null,removing:false,
             clear(){},select(){},setPanel(next){panels.push(next);ctx.panel=next;}};
         ctx.show=homeFunction('show','const [group',ctx);
-        const edit=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function edit('),homeSource.indexOf('async function save('))+')',ctx);
+        const {edit,preview}=editHandlers(ctx);
         const saving=nodes['#engineDropdown'].onclick({target:{closest:s=>s==='.engine-option'?{dataset:{id:'b'}}:null}});
-        const pending=[saving,edit('localEnginesDetails')];
+        const pending=[saving,previewing?preview('classic','dark'):edit('localEnginesDetails')];
         assert.ok(!app.editLayout&&!app.localSettingsDraft);
+        const otherPanel=previewing?'管理引擎':'外观与布局';
         if(action==='Esc'){
             vm.runInNewContext(homeSource.slice(homeSource.indexOf('function fields()'),homeSource.indexOf('useLayoutEffect(',homeSource.indexOf('function fields()')))+'cancelPanel({preventDefault(){}})',ctx);
         }else if(action!=='继续编辑'){
-            ctx.show(action==='切换面板'?'外观与布局':'偏好设置');
+            ctx.show(action==='切换面板'?otherPanel:'偏好设置');
         }
         let active;
         if(action==='新建草稿'){
             active=app.openEditDraft();
-            active.theme='dark';
+            active.theme='light';
+            active.showBookmarkIcons=true;
         }
-        const expected=action==='继续编辑'?[]:[action==='Esc'?'':action==='切换面板'?'外观与布局':'偏好设置'];
+        const expected=action==='继续编辑'?[]:[action==='Esc'?'':action==='切换面板'?otherPanel:'偏好设置'];
         if(action==='重新编辑'){
             ctx.show('管理引擎');
             pending.push(edit('localEnginesDetails'));
             expected.push('管理引擎');
         }
         const editing=['重新编辑','继续编辑'].includes(action);
-        if(editing)expected.push('管理引擎');
+        if(editing&&(!previewing||action==='重新编辑'))expected.push('管理引擎');
         gate.resolve();
         await Promise.all(pending);
         assert.deepEqual(panels,expected);
@@ -1088,11 +1103,41 @@ for(const success of [true,false])for(const action of ['返回设置','Esc','切
         assert.equal(opened,editing||active?1:0);
         if(active){
             assert.equal(app.localSettingsDraft,active);
-            assert.equal(active.theme,'dark');
+            assert.equal(active.theme,'light');
+            assert.equal(active.showBookmarkIcons,true);
         }else if(editing)assert.equal(app.localSettingsDraft.searchEngine,app.config.searchEngine);
         else assert.ok(!app.editLayout&&!app.localSettingsDraft);
+        if(previewing&&app.editLayout){
+            const draft=app.localSettingsDraft;
+            assert.equal(draft.themeStyle,action==='继续编辑'?'classic':'liquid');
+            if(action==='重新编辑'){
+                draft.searchEngines[0].name='新名称';
+                await app.saveEditSession();
+                assert.equal(stored.searchEngines[0].name,'新名称');
+                assert.equal(stored.searchEngine,success?'b':'a');
+                assert.equal(stored.themeStyle,'liquid');
+            }
+        }
     });
 }
+
+test('预览等待返回后再次检查面板，快速离开再打开不污染已建立的草稿',async()=>{
+    const gate=Promise.withResolvers(),draft={themeStyle:'liquid'};
+    const app={enterEditLayout:()=>gate.promise,changeDraftAppearance(){draft.themeStyle='classic';}};
+    const ctx={app,editRequest:{current:{sequence:0}},panel:'外观与布局',returns:{current:new Map()},
+        root:{},setPanel(next){ctx.panel=next;},previewTheme(){},redraw(){},setIssue(){}};
+    const show=homeFunction('show','const [group',ctx);
+    const {preview}=editHandlers(ctx);
+    const pending=preview('classic','auto');
+    Object.assign(app,{editLayout:true,localSettingsDraft:draft});
+    gate.resolve(draft);
+    show('偏好设置');
+    show('外观与布局');
+    await pending;
+    assert.equal(draft.themeStyle,'liquid');
+    await preview('classic','auto');
+    assert.equal(draft.themeStyle,'classic');
+});
 
 test('等待引擎回滚期间连续预览及打开编辑面板，共用草稿并保留主动修改',async()=>{
     const {app,document,nodes}=home();
@@ -1102,11 +1147,9 @@ test('等待引擎回滚期间连续预览及打开编辑面板，共用草稿�
     Object.assign(app,{v3:true,localQueue:Promise.resolve(),localPending:0,localSaved:structuredClone(app.config),
         syncContextSnapshot:()=>({}),setLocalStatus(){},renderEngines(){},showToast(){},syncEditLayoutUI(){},
         setLocalDrawerOpen(){},localStore:{async write(){writes++;await gate.promise;throw Error('写入失败');}}});
-    const editRequest={current:0};
-    const handler=(start,end)=>vm.runInNewContext('('+homeSource.slice(homeSource.indexOf(start),homeSource.indexOf(end,homeSource.indexOf(start)))+')',
-        {app,editRequest,clear(){},select(){},show:name=>panels.push(name),redraw(){},previewTheme:d=>previews.push(d),setIssue:m=>assert.equal(m,'')});
-    const preview=handler('async function appearance(','const active=!match');
-    const edit=handler('async function edit(','async function save(');
+    const editRequest={current:{sequence:0}};
+    const ctx={app,editRequest,clear(){},select(){},show:name=>panels.push(name),redraw(){},previewTheme:d=>previews.push(d),setIssue:m=>assert.equal(m,'')};
+    const {edit,preview}=editHandlers(ctx);
     const choose=id=>nodes['#engineDropdown'].onclick({target:{closest:s=>s==='.engine-option'?{dataset:{id}}:null}});
     const pending=[choose('b'),preview('classic','light'),edit(),choose('a'),choose('b'),edit('localEnginesDetails'),preview('classic','dark')];
     assert.ok(!app.editLayout&&!app.localSettingsDraft);
@@ -1122,7 +1165,9 @@ test('等待引擎回滚期间连续预览及打开编辑面板，共用草稿�
     draft.searchEngine='b';
     draft.showBookmarkIcons=true;
     await edit();
-    await preview('classic','light');
+    const immediate=preview('classic','light');
+    assert.equal(draft.theme,'light');
+    await immediate;
     assert.equal(app.localSettingsDraft,draft);
     assert.equal(draft.searchEngine,'b');
     assert.equal(draft.showBookmarkIcons,true);
