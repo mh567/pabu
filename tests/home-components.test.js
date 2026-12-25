@@ -956,6 +956,10 @@ test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
     assert.match(homeSource,/showDroplets=\{false\}/);
 });
 
+function iconToggle(app){
+    return vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function toggleIcons('),homeSource.indexOf('function edit('))+')',{app,redraw(){},setIconBusy(){},setIssue(){}});
+}
+
 test('网站图标沿用个人导航保存，失败还原，禁止覆盖并发更新',async()=>{
     for(const result of [true,false,'changed']){
         const previous={showBookmarkIcons:false,categories:[{id:'a'}]};
@@ -966,7 +970,7 @@ test('网站图标沿用个人导航保存，失败还原，禁止覆盖并发�
             if(result==='changed')this.config={other:true};
             return result===true;
         }};
-        const toggle=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function toggleIcons('),homeSource.indexOf('function edit('))+')',{app,redraw(){},setIconBusy(){},setIssue(){}});
+        const toggle=iconToggle(app);
         await toggle(true);
         if(result==='changed')assert.ok(app.config.other);
         else assert.equal(app.config.showBookmarkIcons,result);
@@ -983,4 +987,55 @@ test('目录只展开当前分类，保留其他分类的折叠记录',()=>{
         vm.runInNewContext(transformSync(source,{loader:'tsx'}).code+'\nfoldControl.onClick()',ctx);
     }
     assert.match(homeSource,/className="layoutRow">\s*\{foldControl\}/);
+});
+
+for(const [icons,results,expected] of [
+    [false,[true],'b'], [true,[false],'a'], [false,[false],'a'],
+    [false,[true,false],'b'], [true,[false,true],'a'], [false,[true,true,true],'b']
+])test('网站图标与记住引擎交错保存 '+[icons,...results],async()=>{
+    const {app,document,nodes}=home();
+    bindHomeSearch(app,document,nodes,directory(2).search);
+    const gate=Promise.withResolvers(),writes=[];
+    let stored=structuredClone(app.config),revision=1;
+    Object.assign(app,{v3:true,localQueue:Promise.resolve(),localPending:0,localSaved:structuredClone(stored),
+        localRevision:revision,canEditHome:()=>true,syncContextSnapshot:()=>({}),setLocalStatus(){},
+        render(){},renderEngines(){},showToast(){},updateLocalBackup(){},markSyncDirty(){},
+        localStore:{async write(config,base){
+            writes.push([config.showBookmarkIcons,config.searchEngine,base]);
+            if(writes.length===1)await gate.promise;
+            if(![icons,...results][writes.length-1])throw Error('写入失败');
+            stored=structuredClone(config);
+            return {config:stored,revision:++revision};
+        }}});
+    const saving=iconToggle(app)(true);
+    await new Promise(setImmediate);
+    const candidate=app.config;
+    const ids=results.map((_,i)=>i%2?'a':'b');
+    const clicks=ids.map(id=>nodes['#engineDropdown'].onclick({target:{
+        closest:selector=>selector==='.engine-option'?{dataset:{id}}:null
+    }}));
+    assert.equal(app.config,candidate);
+    assert.equal(candidate.searchEngine,ids.at(-1));
+    assert.equal(app.localPending,1+ids.length);
+    gate.resolve();
+    await Promise.all([saving,...clicks,app.localQueue]);
+    assert.equal(app.localPending,0);
+    assert.deepEqual(writes,[[true,'a',1],...ids.map((id,i)=>[icons,id,1+Number(icons)+results.slice(0,i).filter(Boolean).length])]);
+    assert.equal(stored.searchEngine,expected);
+    assert.equal(stored.showBookmarkIcons,icons);
+    assert.deepEqual(app.localSaved,stored);
+    assert.equal(app.config.searchEngine,expected);
+    assert.equal(app.config.showBookmarkIcons,icons);
+});
+
+test('长引擎列表只读时聚焦顶部关闭按钮，编辑时聚焦首行',()=>{
+    const effect=homeSource.slice(homeSource.indexOf('const d=modal.current\n        root.host.toggleAttribute'),homeSource.indexOf('},[panel,editing])'));
+    for(const editing of [false,true]){
+        let focused;
+        const dialog={open:true,querySelector:selector=>({focus(){focused=selector;}})};
+        vm.runInNewContext(effect,{editing,panel:'管理引擎',modal:{current:dialog},root:{host:{toggleAttribute(){}}},
+            originalFields:{},fields(){},setIssue(){},confirmRemoval(){},returns:{current:new Map()}});
+        assert.equal(dialog.scrollTop,0);
+        assert.equal(focused,editing?'.rows button':'.title button');
+    }
 });

@@ -689,6 +689,8 @@
             const candidate = window.NavigationSchema.normalizeLegacy(
                 window.NavigationSchema.publicConfig(structuredClone(config))
             );
+            // 图标保存期间，后续引擎选择的快照还带着未确认的图标值。
+            const followsIcons = config === this.pendingIconConfig;
             const draft = (undo || replacement) && this.localDraftKey();
             const owner = this.syncRestoring && !this.startupSyncOwner ? null : this.syncContextSnapshot();
             this.localPending++;
@@ -704,6 +706,7 @@
                         const comparison = { ...cloud, revision: baseRevision, updatedAt, generation: owner.generation };
                         await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison } });
                     }
+                    if (followsIcons) candidate.showBookmarkIcons = this.localSaved.showBookmarkIcons;
                     const record = await this.localStore.write(candidate, this.localRevision, undo, replacement, owner);
                     if (this.storagePaused) return false;
                     this.updateLocalBackup(record);
@@ -5397,8 +5400,15 @@
                 this.nextSearchEngine = null;
                 if (this.temporaryEngineMode) this.nextSearchEngine = option.dataset.id;
                 else if (option.dataset.id !== this.config.searchEngine) {
-                    this.config.searchEngine = option.dataset.id;
-                    this.saveLocalNavigation();
+                    const config = this.config;
+                    config.searchEngine = option.dataset.id;
+                    const saving = this.saveLocalNavigation();
+                    if (this.v3) saving.then(saved => {
+                        if (!saved && this.localQueue === saving && this.config === config) {
+                            config.searchEngine = this.localSaved.searchEngine;
+                            this.renderEngines();
+                        }
+                    });
                 }
                 this.renderEngines();
                 input.focus();

@@ -10,6 +10,10 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await site.start();
     const config = await (await site.request('/api/config')).json();
     config.showBookmarkIcons = true;
+    config.searchEngines = Array.from({length:50},(_,i)=>({
+        id:'engine_'+i, name:'搜索引擎'+i, url:site.base+'/search/'+('long/'.repeat(12))+i+'?q='
+    }));
+    config.searchEngine = config.searchEngines[0].id;
     config.categories = Array.from({length:12},(_,i)=>({
         id:'cat_'+i, name:'类别'+(i+1),
         bookmarks:Array.from({length:i<2?120:12},(_,j)=>({
@@ -48,7 +52,12 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await preferences.click();
     const dialog=home.locator('dialog');
     assert.equal(await dialog.getByText(/多端同步|使用说明/).count(),0);
-    await dialog.getByText('搜索引擎',{exact:true}).click();
+    await dialog.getByRole('button',{name:/^搜索引擎/}).press('Enter');
+    await dialog.locator('.engineSummary').waitFor();
+    assert.ok(await dialog.locator('.title button').evaluate(el=>{
+        const box=el.getBoundingClientRect(), bounds=el.closest('dialog').getBoundingClientRect();
+        return el.getRootNode().activeElement===el && box.top>=bounds.top && box.bottom<=bounds.bottom;
+    }));
     assert.equal(await home.locator('.editing').count(),0);
     await page.keyboard.press('Escape');
     await preferences.click();
@@ -234,6 +243,12 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await page.locator('.help-close').waitFor();
     assert.equal(await page.locator('.help-content details').count(),0);
     await page.keyboard.press('Escape');
-    await home.locator('.edit').getByText('取消').click();
+    await page.locator('.help-close').waitFor({state:'hidden'});
+    await preferences.waitFor();
+    assert.equal(await home.locator('.edit').count(),0);
+    await home.locator('[aria-label="编辑导航"]').click();
+    await home.locator('.edit').waitFor();
+    await home.locator('.edit').getByText('取消',{exact:true}).click();
+    await home.locator('.edit').waitFor({state:'detached'});
     await home.locator('[aria-label="编辑导航"]').waitFor();
 });

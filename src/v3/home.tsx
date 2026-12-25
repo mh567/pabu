@@ -262,14 +262,19 @@ function Home({app,root,revision,onReady}) {
         app.config=candidate
         try{
             app.render()
-            if(!await app.saveLocalNavigation(candidate))throw Error(app.localError||'图标设置未能保存')
+            const saving=app.saveLocalNavigation(candidate)
+            app.pendingIconConfig=candidate
+            if(!await saving)throw Error(app.localError||'图标设置未能保存')
         }catch(error){
             if(app.config===candidate){
-                app.config=previous
+                candidate.showBookmarkIcons=previous.showBookmarkIcons
                 app.render()
             }
             setIssue(error.message)
-        }finally{setIconBusy(false)}
+        }finally{
+            if(app.pendingIconConfig===candidate)app.pendingIconConfig=null
+            setIconBusy(false)
+        }
     }
     function edit(section='') {
         if(!app.canEditHome()||app.localSettingsSaving||iconBusy)return
@@ -333,7 +338,7 @@ function Home({app,root,revision,onReady}) {
             const trigger=saved&&[...d.querySelectorAll('[data-return-key]')].find(
                 el=>!el.disabled&&el.dataset.returnKey===saved.trigger)
             const target=trigger||d.querySelector(panel==='导航备份'?'.choose':['新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
-                panel==='管理引擎'?(editing?'.rows button':'.primary'):panel==='网站图标'?'input':'.title button')
+                panel==='管理引擎'&&editing?'.rows button':panel==='网站图标'?'input':'.title button')
             d.scrollTop=trigger?saved.top:0
             target?.focus({preventScroll:true})
             if(trigger)trigger.scrollIntoView({block:'nearest',inline:'nearest'})
