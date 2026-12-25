@@ -4029,6 +4029,7 @@
          * 一次检查（读）。四个触发点共用：打开、恢复可见、网络恢复、30 秒轮询。
          */
         async syncPullCheck() {
+            if (this.v3 && navigator.onLine === false) return;
             if (this.localPending || this.localError) return;
             if (!this.syncConnection || !this.canRunOrdinarySync()) return;
             // 用户正在裁决的两份内容必须保持稳定，轮询不能把冲突静默变成已同步。
@@ -4036,6 +4037,7 @@
             if (this.syncChecking && this.syncContextHeld(this.syncChecking)) return;
             const context = this.syncContextSnapshot();
             this.syncChecking = context;
+            const current = () => this.syncChecking === context && this.syncContextHeld(context);
             this.syncVerified = null;
             // ⚠️ 判据是**内容指纹**而不是 `localRevision`：后者只是导航那条记录的
             // 修订号，模块开关/布局改了它不动，于是「飞行期间的模块改动」检测不到、
@@ -4045,7 +4047,7 @@
                 const cloud = await API.get('/api/sync/config', { token: this.syncConnection.deviceToken });
                 // 以个人空间、设备及连接代次核对归属。管理员会话独立处理。
                 // 本机编辑和内容指纹在下方采用云端之前复核。
-                if (!this.syncContextHeld(context)) return;
+                if (!current()) return;
                 this.validateSyncCloud(cloud, context);
                 const resuming = this.syncResumeCheck && this.syncContextHeld(this.syncResumeCheck);
                 if (resuming) {
@@ -4138,7 +4140,7 @@
                 if (this.storagePaused) return;
                 this.setSyncStatus(this.syncSettledStatus());
             } catch (error) {
-                if (!this.syncContextHeld(context)) return;
+                if (!current()) return;
                 if (this.canHandleSyncReadError(error) && await this.handleSyncTerminal(error)) return;
                 this.setSyncStatus(navigator.onLine === false ? 'pending' : 'failed');
             } finally {
@@ -4148,6 +4150,7 @@
 
         // 同步裁决与普通导航共用一次事务。确认提交后才替换页面中的已保存内容。
         async applyCloudConfig(cloud) {
+            const networkEpoch = this.syncNetworkEpoch;
             const context = this.syncContextSnapshot();
             const local = this.syncPayload();
             const connection = { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation };
@@ -4178,7 +4181,7 @@
             if (this.storagePaused) return;
             this.syncUploadedPayloadKey = key;
             this.adoptCloudConfig(cloud, record.ordinary, isCurrent());
-            if (this.v3) this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key, at: Date.now() };
+            if (this.v3 && networkEpoch === this.syncNetworkEpoch) this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key, at: Date.now() };
         }
 
         /**
@@ -4284,6 +4287,9 @@
 
         /** 断网：有没传完的就明确显示「离线，待同步」。 */
         onSyncOffline() {
+            // 释放在途核对，旧请求不再持有凭证，复网后可立即重新核对。
+            this.syncChecking = false;
+            this.syncNetworkEpoch = (this.syncNetworkEpoch || 0) + 1;
             this.syncVerified = null;
             if (this.syncConnection?.personalPaused || this.syncConflict || this.syncConnection?.comparison) return;
             if (this.syncConnection && this.syncPending) this.setSyncStatus('pending');
@@ -6102,12 +6108,11 @@
         addDraftBookmark(draft, [title, url, iconUrl, category]) {
             const index = draft.categories.findIndex(c => c.id === category);
             if (index < 0) throw Error('请先创建或选择分类');
-            const categories = draft.categories.slice();
+            const categories = structuredClone(draft.categories);
             const item = { id: uid(), title, url, ...(iconUrl ? { iconUrl } : {}) };
-            const target = categories[index];
-            categories[index] = { ...target, bookmarks: [...target.bookmarks, item] };
+            categories[index].bookmarks.push(item);
+            window.NavigationSchema.appendRanks({ categories }, [item]);
             this.applyDraftCategories(draft, categories);
-            window.NavigationSchema.appendRanks(draft);
             return item.id;
         }
 
@@ -6123,8 +6128,9 @@
             });
             if (!result) return;
             const [title, url, iconUrl] = result.values;
-            cat.bookmarks.push({ id: uid(), title: title.trim(), url: url.trim(), ...(iconUrl.trim() ? { iconUrl: iconUrl.trim() } : {}) });
-            window.NavigationSchema.appendRanks(surface.getConfig());
+            const item = { id: uid(), title: title.trim(), url: url.trim(), ...(iconUrl.trim() ? { iconUrl: iconUrl.trim() } : {}) };
+            cat.bookmarks.push(item);
+            window.NavigationSchema.appendRanks(surface.getConfig(), [item]);
             this.renderGrid(surface);
             surface.changed();
             // 提示语要指向真正能提交这次改动的那颗按钮。

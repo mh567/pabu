@@ -94,8 +94,13 @@ async function release(contexts, close) {
 }
 
 const chromium = {
-    async launch() {
-        const browser = await require('playwright').chromium.launch(options());
+    async launch({ classicScrollbars = false } = {}) {
+        const launchOptions = options();
+        if (classicScrollbars) {
+            launchOptions.ignoreDefaultArgs = ['--hide-scrollbars'];
+            launchOptions.args = [...launchOptions.args, '--disable-overlay-scrollbar'];
+        }
+        const browser = await require('playwright').chromium.launch(launchOptions);
         return {
             async newContext(opts) { return protect(await browser.newContext(opts)); },
             close: () => release(browser.contexts(), async () => {

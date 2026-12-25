@@ -78,9 +78,13 @@ function moveAll(config, from, to) {
     items.splice(end, 0, items.splice(start, 1)[0]);
     items.forEach((item, index) => { item.allRank = index; });
 }
-function appendRanks(config) {
-    const items = allBookmarks(config);
-    if (items[0]?.allRank !== undefined) items.forEach((item, index) => { item.allRank = index; });
+// 混合数据中，原有未编号项排在新增项之前。批量新增保留输入顺序。
+function appendRanks(config, additions = []) {
+    const added = new Set(additions);
+    const previous = allBookmarks(config).filter(item => !added.has(item));
+    if (previous[0]?.allRank !== undefined) {
+        previous.concat(additions).forEach((item, index) => { item.allRank = index; });
+    }
 }
 const schema = { allBookmarks, moveAll, appendRanks, validate, publicConfig, FIELDS, THEMES, appearance, normalizeLegacy };
 if (typeof module !== 'undefined' && module.exports) module.exports = schema;

@@ -118,3 +118,25 @@ test('BK04 HTML 导出含空分类和同名分类，导入仅合并有效网址�
     assert.deepEqual(config.categories.map(c=>c.name),['工作']);
     assert.deepEqual(config.categories[0].bookmarks.map(b=>b.title),['已有','第二条']);
 });
+
+test('缓存 188 原校验器首次加载新版备份模块仍可合并 HTML',()=>{
+    const vm=require('node:vm'),fs=require('node:fs');
+    const ctx=vm.createContext({TextEncoder,URL});
+    // ba34c932 的实际 core 脚本，保持旧标签页的内存接口。
+    vm.runInContext(fs.readFileSync('tests/fixtures/navigation-schema-188.js','utf8'),ctx);
+    assert.equal(ctx.NavigationSchema.appendRanks,undefined);
+    vm.runInContext(fs.readFileSync('public/bookmark-backup.js','utf8'),ctx);
+    const result=ctx.BookmarkBackup.mergeHtml('<DL><DT><A HREF="https://fresh.test/">新增</A></DL>',base());
+    assert.equal(result.added,1);
+    assert.equal(ctx.NavigationSchema.validate(result.config).categories.at(-1).bookmarks[0].title,'新增');
+});
+
+test('混合排序 HTML 新增按文件顺序追加，不穿插已有未编号项',()=>{
+    const config=base();
+    config.categories[0].bookmarks[0].allRank=12;
+    config.categories.push({id:'b',name:'学习',bookmarks:[{id:'u',title:'原有',url:'https://old.test/'}]});
+    const result=backup.mergeHtml('<DL><DT><H3>学习</H3><DL><DT><A HREF="https://first.test/">甲</A></DL>'+
+        '<DT><H3>工作</H3><DL><DT><A HREF="https://next.test/">乙</A></DL></DL>',config);
+    assert.deepEqual(schema.allBookmarks(result.config).map(b=>b.title),['已有','原有','甲','乙']);
+    assert.equal(config.categories[1].bookmarks[0].allRank,undefined);
+});

@@ -1384,3 +1384,32 @@ test('R06 重置读失败后可见性恢复禁止再用旧设备令牌轮询',as
     assert.equal(h.calls.posts.length,1);
     assert.deepEqual(h.calls.gets.map(x=>x.opts.token),['fresh','fresh']);
 });
+
+for(const late of ['旧响应先到','旧响应后到','旧错误后到'])test('复网核对隔离断网前请求 '+late,async()=>{
+    const old=Promise.withResolvers(),fresh=Promise.withResolvers();
+    const {app,calls,flush,clock}=makeHarness({get:(_,n)=>n===1?old.promise:fresh.promise});
+    const {syncBadge}=await import('../src/v3/editor.mjs');
+    app.v3=true;
+    const state=()=>syncBadge(app,true,clock.now()).state;
+    const prior=app.syncPullCheck();
+    app.onSyncOffline();
+    const current=app.onSyncOnline();
+    await flush(20);
+    if(late==='旧响应先到'){
+        old.resolve(cloudOf());
+        await prior;
+        assert.notEqual(state(),'synced');
+        assert.ok(app.syncChecking);
+    }
+    assert.equal(calls.gets.length,2);
+    fresh.resolve(cloudOf());
+    await current;
+    assert.equal(state(),'synced');
+    const proof=app.syncVerified;
+    if(late==='旧错误后到')old.reject(Error('过时的错误'));
+    else old.resolve(cloudOf());
+    await prior;
+    assert.equal(app.syncVerified,proof);
+    assert.equal(state(),'synced');
+    assert.equal(app.syncChecking,false);
+});

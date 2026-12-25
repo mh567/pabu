@@ -6,13 +6,13 @@ const bcrypt = require('bcrypt');
 const { installation } = require('../helpers/installation');
 const { chromium } = require('../helpers/browser-host.cjs');
 
-async function open(t,width,path) {
+async function open(t,width,path,classicScrollbars=false) {
     assert.equal(process.env.PABU_BROWSER_ISOLATED,'1');
     const site=await installation(t);
     const password='StrongPass123!';
     fs.writeFileSync(site.dir+'/.admin-password.json',JSON.stringify({passwordHash:await bcrypt.hash(password,4)}));
     await site.start();
-    const browser=await chromium.launch();
+    const browser=await chromium.launch({classicScrollbars});
     t.after(()=>browser.close());
     const context=await browser.newContext({viewport:{width,height:700},serviceWorkers:'block'});
     const page=await context.newPage();
@@ -41,26 +41,48 @@ async function open(t,width,path) {
 const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(scrollY)))));
 
-test('长短分类连续点击与键盘切换，编辑态、主动滚动及低高度',async t=>{
-    const page=await open(t,390,'/v3/');
-    const home=page.locator('#v3Home'),rail=home.locator('.rail'),tabs=rail.locator('[role=radio]');
-    const a=tabs.nth(1),b=tabs.nth(2);
+async function checkGutter(t,classic) {
+    const page=await open(t,390,'/v3/',classic);
+    const home=page.locator('#v3Home'),tabs=home.locator('.rail [role=radio]');
+    await tabs.first().waitFor();
+    if(classic)await page.addStyleTag({content:'html::-webkit-scrollbar{width:17px;background:#222}html::-webkit-scrollbar-thumb{background:#888}'});
     const bounds=()=>home.locator('main').evaluate(el=>{
         const {left,width}=el.getBoundingClientRect();
         return [left,width];
     });
-    const overlay=await bounds();
-    await b.click();
-    assert.deepEqual(await bounds(),overlay);
-    await tabs.first().click();
-    // 在覆盖式滚动条环境中也要求浏览器尝试渲染带固定宽度的滚动条。
-    await page.addStyleTag({content:'html::-webkit-scrollbar{width:17px;background:#222}html::-webkit-scrollbar-thumb{background:#888}'});
     await settle(page);
     const full=await bounds();
-    console.log('分类栏宽度核对', {overlay,full});
-    await home.locator('[aria-label="偏好设置"]').click();
-    assert.deepEqual(await bounds(),full);
-    await page.keyboard.press('Escape');
+    const measure=async(phase,locked)=>{
+        await settle(page);
+        const {gap,hidden}=await page.evaluate(()=>({
+            gap:innerWidth-document.documentElement.clientWidth,
+            hidden:getComputedStyle(document.documentElement).overflowY==='hidden'
+        }));
+        const actual=await bounds();
+        console.log('滚动条',classic?'经典':'覆盖',phase,gap,actual);
+        assert.equal(hidden,locked);
+        if(!locked)assert.ok(classic?gap>0:gap===0);
+        assert.deepEqual(actual,full);
+    };
+    for(const [tab,name] of [[tabs.first(),'长页'],[tabs.last(),'短页']]){
+        await tab.click();
+        await measure(name,false);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight>innerHeight),name==='长页');
+        await home.locator('[aria-label="偏好设置"]').click();
+        await measure(name+'锁滚',true);
+        await page.keyboard.press('Escape');
+        await measure(name+'恢复',false);
+    }
+    await tabs.first().click();
+    await measure('返回全部',false);
+    return {page,bounds,full};
+}
+
+test('长短分类连续点击与键盘切换，编辑态、主动滚动及低高度',async t=>{
+    await checkGutter(t,false);
+    const {page,bounds,full}=await checkGutter(t,true);
+    const home=page.locator('#v3Home'),rail=home.locator('.rail'),tabs=rail.locator('[role=radio]');
+    const a=tabs.nth(1),b=tabs.nth(2);
     await a.click();
     for(const edit of [false,true]){
         if(edit){

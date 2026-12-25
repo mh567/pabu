@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v194');
+            assert.equal((await res.json()).cache,'pabu-v200');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -1201,4 +1201,24 @@ test('V3 同步提示只认可当前连接最新核对过的内容',async()=>{
     assert.notEqual(syncBadge(app,false,1100).state,'synced');
     assert.notEqual(syncBadge(app,true,91000).state,'synced');
     assert.notEqual(syncBadge(app,true,900).state,'synced');
+});
+
+for(const mode of ['草稿','旧版','画布'])test('混合排序新增保留旧顺序 '+mode,async()=>{
+    const app=editingHome(),schema=require('../public/navigation-schema');
+    const config=mode==='草稿'?app.localSettingsDraft:app.config;
+    config.categories[0].bookmarks[1].allRank=17;
+    const before=schema.allBookmarks(config).map(b=>b.title);
+    const fields=['追加项','https://new.test/','','one'];
+    if(mode==='草稿')app.addDraftBookmark(config,fields);
+    else{
+        app.v3=mode==='画布';
+        const surface={getConfig:()=>config,changed(){}};
+        if(app.v3)app.siteSurface=surface;
+        else app.homeSurface=surface;
+        app.showUiDialog=async()=>({values:fields});
+        app.showToast=()=>{};
+        await app.addHomeBookmark(0,surface);
+    }
+    assert.deepEqual(Array.from(schema.allBookmarks(config),b=>b.title),[...before,'追加项']);
+    schema.validate(config);
 });

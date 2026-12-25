@@ -113,14 +113,16 @@ function suite(app, b, name) {
             await s.click('[data-tab=text]');
             await s.fill('[data-panel=text] textarea', text);
         } else {
-            await s.fill('#searchInput', '>' + text.split('\n')[0]);
+            await ownedFill(s, '#searchInput', '>' + text.split('\n')[0]);
             assert.ok(await unload(s));
+            // 经典首页直接在搜索框编写，独立分享页才使用工作区。
             await s.click('#captionShareText');
-            await s.fill('[data-panel=text] textarea', text);
+            assert.ok(await s.locator('#searchForm.paste-mode #searchInput').isVisible());
+            await ownedFill(s, '#searchInput', '>' + text);
         }
         assert.ok(await unload(s));
         stage('submit text');
-        await s.click('[data-send]');
+        await s.click(stand ? '[data-send]' : '#searchForm button[type=submit]');
         if (stand) await protect(s);
         await submit(s);
         stage('result');

@@ -122,12 +122,39 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
         assert.notEqual(await badge.getAttribute('data-state'),'synced');
     } finally { gate.resolve(); }
     await third.locator('#v3Home .tool[data-state=synced] .ok').waitFor();
+    // 两次 GET 均走回环 HTTP。在浏览器拿到响应后延迟交给应用，断网不取消旧响应。
+    await third.evaluate(()=>{
+        const original=window.fetch;
+        const gates=[Promise.withResolvers(),Promise.withResolvers()];
+        window.reads=0;
+        window.releaseRead=i=>gates[i].resolve();
+        window.restoreRead=()=>{window.fetch=original;gates.forEach(g=>g.resolve());};
+        window.fetch=async(...args)=>{
+            const response=await original(...args);
+            if(new URL(response.url).pathname==='/api/sync/config'&&response.ok){
+                const gate=gates[window.reads++];
+                if(gate)await gate.promise;
+            }
+            return response;
+        };
+        window.oldPull=app.syncPullCheck();
+    });
     try {
+        await third.waitForFunction(()=>window.reads===1);
         await context.setOffline(true);
         await third.locator('#v3Home .tool[data-state=offline]').waitFor();
         assert.equal(await badge.locator('.ok').count(),0);
-    } finally { await context.setOffline(false); }
-    await third.locator('#v3Home .tool[data-state=synced]').waitFor();
+        await context.setOffline(false);
+        await third.waitForFunction(()=>window.reads===2,null,{timeout:4000});
+        await third.evaluate(async()=>{window.releaseRead(0);await window.oldPull;});
+        assert.equal(await third.evaluate(()=>!!app.syncVerified),false);
+        assert.equal(await badge.locator('.ok').count(),0);
+        await third.evaluate(()=>window.releaseRead(1));
+        await third.locator('#v3Home .tool[data-state=synced] .ok').waitFor();
+    } finally {
+        await context.setOffline(false);
+        await third.evaluate(()=>window.restoreRead());
+    }
 
     await first.locator('#syncBtn').click();
     const dialog = await first.locator('#syncDialog').elementHandle();

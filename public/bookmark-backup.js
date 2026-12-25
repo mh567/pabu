@@ -107,7 +107,8 @@
                 try { knownUrls.add(new URL(bookmark.url).href); } catch {}
             }
         }
-        let added = 0, invalid = 0, duplicates = 0;
+        const additions = [];
+        let invalid = 0, duplicates = 0;
         const initialCount = result.categories.reduce((sum, group) => sum + group.bookmarks.length, 0);
         const categoryMap = new Map(result.categories.map(category => [category.name.trim().toLocaleLowerCase(), category]));
         let looseCategory = null;
@@ -120,7 +121,7 @@
             }
             const url = parsed.href;
             if (knownUrls.has(url)) { duplicates++; continue; }
-            if (url.length > 4096 || initialCount + added >= 2000) { invalid++; continue; }
+            if (url.length > 4096 || initialCount + additions.length >= 2000) { invalid++; continue; }
             let category;
             if (row.category) {
                 const key = row.category.trim().toLocaleLowerCase();
@@ -145,13 +146,15 @@
                 }
                 category = looseCategory;
             }
-            category.bookmarks.push({ id: nextId(usedIds), title: row.title.slice(0, 200), url });
+            const item = { id: nextId(usedIds), title: row.title.slice(0, 200), url };
+            category.bookmarks.push(item);
+            additions.push(item);
             knownUrls.add(url);
-            added++;
         }
-        if (added) schema.appendRanks(result);
+        // 模块按需加载，仍打开的旧页面可能没有全部排序接口。
+        if (additions.length) schema.appendRanks?.(result, additions);
         schema.validate(result);
-        return { config: result, added, invalid, duplicates };
+        return { config: result, added: additions.length, invalid, duplicates };
     }
 
     function toHtml(config) {

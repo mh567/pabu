@@ -606,9 +606,11 @@
                 const item = { id: uid(), title: name, url, ...(icon ? { iconUrl: icon } : {}) };
                 const candidate = this.siteCandidate('site');
                 candidate.categories.find(c => c.id === id).bookmarks.push(item);
+                window.NavigationSchema.appendRanks?.(candidate, [item]);
                 try { window.NavigationSchema.validate(candidate); }
                 catch (error) { this.showToast(error.message, 'error'); return false; }
                 destination.bookmarks.push(item);
+                window.NavigationSchema.appendRanks?.(config, [item]);
                 this.renderGrid(surface);
                 surface.changed();
                 return true;

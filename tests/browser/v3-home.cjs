@@ -466,3 +466,59 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
     await edit.waitFor();
     assert.deepEqual(await labels(),expected);
 });
+
+test('分类触控快速纵滑、横滑与长按排序分离',async t=>{
+    const site=await installation(t);
+    await site.start();
+    const config=await (await site.request('/api/config')).json();
+    config.showBookmarkIcons=false;
+    config.categories=Array.from({length:12},(_,i)=>({
+        id:'c'+i,name:'分类'+i,bookmarks:Array.from({length:8},(_,j)=>({
+            id:i+'_'+j,title:'标题'+j,url:site.base+'/'+i+'/'+j
+        }))
+    }));
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const context=await browser.newContext({viewport:{width:390,height:700},hasTouch:true,isMobile:true,
+        serviceWorkers:'block',reducedMotion:'reduce'});
+    await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
+    const page=await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(site.base+'/v3/');
+    const home=page.locator('#v3Home'),rail=home.locator('.category'),tabs=rail.locator('.editTab [role=radio]');
+    await home.getByLabel('编辑导航').click();
+    await tabs.first().waitFor();
+    const cdp=await context.newCDPSession(page);
+    const swipe=async(dx,dy,hold=false)=>{
+        const {x,y,width,height}=await tabs.nth(1).boundingBox();
+        const a={x:x+width/2,y:y+height/2};
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
+        try{
+            if(hold)await page.waitForTimeout(270);
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:a.x+dx,y:a.y+dy}]});
+        }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+        await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    };
+    try{
+        const before=await tabs.allTextContents();
+        await swipe(3,-60);
+        assert.ok(await page.evaluate(()=>scrollY>40),'纵滑应滚动页面');
+        assert.equal(await rail.evaluate(el=>el.scrollLeft),0);
+        await page.evaluate(()=>scrollTo(0,0));
+        await swipe(-78,3);
+        assert.ok(await rail.evaluate(el=>el.scrollLeft>50));
+        assert.equal(await page.evaluate(()=>scrollY),0);
+        assert.deepEqual(await tabs.allTextContents(),before);
+        assert.equal(await rail.locator('[aria-checked=true]').innerText(),'全部');
+        await rail.evaluate(el=>el.scrollLeft=0);
+        await swipe((await tabs.first().boundingBox()).x-(await tabs.nth(1).boundingBox()).x,0,true);
+        assert.deepEqual(await tabs.allTextContents(),[before[1],before[0],...before.slice(2)]);
+        assert.equal(await home.locator('dialog[open]').count(),0);
+    }finally{
+        await cdp.detach();
+        const changed=await page.evaluate(()=>app.localSettingsChanged());
+        await home.locator('.editActions').getByText('取消').click();
+        if(changed)await page.locator('.ui-dialog button[type=submit]').click();
+        await home.getByLabel('编辑导航').waitFor();
+    }
+});

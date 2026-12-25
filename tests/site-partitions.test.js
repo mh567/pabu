@@ -760,7 +760,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=194'));
+        assert.ok(assets.includes('core/app.js?v=200'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4436,4 +4436,17 @@ test('新版方向键及概览链接聚焦标签时保持分区滚动位置',()=
     ctx.window.matchMedia=()=>({matches:false});
     keydown({key:'ArrowRight',preventDefault(){}});
     assert.equal(scroll,0,'桌面标签栏仍可跟随焦点独立滚动');
+});
+
+test('混合排序后台列表新增追加到全部末尾',async()=>{
+    const {app}=fixture();
+    app.v3=true;
+    app.siteConfig.categories[0].bookmarks[0].allRank=4;
+    app.siteConfig.categories.push({id:'other',name:'其他',bookmarks:[{id:'u',title:'原有',url:'https://old.test/'}]});
+    app.siteSurface={getConfig:()=>app.siteConfig,changed(){}};
+    app.renderGrid=()=>{};
+    app.showUiDialog=async()=>({values:['追加项','https://new.test/','c','']});
+    assert.equal(await app.addSiteListLink('c'),true);
+    const saved=schema.validate(app.siteCandidate('site'));
+    assert.deepEqual(Array.from(schema.allBookmarks(saved),b=>b.title),['初始','原有','追加项']);
 });

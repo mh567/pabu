@@ -51,12 +51,14 @@ export function sortProps(root, drag, kind, id, move) {
             const state = drag.current
             if (!state || state.pointer !== event.pointerId) return
             if (!state.moved && Math.hypot(event.clientX-state.x,event.clientY-state.y)<8) return
-            if (!state.moved) state.scrolling = event.timeStamp < state.holdUntil
+            const box = state.source.closest('.category')
+            if (!state.moved && event.timeStamp < state.holdUntil) {
+                state.scrolling = box && Math.abs(event.clientX-state.x)>Math.abs(event.clientY-state.y) ? 'x' : 'y'
+            }
             state.moved = true
             state.source.dataset.dragged = 'true'
-            const box = state.source.closest('.category')
             if (state.scrolling) {
-                if (box) box.scrollLeft += state.x-event.clientX
+                if (state.scrolling === 'x') box.scrollLeft += state.x-event.clientX
                 else window.scrollBy(0,state.y-event.clientY)
                 state.x = event.clientX
                 state.y = event.clientY
