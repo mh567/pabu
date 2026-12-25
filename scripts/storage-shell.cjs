@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '148';
+const development = '150';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
