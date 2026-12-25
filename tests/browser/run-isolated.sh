@@ -28,7 +28,7 @@ for count in 3 11; do
 done
 run position-focus 6 --test --test-reporter=tap tests/browser/position-focus.cjs
 grep -Fx '# tests 6' "$out/position-focus.log"
-run business 20 --test --test-reporter=tap --test-concurrency=1 \
+run business 22 --test --test-reporter=tap --test-concurrency=1 \
     tests/browser/{engine-dropdown,local-navigation,site-admin,sync-space,themes}.cjs
 for group in imported initial; do test -s "$out/$group/pabu-navigation.json"; done
 run layout 8 --test --test-reporter=tap tests/browser/group-layout.cjs
