@@ -14,7 +14,7 @@
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
 
-新版首页组件变更后执行 `node scripts/build-v3.mjs`，原型样式和壁纸位于 `public/v3`。更新 version.json 后执行 `node scripts/storage-shell.cjs` 同步首页版本。本轮开发缓存为 206，恢复演练使用 207。v0.10.4 候选缓存代号为 188，恢复演练使用 189。此前开发缓存为 182，恢复演练预留 183。上轮开发缓存 176，恢复演练预留 177。此前开发缓存 170，恢复演练预留 171。此前开发缓存 164，恢复演练预留 165。此前开发缓存 158，恢复演练预留 159。此前开发缓存 152，恢复演练预留 153。v0.10.3 候选缓存代号为 150，恢复演练使用 151。开发缓存 148 和演练代号 149 已占用。开发缓存 146 和演练代号 147 已保留。开发缓存 144 和演练代号 145 已保留。开发缓存 142 和演练代号 143 已保留。v0.10.2 发布缓存代号为 140，恢复演练使用 141。开发缓存 138 和演练代号 139 已使用。v0.10.1 发布缓存代号为 136，开发缓存 134 和演练代号 135 已使用。v0.10.0 发布缓存代号为 132，回退与恢复演练使用 132-safe、132-compat 和 133。开发验收缓存 130 和恢复演练代号 131 已使用。
+新版首页组件变更后执行 `node scripts/build-v3.mjs`，原型样式和壁纸位于 `public/v3`。更新 version.json 后执行 `node scripts/storage-shell.cjs` 同步首页版本。本轮开发缓存为 212，恢复演练使用 213。v0.10.4 候选缓存代号为 188，恢复演练使用 189。此前开发缓存为 182，恢复演练预留 183。上轮开发缓存 176，恢复演练预留 177。此前开发缓存 170，恢复演练预留 171。此前开发缓存 164，恢复演练预留 165。此前开发缓存 158，恢复演练预留 159。此前开发缓存 152，恢复演练预留 153。v0.10.3 候选缓存代号为 150，恢复演练使用 151。开发缓存 148 和演练代号 149 已占用。开发缓存 146 和演练代号 147 已保留。开发缓存 144 和演练代号 145 已保留。开发缓存 142 和演练代号 143 已保留。v0.10.2 发布缓存代号为 140，恢复演练使用 141。开发缓存 138 和演练代号 139 已使用。v0.10.1 发布缓存代号为 136，开发缓存 134 和演练代号 135 已使用。v0.10.0 发布缓存代号为 132，回退与恢复演练使用 132-safe、132-compat 和 133。开发验收缓存 130 和恢复演练代号 131 已使用。
 
 ### B09 回退演练
 
@@ -22,9 +22,9 @@
 
 ```sh
 mkdir tmp/pabu-shell
-node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 206
-node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 206
-node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 207
+node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 212
+node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 212
+node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 213
 ```
 
 脚本在父目录创建 .pabu-v 开头的独占登记文件，已登记或构建中断的代号均需更换。跨构建机或跨目录仍需核对实际发布台账。归档每套目录外的 SHA-256 文件清单，逐项校验并确认兼容包与正常包的 app.js 和 local-navigation.js 一致。仅打包公开静态目录。保留历史只读包与本地数据库，禁止恢复旧写入器或强制刷新已有页面。演练覆盖离线中断、两级回退及恢复。真实工作线程切换和旧标签写入仍需授权隔离页验证。

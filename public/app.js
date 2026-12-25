@@ -2727,7 +2727,11 @@
                     this.syncUploadedPayloadKey !== key || this.syncPayloadKey() !== key) return;
                 this.syncVerified = { connection: this.syncConnection, revision, key, at: Date.now() };
             };
-            return { current, check, verify };
+            // 复网事件可能早于提交完成通知，接入本机结果后补做一次核对。
+            const recheck = () => {
+                if (!current() && navigator.onLine !== false) return this.onSyncOnline();
+            };
+            return { current, check, verify, recheck };
         }
 
         beginSyncJoin() {
@@ -3026,7 +3030,6 @@
                     attempt.saving = Promise.resolve().then(() => this.persistSyncConnection(patch, { defer: true, network }));
                 }
                 const saved = await (attempt ? attempt.saving : this.persistSyncConnection(patch, { network }));
-                network.check();
                 if (!active()) return;
                 if (attempt) {
                     this.syncConnEpoch = saved.connEpoch;
@@ -3120,6 +3123,7 @@
                 : resetting ? '已撤销全部旧设备，两侧内容一致，本机已重新连接'
                     : direction === 'same' ? '两侧内容一致，已连接同步'
                         : '已连接，已上传本机配置');
+            return network.recheck();
         }
 
         /** 「3 分钟前」这类相对时间。不走 Intl（首屏预算），也不引库。 */
@@ -3338,12 +3342,16 @@
             if (this.storagePaused || !this.localStore) throw new Error('本地存储不可用');
             // 补偿断开针对已提交但尚未接入的授权，必须使用那次提交返回的修订和代次。
             const saved = options.compensate;
+            const owner = options.network && !options.defer && this.syncConnection && this.syncContextSnapshot();
             options.network?.check();
             const record = saved
                 ? await this.localStore.writeSync(patch, saved.revision, saved.connEpoch)
                 : await this.localStore.writeSync(patch, this.syncRecordRevision, this.syncConnEpoch || 0, options.network);
-            options.network?.check();
+            // writeSync 返回时事务已经提交。断网只撤销云端证明，本机修订仍须接入。
             if (this.storagePaused || options.defer || (options.accept && !options.accept())) return record;
+            if (owner && (!this.syncContextHeld(owner) || this.syncRecordRevision > record.revision)) {
+                throw Object.assign(new Error('同步连接已变化'), { code: 'superseded' });
+            }
             this.syncConnEpoch = record.connEpoch;
             this.applySyncRecord(record);
             return record;
@@ -4035,7 +4043,19 @@
             }
             if (!current()) return;
             if (pending && this.syncContentEqual(pending.content.config, cloud.config, pending.content.modules, cloud.modules)) {
-                await this.confirmSyncUpload(pending, cloud, network);
+                try {
+                    await this.confirmSyncUpload(pending, cloud, network);
+                } catch (error) {
+                    if (!current() || error.code === 'superseded') return;
+                    // 409 重读已确认内容，但本机仍有待发记录。先释放认领，再核对或退避。
+                    if (!network.current()) {
+                        this.setSyncStatus('pending');
+                        this.syncUploadSettled = navigator.onLine !== false;
+                    } else {
+                        this.setSyncStatus('failed');
+                        this.scheduleSyncRetry();
+                    }
+                }
                 return;
             }
             // 比较跟随已保存的导航。缺少保存快照时，只有修订明确相同的任务可作副本。
@@ -4214,7 +4234,8 @@
             const equal = this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules);
             const key = equal ? this.syncPayloadKey(local) : this.syncPayloadKey({ config: window.NavigationSchema.publicConfig(structuredClone(cloud.config)),
                 modules: cloud.modules || this.localModulePayload() });
-            const isCurrent = () => network.current() && this.syncContextHeld(context) && !this.localError && !this.localPending && !this.localSettingsChanged() &&
+            // 事务内由 writeSync 复核网络代次。提交后只按本机身份与草稿判断能否刷新界面。
+            const isCurrent = () => this.syncContextHeld(context) && !this.localError && !this.localPending && !this.localSettingsChanged() &&
                 JSON.stringify(this.syncPayload()) === JSON.stringify(local);
             if (!isCurrent()) throw new Error('本机内容已变化，请重新比较');
             if (equal) {
@@ -4222,7 +4243,6 @@
                     guard: { ...context, localRevision: this.localRevision, config: local.config, isCurrent },
                     connection, pending: null, claim: null, uploadedPayloadKey: key, lastSuccessAt: Date.now()
                 }, { network });
-                network.check();
                 if (this.storagePaused) return;
                 this.syncUploadedPayloadKey = key;
                 if (isCurrent()) network.verify(cloud.revision, key);
@@ -4236,7 +4256,6 @@
                 recovery: { direction: 'local', savedAt: Date.now(), ...local },
                 uploadedPayloadKey: key, lastSuccessAt: Date.now()
             }, { network });
-            network.check();
             if (this.storagePaused) return;
             this.syncUploadedPayloadKey = key;
             this.adoptCloudConfig(cloud, record.ordinary, isCurrent());
@@ -4475,6 +4494,7 @@
                     if (this.storagePaused) return;
                     this.notifySyncPeers('changed');
                 } catch (error) {
+                    if (error.code === 'superseded' || !this.syncContextHeld(context)) return;
                     this.syncError = '最新比较未保存，请保留两端副本并重新核对：' + error.message;
                 }
                 this.renderSyncDialog();
@@ -4483,6 +4503,7 @@
             if (direction === 'cloud' || (this.syncContentEqual(current.config, cloud.config, current.modules, cloud.modules))) {
                 try { await this.applyCloudConfig(cloud, network); }
                 catch (error) {
+                    if (error.code === 'superseded' || !this.syncContextHeld(context)) return;
                     this.syncError = '本机未保存，请重新比较：' + error.message;
                     this.renderSyncDialog();
                     return;
@@ -4494,7 +4515,7 @@
                 this.notifySyncPeers('changed');
                 this.showToast(this.syncContentEqual(current.config, cloud.config)
                     ? '两侧内容一致，已更新同步基线' : '已采用云端配置，本机被替换的那一份已保留');
-                return;
+                return network.recheck();
             }
             // 保留本机：以**检查时**的云端 revision 为基线重提。云端若已再变，
             // 服务端会再给一次 409，那时重新摆候选并说明原因。
@@ -4513,6 +4534,7 @@
                     }
                 }, { network });
             } catch (error) {
+                if (error.code === 'superseded' || !this.syncContextHeld(context)) return;
                 this.syncError = '本机未保存，请重新比较：' + error.message;
                 this.renderSyncDialog();
                 return;
@@ -4525,6 +4547,7 @@
                 JSON.stringify(current) !== JSON.stringify(this.syncPayload())) {
                 return this.protectLateLocalEdit();
             }
+            if (!network.current()) return network.recheck();
             await this.startSyncUpload();
         }
 

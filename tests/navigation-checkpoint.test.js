@@ -5917,3 +5917,119 @@ for(const phase of ['读取','写入'])test('跨代回归 导入预览'+phase+'�
     assert.deepEqual(await db.readSync(),sync);
     assert.ok(!app.syncConflict);
 });
+
+for(const mode of ['首次连接','采用云端','保留本机','正文相等','旧身份'])test('提交边界 事务完成通知前断网 '+mode,async()=>{
+    const navigator={onLine:true};
+    const f=await conflictFixture(async path=>Response.json(path.endsWith('/connect')?
+        {...connection('new'),generation:1,revision:9}:f.cloud),Date,{navigator});
+    const {app,db,cloud}=f;
+    app.v3=true;
+    if(mode==='首次连接')await disconnectedPage(f);
+    if(['首次连接','正文相等'].includes(mode))cloud.config=structuredClone(app.config);
+    let uploads=0;
+    app.startSyncUpload=()=>{uploads++;};
+    app.scheduleSyncUpload=()=>{uploads++;};
+    const next={...connection('other'),generation:2};
+    db.beforeComplete=()=>{
+        db.beforeComplete=null;
+        navigator.onLine=false;
+        app.onSyncOffline();
+        if(mode==='旧身份')Object.assign(app,{syncConnection:next,syncConnEpoch:5,syncRecordRevision:10,syncConflict:null,syncStatus:'local'});
+    };
+    if(mode==='首次连接')await app.connectSyncSpace('compare');
+    else await app.resolveSyncConflict(mode==='保留本机'?'local':'cloud');
+    assert.ok(!app.syncVerified);
+    assert.equal(uploads,0);
+    if(mode==='旧身份'){
+        assert.equal(app.syncConnection,next);
+        assert.equal(app.syncRecordRevision,10);
+        assert.equal(app.syncStatus,'local');
+        assert.ok(!app.syncError);
+        return;
+    }
+    const disk=await db.readSync(),ordinary=await db.read();
+    assert.equal(app.syncRecordRevision,disk.revision);
+    assert.equal(app.syncConnEpoch,disk.connEpoch);
+    assert.deepEqual(structuredClone(app.syncConnection),disk.connection);
+    assert.equal(app.localRevision,ordinary.revision);
+    assert.deepEqual(app.config,ordinary.config);
+    assert.ok(!app.localError&&!app.syncError&&!app.syncConflict&&!app.syncBusy);
+    assert.equal(!!app.syncPending,mode==='保留本机');
+    assert.deepEqual(structuredClone(app.syncPending),disk.pending);
+    if(mode==='首次连接')assert.equal(app.syncState,'connected');
+    navigator.onLine=true;
+    await app.onSyncOnline();
+    if(mode==='保留本机')assert.equal(uploads,1);
+    else assert.ok(app.syncVerified);
+    assert.deepEqual(await db.readSync(),disk);
+});
+
+for(const phase of ['排队','提交后','排队即复网'])test('提交边界 隔离 HTTP 409 确认'+phase+'断网可恢复且不重复上传',async t=>{
+    const navigator={onLine:true};
+    const f=await isolatedUsers(t,false,null,null,navigator);
+    const {app,db,server,a,seed,writes}=f;
+    app.v3=true;
+    const {pending}=await prepareUpload78(f);
+    const advanced=await server.request('/api/sync/config',{headers:{Authorization:'Bearer '+a.second.deviceToken},
+        body:{revision:seed.revision,generation:seed.generation,operationId:crypto.randomUUID(),...pending.content}});
+    assert.equal(advanced.status,200);
+    const write=db.writeSync.bind(db);
+    const interrupt=()=>{db.beforeComplete=null;navigator.onLine=false;app.onSyncOffline();};
+    db.writeSync=async(patch,...args)=>{
+        if(patch.pending===null&&patch.uploadedPayloadKey===pending.payloadKey){
+            db.writeSync=write;
+            if(phase==='提交后')db.beforeComplete=interrupt;
+            else {
+                interrupt();
+                if(phase==='排队即复网'){
+                    navigator.onLine=true;
+                    await app.onSyncOnline();
+                }
+            }
+        }
+        return write(patch,...args);
+    };
+    await assert.doesNotReject(app.startSyncUpload());
+    assert.equal(navigator.onLine,phase==='排队即复网');
+    const disk=await db.readSync();
+    assert.ok(!app.syncUploadInFlight&&!disk.claim);
+    if(phase!=='排队即复网')assert.ok(!app.syncVerified);
+    assert.equal(app.syncRecordRevision,disk.revision);
+    assert.equal(disk.pending?.operationId,phase==='排队'?pending.operationId:undefined);
+    assert.deepEqual(structuredClone(app.syncPending),disk.pending);
+    if(phase==='排队')assert.equal(app.syncStatus,'pending');
+    navigator.onLine=true;
+    await app.onSyncOnline();
+    assert.equal((await db.readSync()).pending,null);
+    assert.ok(app.syncVerified);
+    assert.deepEqual(writes.map(w=>w.status),[409]);
+});
+
+test('提交边界 首次连接复网早于完成通知，只有新读取能确认同步',async()=>{
+    const navigator={onLine:true},gate=Promise.withResolvers(),started=Promise.withResolvers();
+    let reads=0;
+    const f=await disconnectedPage(await conflictFixture(async path=>{
+        if(path.endsWith('/connect'))return Response.json({...connection('new'),generation:1,revision:9});
+        if(++reads===2){started.resolve();await gate.promise;}
+        return Response.json(f.cloud);
+    },Date,{navigator}));
+    const {app,db,cloud}=f;
+    app.v3=true;
+    cloud.config=structuredClone(app.config);
+    db.beforeComplete=()=>{
+        db.beforeComplete=null;
+        navigator.onLine=false;
+        app.onSyncOffline();
+        navigator.onLine=true;
+        void app.onSyncOnline();
+    };
+    const job=app.connectSyncSpace('compare');
+    try {
+        await started.promise;
+        assert.ok(!app.syncVerified);
+        assert.equal(app.syncConnEpoch,(await db.readSync()).connEpoch);
+    } finally {gate.resolve();await job;}
+    assert.equal(reads,2);
+    assert.ok(app.syncVerified);
+    assert.equal((await db.readSync()).revision,5);
+});
