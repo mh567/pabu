@@ -264,6 +264,14 @@ function Home({app,root,revision,onReady}) {
     const [,redraw]=useState(0)
     const [failure,fail]=useState('')
     const [iconBusy,setIconBusy]=useState(false)
+    const pendingSave=panel==='偏好设置'&&app.localPending ? app.localQueue : null
+    useEffect(()=>{
+        // 普通写入结束时 localPending 递减，但成功路径不一定重新渲染首页。
+        if(!pendingSave)return
+        let active=true
+        pendingSave.then(()=>{if(active)redraw(n=>n+1)})
+        return ()=>{active=false}
+    },[pendingSave])
     async function toggleIcons(value){
         if(!app.canEditHome()||app.editLayout||app.localPending||app.localSettingsSaving)return
         const previous=app.config
@@ -664,7 +672,7 @@ function Home({app,root,revision,onReady}) {
                 setLeaveTarget(null)
             }}>放弃输入</button>
         </div>}
-        <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button onClick={()=>leaveForm()} aria-label="关闭"><Icon id="close"/></button></div>
+        <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}{panel==='管理分类'&&editing&&' · '+data.sites.length+' 个书签'}</h2><button onClick={()=>leaveForm()} aria-label="关闭"><Icon id="close"/></button></div>
         {editing&&(panel==='添加书签'||(panel==='修改书签'&&pos>=0))&&<form key={panel} className="stack" onSubmit={e=>{
             e.preventDefault()
             const form=new FormData(e.currentTarget)
@@ -838,7 +846,8 @@ function Home({app,root,revision,onReady}) {
             <div className="rows">{rows.map(([label,sub])=><button key={label} disabled={iconBusy} data-return-key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>
             <label className="tick">分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
             {app.canEditHome()&&<label className="tick">显示网站图标<input type="checkbox" role="switch" checked={config.showBookmarkIcons}
-                disabled={iconBusy} onChange={e=>toggleIcons(e.target.checked)}/></label>}
+                disabled={iconBusy||!!pendingSave||app.localSettingsSaving} onChange={e=>toggleIcons(e.target.checked)}/></label>}
+            {pendingSave&&!iconBusy&&<small role="status">正在保存导航，请稍候</small>}
             {issue&&<p role="alert">{issue}</p>}
         </div>}
         {panel==='外观与布局'&&<div className="stack">

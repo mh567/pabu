@@ -60,8 +60,43 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     }));
     assert.equal(await home.locator('.editing').count(),0);
     await page.keyboard.press('Escape');
-    await preferences.click();
     const icons=dialog.getByRole('switch',{name:'显示网站图标'});
+    for(const fail of [false,true]){
+        // 只延迟下一次真实写入，失败时由应用自行回滚引擎。
+        await page.evaluate(fail=>{
+            const store=app.localStore, write=store.write;
+            const gate=new Promise(resolve=>window.releaseWrite=resolve);
+            store.write=async function(...args){
+                store.write=write;
+                await gate;
+                if(fail)throw Error('模拟引擎保存失败');
+                return write.apply(this,args);
+            };
+        },fail);
+        try{
+            await home.locator('.engine').click();
+            await home.locator('.engineList button').nth(fail?2:1).click();
+            await preferences.click();
+            assert.equal(await page.evaluate(()=>app.localPending),1);
+            assert.ok(await icons.isDisabled());
+            assert.ok(await dialog.getByText('正在保存导航，请稍候').isVisible());
+        }finally{
+            await page.evaluate(()=>{window.releaseWrite();delete window.releaseWrite});
+        }
+        await page.waitForFunction(()=>!app.localPending);
+        await dialog.getByText('正在保存导航，请稍候').waitFor({state:'hidden'});
+        assert.ok(await icons.isEnabled());
+        assert.deepEqual(await page.evaluate(()=>[app.config.searchEngine,!!app.localError,app.editLayout]),['engine_1',fail,false]);
+        await icons.setChecked(fail);
+        await page.waitForFunction(()=>!app.localPending);
+        assert.equal(await home.locator('.editing').count(),0);
+        await page.keyboard.press('Escape');
+        await page.reload();
+        await first.waitFor();
+        assert.deepEqual(await page.evaluate(()=>[app.config.searchEngine,app.config.showBookmarkIcons]),['engine_1',fail]);
+        console.log(width,fail?'回滚':'保存','后图标重载',fail);
+    }
+    await preferences.click();
     await icons.uncheck();
     assert.equal(await home.locator('.editing,.site .logo').count(),0);
     await page.waitForFunction(()=>!document.querySelector('#v3Home').shadowRoot.querySelector('dialog input:disabled'));
@@ -208,6 +243,14 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('.edit').waitFor();
     assert.equal(await page.locator('#localNavigationStatus').isVisible(),false);
     assert.equal(await home.locator('.manage button').count(),2);
+    assert.ok(await home.locator('.manage').evaluate(row=>{
+        const [a,b]=row.querySelectorAll('button');
+        return a.offsetTop===b.offsetTop&&row.scrollWidth<=row.clientWidth;
+    }));
+    await home.getByRole('button',{name:'管理分类',exact:true}).click();
+    assert.equal(await dialog.locator('h2').innerText(),'管理分类 · 360 个书签');
+    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth&&d.querySelector('h2').getBoundingClientRect().right<=d.querySelector('.title button').getBoundingClientRect().left));
+    await page.keyboard.press('Escape');
     await home.getByRole('button',{name:'新增分类',exact:true}).click();
     await home.getByLabel('分类名').fill('回归分类');
     await home.getByText('应用到草稿').click();
@@ -258,38 +301,79 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('[aria-label="编辑导航"]').waitFor();
     await scroll(0);
     await track.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+    async function transition(entering,reduce,reverseTarget){
+        const reverse=reverseTarget!==undefined;
+        const sampling=await track.evaluateHandle((el,reverse)=>{
+            const frames=[], animations=[];
+            let id,turned=false;
+            function sample(time){
+                const top=el.getBoundingClientRect().top;
+                const [animation]=el.getAnimations();
+                if(animation&&!animations.includes(animation))animations.push(animation);
+                const timing=animation?.effect.getComputedTiming();
+                const tab=el.querySelector('[role=radio]'), box=tab.getBoundingClientRect();
+                const hit=tab.contains(el.getRootNode().elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+                frames.push({time,top,y:scrollY,hit,leg:animations.indexOf(animation),
+                    progress:timing?.progress,elapsed:timing?.localTime,startTime:animation?.startTime});
+                if(reverse&&!turned&&timing?.localTime>=40){
+                    turned=true;
+                    const cancel=Array.from(el.getRootNode().querySelectorAll('.edit button')).find(b=>b.textContent==='取消');
+                    setTimeout(()=>cancel.click(),0);
+                }
+                id=requestAnimationFrame(sample);
+            }
+            sample(document.timeline.currentTime);
+            return ()=>{
+                cancelAnimationFrame(id);
+                return {frames,states:animations.map(a=>a.playState)};
+            };
+        },reverse);
+        if(entering)await home.locator('[aria-label="编辑导航"]').click();
+        else await home.locator('.edit').getByText('取消',{exact:true}).click();
+        await home.locator('.edit').waitFor({state:entering?'visible':'detached'});
+        if(reverse)await home.locator('.edit').waitFor({state:'detached'});
+        await track.evaluate(async el=>{
+            await Promise.all(el.getAnimations().map(a=>a.finished));
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        });
+        const {frames,states}=await sampling.evaluate(stop=>stop());
+        await sampling.dispose();
+        const start=frames[0].top,end=frames.at(-1).top;
+        if(reverse)assert.ok(Math.abs(end-start)<1);
+        else assert.ok(entering?end-start < -100:end-start > 100);
+        assert.ok(frames.every(f=>f.y===0));
+        assert.equal(frames.at(-1).leg,-1);
+        assert.deepEqual(states,reduce?[]:reverse?['idle','finished']:['finished']);
+        if(!reduce){
+            const first=frames.findIndex(f=>f.leg===0), last=frames.findLastIndex(f=>f.leg>=0);
+            assert.ok(frames.slice(0,first).every(f=>Math.abs(f.top-start)<2),'启动前位置跳变');
+            assert.ok(frames.slice(first,last+1).every(f=>f.leg>=0),'动画中断');
+            assert.ok(frames.slice(last+1).every(f=>Math.abs(f.top-end)<2),'结束后位置跳变');
+            const turn=frames.findLast(f=>f.leg===0);
+            if(reverse)assert.ok(turn.top<start-10&&turn.progress<1);
+            for(let leg=0;leg<states.length;leg++){
+                const samples=frames.filter(f=>f.leg===leg);
+                const from=leg===0?start:turn.top, to=reverse&&leg===0?reverseTarget:end;
+                assert.ok(samples.some(f=>f.progress>0&&f.progress<1),'未采到动画中间帧');
+                // 等待浏览器确定起点的帧可以重复停在零进度。
+                const origin=samples.find(f=>f.startTime!=null).startTime;
+                for(const f of samples){
+                    const elapsed=f.startTime==null?0:f.time-origin;
+                    assert.ok(Math.abs(f.elapsed-elapsed)<2,'动画时钟中断 '+JSON.stringify(f));
+                    assert.ok(Math.abs(f.top-(from+(to-from)*f.progress))<2,'位置跳变 '+JSON.stringify(f));
+                    assert.ok(f.hit,'分类未命中 '+JSON.stringify(f));
+                }
+            }
+        }
+        console.log(width,{entering,reduce,reverse,start,end,frames:frames.length});
+        await track.locator('[role=radio]').first().click({trial:true});
+        return end;
+    }
     for(const reducedMotion of ['no-preference','reduce']){
         await page.emulateMedia({reducedMotion});
-        for(const entering of [true,false]){
-            const sampling=await track.evaluateHandle(el=>{
-                const frames=[];
-                function sample(){
-                    frames.push([el.getBoundingClientRect().top,scrollY,el.getAnimations().length]);
-                    id=requestAnimationFrame(sample);
-                }
-                let id;
-                sample();
-                return ()=>{cancelAnimationFrame(id);return frames};
-            });
-            if(entering)await home.locator('[aria-label="编辑导航"]').click();
-            else await home.locator('.edit').getByText('取消',{exact:true}).click();
-            await home.locator('.edit').waitFor({state:entering?'visible':'detached'});
-            await track.evaluate(async el=>{
-                await Promise.all(el.getAnimations().map(a=>a.finished));
-                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-            });
-            const frames=await sampling.evaluate(stop=>stop());
-            await sampling.dispose();
-            const distance=frames.at(-1)[0]-frames[0][0];
-            assert.ok(entering?distance < -100:distance > 100);
-            assert.ok(frames.every(([,y])=>y===0));
-            assert.equal(frames.at(-1)[2],0);
-            if(reducedMotion==='reduce')assert.ok(frames.every(([, ,active])=>!active));
-            else for(let i=1;i<frames.length;i++){
-                const step=(frames[i][0]-frames[i-1][0])/distance;
-                assert.ok(step>=-0.01&&step<0.65,JSON.stringify(frames));
-            }
-            await track.locator('[role=radio]').first().click({trial:true});
-        }
+        const reduce=reducedMotion==='reduce';
+        const editTop=await transition(true,reduce);
+        await transition(false,reduce);
+        if(!reduce)await transition(true,false,editTop);
     }
 });
