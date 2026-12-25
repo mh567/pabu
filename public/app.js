@@ -477,21 +477,23 @@
             return this.enterEditLayout();
         }
 
-        enterEditLayout() {
+        enterEditLayout(isCurrent = () => true) {
             // 多个入口共用同一次等待，按点击顺序处理主题预览和面板选择。
-            if (this.editOpening) return this.editOpening;
-            if (!this.localPending) return this.openEditDraft();
-            return this.editOpening = this.waitForEditDraft();
+            if (!this.editOpening && !this.localPending) return this.openEditDraft();
+            if (!this.editOpening) this.editOpening = this.waitForEditQueue();
+            return this.editOpening.then(() => {
+                if (!isCurrent()) return;
+                return this.enterEditLayout(isCurrent);
+            });
         }
 
-        async waitForEditDraft() {
+        async waitForEditQueue() {
             try {
                 // 等待期间可能追加引擎写入。让保存调用方先完成失败回滚。
                 while (this.localPending) {
                     await this.localQueue;
                     await Promise.resolve();
                 }
-                return this.openEditDraft();
             } finally {
                 this.editOpening = null;
             }

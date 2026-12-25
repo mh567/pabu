@@ -61,7 +61,9 @@ function Logo({app, site}) {
 function Home({app,root,revision,onReady}) {
     const [panel,setPanel] = useState('')
     const returns=useRef(new Map())
+    const editRequest=useRef(0)
     function show(next,source){
+        editRequest.current++
         if(panel&&next&&panel!==next){
             const trigger=(source?.element||root.activeElement)?.dataset.returnKey
             if(trigger)returns.current.set(panel,{trigger,top:source?.top??modal.current.scrollTop})
@@ -283,9 +285,11 @@ function Home({app,root,revision,onReady}) {
         if(!app.editLayout){
             clear()
             select(null)
-            const opening=app.enterEditLayout()
+            const request=++editRequest.current
+            const isCurrent=()=>editRequest.current===request
+            const opening=app.enterEditLayout(isCurrent)
             const draft=app.editLayout?app.localSettingsDraft:await opening
-            if(!draft||draft!==app.localSettingsDraft)return
+            if(!isCurrent()||!draft||draft!==app.localSettingsDraft)return
         }
         if(!app.editLayout)return
         show(section==='localEnginesDetails'?'管理引擎':'')
