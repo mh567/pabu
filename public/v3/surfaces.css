@@ -133,13 +133,15 @@ dialog.guard33,.screen dialog.guard33{margin:auto;width:min(352px,calc(100vw - 3
 .pa-admin dialog.pa-shade .publishPreview iframe{margin:10px 0 0}
 .pa-admin dialog.pa-shade>section:has(.publishPreview) footer{margin:0;padding:12px 0;flex:none;border-top:1px solid #1936561a;background:transparent}
 .screen .engine span{max-width:116px}
+/* 临时引擎共用名称栏宽度，切换时输入框保持原位。 */
+.screen .engine span:has(small){width:100px}
 @media(max-width:650px){
  .screen header nav{gap:0}
  .screen header .tool{width:44px;height:44px}
  .screen header nav>button:last-child{min-height:44px}
  .screen .category [role=radio]{min-height:44px;min-width:44px;padding-inline:10px}
  .screen .layoutRow button,.screen .engine,.screen .allCats{min-height:44px}
- .screen .engine span{max-width:94px;font-size:12px}
+ .screen .engine span{max-width:76px;font-size:12px}
  .screen .title button{min-width:44px;min-height:44px}
 }
 @media(max-width:355px){.screen header{padding-inline:6px}.screen header nav>button:last-child{padding-inline:10px!important;max-width:122px}.screen .query input{font-size:14px}}

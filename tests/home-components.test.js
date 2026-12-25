@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v146');
+            assert.equal((await res.json()).cache,'pabu-v148');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -811,6 +811,7 @@ test('V3 分类只补足遮挡距离，长列表保持原位，短列表限制�
     assert.equal(railPosition(before,area,{start:20,end:440}).left,120);
     assert.equal(railPosition(before,{...area,maxY:600},current).y,600);
     assert.equal(railPosition(before,{...area,maxY:0},current).y,320);
+    assert.deepEqual(railPosition(before,{...area,origin:375.0625,maxY:0},current),{left:120,y:376,reserve:376});
     assert.equal(railPosition({...before,top:56,y:264},{...area,origin:300,maxY:0},current).y,244);
 });
 
@@ -886,7 +887,7 @@ test('真实分类切换按短页落点连续往返，主动滚动更新阅读�
     const {railPosition}=await import('../src/v3/rail.mjs');
     const source=homeSource.slice(homeSource.indexOf('const pendingRail='),homeSource.indexOf('function pickEngine'));
     const layout=homeSource.slice(homeSource.indexOf('const before=pendingRail.current'),homeSource.indexOf('    })\n    function focusSearch'));
-    for(const origin of [320,100,320.25]){
+    for(const [origin,pinnedY] of [[320,320],[100,100],[320.25,321],[375.0625,376]]){
         let maxY=2400,sticky=true;
         const window={scrollY:1600,scrollTo({top}){this.scrollY=Math.round(top);}};
         const screen={style:{}};
@@ -909,18 +910,19 @@ test('真实分类切换按短页落点连续往返，主动滚动更新阅读�
             return window.scrollY;
         }
         for(const key of [false,true,false]){
-            assert.equal(select('B',key),Math.round(origin));
+            assert.equal(select('B',key),pinnedY);
+            assert.equal(rail.getBoundingClientRect().top,0);
             assert.equal(select('A',key),1600);
         }
         assert.equal(select('C'),700);
         window.scrollY=540;
-        assert.equal(select('B'),Math.round(origin));
+        assert.equal(select('B'),pinnedY);
         assert.equal(select('A'),540);
         select('B');
         sticky=false;
-        assert.equal(select('A'),Math.round(origin));
+        assert.equal(select('A'),pinnedY);
         sticky=true;
-        assert.equal(select('C'),Math.round(origin));
+        assert.equal(select('C'),pinnedY);
     }
 });
 

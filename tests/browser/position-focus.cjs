@@ -47,9 +47,23 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
     const a=tabs.nth(1),b=tabs.nth(2);
     await a.click();
     for(const edit of [false,true]){
-        if(edit)await home.locator('[aria-label="编辑导航"]').click();
+        if(edit){
+            await home.locator('[aria-label="编辑导航"]').click();
+            await home.locator('.editing .manage').waitFor();
+            await page.locator('#localNavigationTools').evaluate(el=>
+                Promise.all(el.getAnimations().map(animation=>animation.finished)));
+        }
         await page.evaluate(()=>scrollTo(0,1600));
-        assert.equal(await settle(page),1600);
+        const saved=await settle(page);
+        assert.equal(saved,1600);
+        const sites=home.locator('.site');
+        const index=await sites.evaluateAll(items=>items.findIndex(item=>{
+            const box=item.getBoundingClientRect();
+            return box.top>=innerHeight/2&&box.bottom<=innerHeight;
+        }));
+        assert.ok(index>=0);
+        const reading=sites.nth(index);
+        const offset=(await reading.boundingBox()).y;
         for(const keyboard of [false,true]){
             if(keyboard)await a.press('ArrowRight');
             else await b.click();
@@ -62,7 +76,8 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
                 await page.keyboard.press('ArrowLeft');
                 assert.ok(await focused(a));
             }else await a.click();
-            assert.equal(await settle(page),1600);
+            assert.equal(await settle(page),saved);
+            assert.equal((await reading.boundingBox()).y,offset);
         }
         const switches=await rail.evaluate(el=>{
             const tabs=el.querySelectorAll('[role=radio]');
@@ -75,7 +90,8 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
         });
         const short=[['分类1'],1],long=[['分类0'],180];
         assert.deepEqual(switches,[short,long,short,long]);
-        assert.equal(await settle(page),1600);
+        assert.equal(await settle(page),saved);
+        assert.equal((await reading.boundingBox()).y,offset);
         assert.equal(await a.getAttribute('aria-checked'),'true');
         assert.equal(await home.locator('.site').count(),180);
         await b.click();

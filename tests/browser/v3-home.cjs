@@ -138,6 +138,9 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('section.subset').waitFor();
     assert.equal(await home.locator('.site').count(),12);
     assert.ok(await focused(tabs.last()));
+    assert.ok(await track.evaluate(el=>el.classList.contains('pinned')&&el.getBoundingClientRect().top===0));
+    assert.ok(await compact.isVisible());
+    assert.equal(await compact.evaluate(el=>el.closest('.compactSlot').inert),false);
     assert.equal(await progress(),1);
     assert.ok(await tabs.last().evaluate(el=>{
         const box=el.closest('.category').getBoundingClientRect(),r=el.getBoundingClientRect();

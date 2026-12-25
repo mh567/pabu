@@ -85,9 +85,9 @@ test('browser: /admin session expiry asks for login without touching local navig
     await page.evaluate(() => { window.app.checkAdministratorSync(); });
     await page.getByText('登录已失效', { exact: true }).waitFor();
     await page.locator('.ui-dialog button[type="button"]').filter({ hasText: '关闭' }).click();
-    await page.waitForURL(url => url.pathname === '/');
+    await page.waitForURL(url => url.pathname === '/v3/');
     await page.locator('#app').waitFor({ state: 'visible' });
-    await page.getByRole('heading', { name: '个人导航样本', exact: true }).waitFor();
+    await page.locator('#v3Home .category').getByRole('radio', { name: '个人导航样本', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => app.config), personal);
     assert.deepEqual(await page.evaluate(async () => (await app.localStore.read()).config), personal);
     assert.equal(await page.locator('#adminBtn').count(), 0, '首页不展示管理入口');

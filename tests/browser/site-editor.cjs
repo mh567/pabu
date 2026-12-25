@@ -118,5 +118,7 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.evaluate(() => window.app.configDirty), true);
     await page.locator('#cancelBtn').click();
     await page.getByRole('button', { name: '确认离开', exact: true }).click();
-    await page.locator('#app').waitFor({ state: 'visible' });
+    await page.waitForURL(url => url.pathname === '/v3/');
+    await page.locator('#v3Home .rail').waitFor();
+    assert.ok(await page.evaluate(() => !app.configDirty && !app.originalSiteDraft));
 });

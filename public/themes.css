@@ -521,6 +521,7 @@
         border: 0; border-top: var(--line); border-radius: 0; background: transparent; box-shadow: none;
     }
     & .help-section { padding-top: 14px; }
+    & .admin-select .local-select-menu { border-radius: 12px; }
     & .local-select-menu [aria-selected="true"] { background: var(--bg-hover); color: var(--accent-hover); }
     &.admin-page .modal-content, & .container {
         background: transparent; border: none; border-radius: 0; box-shadow: none;
