@@ -119,8 +119,8 @@ test('release: v0.10.0 upgrades once and the repeat skips', t => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(app, 'version.json'))), json('version.json'));
 });
 
-for (const version of ['0.10.1', '0.10.4']) test(`release: v${version} upgrades once and the repeat skips`, t => {
-    const installed = { version, releaseDate: '2026-12-25' };
+for (const version of ['0.10.1', '0.10.4', '0.10.5']) test(`release: v${version} upgrades once and the repeat skips`, t => {
+    const installed = { version, releaseDate: version === '0.10.5' ? '2026-12-26' : '2026-12-25' };
     const { app, result } = runUpdate(t, installed);
     assert.equal(result.status, 0, result.stderr);
     for (const event of ['STOP_SERVICE', 'COPY_SOURCE', 'START_SERVICE', '已是最新版本，无需更新']) {

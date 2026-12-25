@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#211f1c" media="(prefers-color-scheme: dark)">
     <base href="/">
     <title>Pabu导航</title>
-    <meta name="pabu-version" content="0.10.5">
+    <meta name="pabu-version" content="0.10.6">
     <script>
         // /admin 是独立后台页面：先打上标记，让样式表加载时就隐藏首页内容。
         const isV3 = /^\/v3(?:\/admin)?\/?$/.test(location.pathname);
@@ -132,8 +132,8 @@
             };
         };
         // 四份脚本共享一份压缩正文。外部回退也必须整组校验，开始执行后不再切换来源。
-        const coreVersion = '242';
-        const coreBatch = [{"src":"core/navigation-schema.js?v=242","integrity":"sha384-GlNruzFEov9oswMk4LDZsLppY4ZxlFoSpJD9Zi5eGpu/MJ8O9xd33moUsDEL83VF"},{"src":"core/share-code.js?v=242","integrity":"sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj"},{"src":"core/local-navigation.js?v=242","integrity":"sha384-vjCpoF69g6Jeq4N2dRfXXNBxFAZM9MDsbEECybMQfcTl1P+F/7vTgd1CowRja26/"},{"src":"core/app.js?v=242","integrity":"sha384-LB7Q2iiVPAJJaqoWrr+pZLJUCgIDUEc2qhXU8MFxpkX2zqXzojeaCQ0+115wGuie"}];
+        const coreVersion = '248';
+        const coreBatch = [{"src":"core/navigation-schema.js?v=248","integrity":"sha384-GlNruzFEov9oswMk4LDZsLppY4ZxlFoSpJD9Zi5eGpu/MJ8O9xd33moUsDEL83VF"},{"src":"core/share-code.js?v=248","integrity":"sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj"},{"src":"core/local-navigation.js?v=248","integrity":"sha384-vjCpoF69g6Jeq4N2dRfXXNBxFAZM9MDsbEECybMQfcTl1P+F/7vTgd1CowRja26/"},{"src":"core/app.js?v=248","integrity":"sha384-LB7Q2iiVPAJJaqoWrr+pZLJUCgIDUEc2qhXU8MFxpkX2zqXzojeaCQ0+115wGuie"}];
         async function verifyCore(sources) {
             if (!Array.isArray(sources) || sources.length !== 4 || coreBatch.length !== 4) throw Error('入口缺件');
             await Promise.all(sources.map(async (code, i) => {
