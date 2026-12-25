@@ -85,11 +85,76 @@ const state = page => page.evaluate(async () => ({
     categories: window.app.config.categories.map(category => category.name)
 }));
 
+// 新设备首次连接和裁决都走真实 HTTP。响应体已到达本机后再断网，确保旧请求能迟到。
+async function checkInterruptedReads(browser, site) {
+    const context = await browser.newContext({serviceWorkers:'block'});
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(site.base+'/v3/');
+    await page.waitForFunction(()=>window.app?.localStore && !app.syncRestoring && !app.localPending && !app.identityPending);
+    const join = async () => page.evaluate(async pass=>{
+        app.syncProof=await app.deriveSyncProof(pass);
+        window.action=app.connectSyncSpace('compare');
+    },PASSPHRASE);
+    const adopt = async () => {
+        await page.evaluate(()=>{window.action=app.resolveSyncConflict('cloud');});
+        await page.locator('.ui-dialog button[type=submit]').click();
+    };
+    const interrupt = async start => {
+        await page.evaluate(()=>{
+            const original=window.fetch, gate=Promise.withResolvers();
+            window.waiting=false;
+            window.release=()=>{window.fetch=original;gate.resolve();};
+            window.fetch=async(...args)=>{
+                const response=await original(...args);
+                if(response.ok && new URL(response.url).pathname==='/api/sync/config'){
+                    await response.clone().arrayBuffer();
+                    window.waiting=true;
+                    await gate.promise;
+                }
+                return response;
+            };
+        });
+        try {
+            await start();
+            await page.waitForFunction(()=>window.waiting);
+            const epoch=await page.evaluate(()=>app.syncNetworkEpoch||0);
+            await context.setOffline(true);
+            await page.waitForFunction(old=>app.syncNetworkEpoch>old,epoch);
+        } finally {
+            await context.setOffline(false);
+            await page.waitForFunction(()=>navigator.onLine);
+            await page.evaluate(async()=>{window.release();await window.action;});
+        }
+        assert.equal(await page.evaluate(()=>!!app.syncVerified||app.syncBusy),false);
+    };
+    await interrupt(join);
+    assert.equal(await page.evaluate(async()=>!!app.syncConnection||!!(await app.localStore.readSync())?.connection),false);
+    const before=await page.evaluate(async()=>{
+        const config=structuredClone(app.config);
+        config.categories[0].name='合成本机分类';
+        if(!await app.saveLocalNavigation(config))throw Error('本机准备失败');
+        app.config=config;
+        return app.localRevision;
+    });
+    await join();
+    await page.evaluate(()=>window.action);
+    await page.waitForFunction(()=>!!app.syncConflict);
+    await interrupt(adopt);
+    assert.ok(await page.evaluate(async revision=>app.syncConflict && app.localRevision===revision &&
+        (await app.localStore.read()).config.categories[0].name==='合成本机分类',before));
+    await adopt();
+    await page.evaluate(()=>window.action);
+    await page.waitForFunction(()=>!app.syncConflict && !!app.syncVerified);
+    assert.ok(await page.evaluate(async revision=>(await app.localStore.read()).revision===revision+1,before));
+}
+
 test('browser: 停止同步只在同一事务里断开本设备，另一标签页不刷新即取消调度且本机导航保留', async t => {
     const { app, browser, cookie } = await setup(t);
     const { context, page: first } = await device(browser, app);
     const created = await connect(first, { passphrase: PASSPHRASE, inviteCode: await invite(app, cookie) });
     assert.ok(created, '空间建好了');
+    await checkInterruptedReads(browser, app);
 
     // 第二个标签页**在连接建好之后**才打开（同一台设备的第二个标签页）：
     // 它一加载读到的就是同一条记录，也就是同一份设备凭据。

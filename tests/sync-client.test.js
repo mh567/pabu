@@ -133,6 +133,7 @@ test('凭据保存失败不能显示连接成功（真实 finishSyncConnection�
             config: { theme: 'auto' },
             localModulePayload: () => ({ enabled: [], widgets: [], settings: {} }),
             ...buildMethod(methodBodyOf(cleanApp, 'hasOrphanPending'), {}),
+            ...buildMethod(methodBodyOf(cleanApp, 'syncNetworkGuard'), {}),
             ...buildMethod(methodBodyOf(cleanApp, 'syncContentEqual'), {
                 window: { NavigationSchema: require('../public/navigation-schema') }
             }),
@@ -477,7 +478,7 @@ test('空间停用后，每一处排程入口与上传出口都挡住上传', ()
 
 test('落盘一律带期望代次；只有推进代次的那条路不带（它自己在换代次）', () => {
     const persist = methodBodyOf(cleanApp, 'persistSyncRecord');
-    assert.match(persist, /writeSync\(patch, this\.syncRecordRevision, this\.syncConnEpoch \|\| 0\)/, '每次落盘都要比较连接代次');
+    assert.match(persist, /writeSync\(patch, this\.syncRecordRevision, this\.syncConnEpoch \|\| 0, options\.network\)/, '每次落盘都要比较连接代次');
     assert.match(persist, /this\.syncConnEpoch = record\.connEpoch/, '要把记录里的代次同步回内存');
     assert.match(methodBodyOf(cleanApp, 'writeSyncWithEpochRetry'), /options\.bumpEpoch \? \{ \.\.\.patch, connEpoch: \(this\.syncConnEpoch \|\| 0\) \+ 1 \}/,
         '代次必须在重试循环**内**重算：循环外求值一次，重读之后写回去就是代次回退');

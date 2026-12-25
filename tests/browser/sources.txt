@@ -130,6 +130,7 @@ tests/db-scope.test.js
 tests/dialog-regressions.test.js
 tests/fixtures/local-navigation-7064d2a.js
 tests/fixtures/navigation-schema-188.js
+tests/fixtures/navigation-schema-194.js
 tests/fixtures/sw-7064d2a.js
 tests/governance-pages.test.js
 tests/helpers/admin-write-gate.cjs

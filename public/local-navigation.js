@@ -226,6 +226,7 @@
                                         throw new Error('同步连接已变化，请先导出当前输入并刷新页面');
                                     }
                                     if (!replacement) return;
+                                    replacement.network?.check();
                                     if ((sync?.connection?.spaceId || null) !== replacement.spaceId ||
                                         (sync?.connEpoch || 0) !== replacement.epoch) {
                                         throw new Error('同步连接已变化，请重新预览');
@@ -275,7 +276,7 @@
          * 隐私模式、配额、其他标签页持锁而失败，而失败是完全静默的——先显示
          * 「已连接」再补写，用户会以为下一次打开还在，实际打开就是未连接。
          */
-        async writeSync(patch, revision, expectedEpoch) {
+        async writeSync(patch, revision, expectedEpoch, network = null) {
             const db = await this.open();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction('navigation', 'readwrite');
@@ -285,6 +286,7 @@
                 const ordinary = guard && store.get('ordinary');
                 store.get(SYNC_KEY).onsuccess = event => {
                     try {
+                        network?.check();
                         const current = checkSync(knownFields(event.target.result, SYNC_KEYS));
                         if ((current?.revision || 0) !== revision) {
                             throw Object.assign(new Error('其他标签页已修改同步状态，请刷新后重试'), { code: 'conflict' });
@@ -331,6 +333,7 @@
                             }
                         }
                         const commit = (recent, other) => {
+                            network?.check();
                             next.recovery = recent || null;
                             next.otherRecovery = other || null;
                             result = checkSync({ schemaVersion: SYNC_SCHEMA_VERSION, revision: revision + 1, ...next });

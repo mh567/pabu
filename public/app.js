@@ -902,7 +902,10 @@
                     this.syncUploadInFlight || this.syncConflict || this.syncConnection !== connection) {
                     throw new Error('请先完成当前同步，再重新预览');
                 }
-                const cloud = await this.fetchSyncCloud();
+                const network = this.syncNetworkGuard();
+                const cloud = await this.fetchSyncCloud(null, network);
+                network.check();
+                replacement.network = network;
                 window.NavigationSchema.validate(cloud.config);
                 const modules = this.localModulePayload();
                 if (this.syncContentEqual(config, cloud.config, modules, cloud.modules)) {
@@ -2712,9 +2715,31 @@
             return true;
         }
 
+        // 仅绑定本次网络操作，不能混入持久化的设备、任务或重试身份。
+        syncNetworkGuard() {
+            const epoch = this.syncNetworkEpoch;
+            const current = () => epoch === this.syncNetworkEpoch && (!this.v3 || navigator.onLine !== false);
+            const check = () => {
+                if (!current()) throw new Error('网络已变化，请联网后重新核对');
+            };
+            const verify = (revision, key) => {
+                if (!this.v3 || !current() || !key || this.syncConnection?.revision !== revision ||
+                    this.syncUploadedPayloadKey !== key || this.syncPayloadKey() !== key) return;
+                this.syncVerified = { connection: this.syncConnection, revision, key, at: Date.now() };
+            };
+            return { current, check, verify };
+        }
+
         beginSyncJoin() {
-            const join = this.syncJoinAttempt = { owner: this.syncContextSnapshot() };
-            const current = () => !this.storagePaused && this.syncJoinAttempt === join && !join.cancelled;
+            const join = this.syncJoinAttempt = { owner: this.syncContextSnapshot(), network: this.syncNetworkGuard() };
+            const current = () => {
+                if (this.storagePaused || this.syncJoinAttempt !== join || join.cancelled) return false;
+                if (join.network.current()) return true;
+                this.syncBusy = false;
+                this.syncProof = null;
+                this.setSyncState('disconnected', '网络已变化，请联网后重新输入原口令核对空间');
+                return false;
+            };
             this.syncBusy = true;
             return { join, current };
         }
@@ -2793,6 +2818,7 @@
                     modules: this.localModulePayload()
                 };
                 if (inviteCode) body.inviteCode = inviteCode;
+                if (!current()) return;
                 const result = await API.post('/api/sync/space/create', body);
                 if (!current()) return;
                 // 同口令删除后重建会推进授权代次。
@@ -2865,6 +2891,7 @@
             const { join, current } = this.beginSyncJoin();
             this.setSyncState('exists');
             try {
+                if (!current()) return;
                 const connection = await API.post('/api/sync/space/connect', { proof: this.syncProof, operationId: crypto.randomUUID() });
                 if (!current()) return;
                 const cloud = await API.get('/api/sync/config', { token: connection.deviceToken });
@@ -2919,7 +2946,9 @@
         }
 
         // 连接与代次一起落盘。已有空间先比较，重置设备还需用新授权重新读取正文。
-        async finishSyncConnection(material, direction, join = null) {
+        async finishSyncConnection(material, direction, join = null, network = null) {
+            network ||= join?.network || this.syncNetworkGuard();
+            network.check();
             if (this.storagePaused || this.hasOrphanPending()) return;
             const resetting = direction === 'reset';
             const attempt = resetting ? this.syncResetAttempt : join;
@@ -2941,6 +2970,7 @@
                 } finally {
                     clearTimeout(timer);
                     if (attempt) attempt.reader = null;
+                    network.check();
                 }
                 if (!active() || signal.aborted) throw new Error('确认流程已关闭');
                 if (attempt && !attempt.valid()) throw new Error('重试已过期，请重新确认');
@@ -2992,10 +3022,11 @@
                     ...(resetting ? { pending: null, claim: null, uploadedPayloadKey: equalKey, lastSuccessAt: equalKey ? Date.now() : null } : {})
                 };
                 if (attempt) {
-                    patch.guard = { ...attempt.owner, localRevision: this.localRevision, isCurrent: active };
-                    attempt.saving = Promise.resolve().then(() => this.persistSyncConnection(patch, { defer: true }));
+                    patch.guard = { ...attempt.owner, localRevision: this.localRevision, isCurrent: () => network.current() && active() };
+                    attempt.saving = Promise.resolve().then(() => this.persistSyncConnection(patch, { defer: true, network }));
                 }
-                const saved = await (attempt ? attempt.saving : this.persistSyncConnection(patch));
+                const saved = await (attempt ? attempt.saving : this.persistSyncConnection(patch, { network }));
+                network.check();
                 if (!active()) return;
                 if (attempt) {
                     this.syncConnEpoch = saved.connEpoch;
@@ -3006,6 +3037,7 @@
             } catch (error) {
                 if (!active()) return;
                 if (attempt) attempt.saving = null;
+                network.check();
                 if (join?.reviewingCreation) this.releaseSyncCreation(join);
                 else this.syncBusy = false;
                 this.syncConnection = null;
@@ -3026,10 +3058,11 @@
             try {
                 if (direction === 'local') {
                     const written = await this.writeCloudConfig(material.deviceToken, connection.revision);
-                if (this.storagePaused) return;
+                    if (this.storagePaused) return;
+                    network.check();
                     connection.revision = written.revision;
-                    await this.persistSyncConnection({ connection, recovery });
-                if (this.storagePaused) return;
+                    await this.persistSyncConnection({ connection, recovery }, { network });
+                    if (this.storagePaused) return;
                     // 上传成功后云端就是刚写下的这一版：把版本号与时间补上，
                     // 否则状态行会一直显示上传**前**的版本（或一个空的「—」）。
                     cloud = { revision: written.revision, updatedAt: Date.now() };
@@ -3064,7 +3097,7 @@
                         await this.persistSyncRecord({
                             connection: { ...connection, comparison: cloudContent },
                             uploadedPayloadKey: null, lastSuccessAt: null
-                        });
+                        }, { network });
                     } catch (error) {
                         this.syncError = '比较状态未保存，请保留两端副本并重新核对：' + error.message;
                         this.renderSyncDialog();
@@ -3076,11 +3109,10 @@
             }
             if (!equalKey) {
                 this.syncUploadedPayloadKey = this.syncPayloadKey();
-                await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey });
+                await this.persistSyncConnection({ uploadedPayloadKey: this.syncUploadedPayloadKey }, { network });
             }
             if (this.storagePaused) return;
-            if (this.v3 && equalKey) this.syncVerified = { connection: this.syncConnection, revision: this.syncConnection.revision,
-                key: this.syncUploadedPayloadKey, at: Date.now() };
+            if (equalKey) network.verify(connection.revision, equalKey);
             this.setSyncStatus('synced');
             this.notifySyncPeers('changed');
             this.startSyncPolling();
@@ -3306,9 +3338,11 @@
             if (this.storagePaused || !this.localStore) throw new Error('本地存储不可用');
             // 补偿断开针对已提交但尚未接入的授权，必须使用那次提交返回的修订和代次。
             const saved = options.compensate;
+            options.network?.check();
             const record = saved
                 ? await this.localStore.writeSync(patch, saved.revision, saved.connEpoch)
-                : await this.localStore.writeSync(patch, this.syncRecordRevision, this.syncConnEpoch || 0);
+                : await this.localStore.writeSync(patch, this.syncRecordRevision, this.syncConnEpoch || 0, options.network);
+            options.network?.check();
             if (this.storagePaused || options.defer || (options.accept && !options.accept())) return record;
             this.syncConnEpoch = record.connEpoch;
             this.applySyncRecord(record);
@@ -3480,6 +3514,7 @@
             this.syncUploadInFlight = context;
             this.syncUploadAgain = this.syncUploadSettled = false;
             let submitted;
+            const network = this.syncNetworkGuard();
             try {
                 if (!await this.acquireSyncClaim(context)) return;
                 if (!this.syncContextHeld(context) || this.localPending || this.localError) return;
@@ -3500,6 +3535,7 @@
                 }
                 this.setSyncStatus('syncing');
                 submitted = pending;
+                network.check();
                 const result = await API.post('/api/sync/config', {
                     revision: pending.baseRevision,
                     // 带上本机的连接代次：服务端在写事务里再比一次，不一致给
@@ -3509,6 +3545,7 @@
                     config: pending.content.config,
                     modules: pending.content.modules
                 }, { token: context.deviceToken });
+                network.check();
                 if (!this.syncContextHeld(context)) return;   // 连接或身份上下文换过：这份结果作废
                 // 幂等重放返回原提交修订，只有该任务的下一版才能解除待发状态。
                 if (result?.success !== true || result.error || !Number.isSafeInteger(result.revision) ||
@@ -3516,9 +3553,15 @@
                     result.generation !== context.generation) {
                     throw new Error('同步写入未确认');
                 }
-                await this.confirmSyncUpload(pending, result);
+                await this.confirmSyncUpload(pending, result, network);
             } catch (error) {
                 if (!this.syncContextHeld(context)) return;
+                if (!network.current()) {
+                    // 上传可能已在服务器提交。保留原任务，释放认领后从云端重新核对。
+                    this.setSyncStatus('pending');
+                    this.syncUploadSettled = navigator.onLine !== false;
+                    return;
+                }
                 await this.handleSyncUploadFailure(error, submitted);
             } finally {
                 // 释放认领也会等待事务。前后都须确认占用仍属于这一请求。
@@ -3540,7 +3583,7 @@
         }
 
         // 清除已确认的任务，落盘后再核对当前内容。后续编辑使用新基线和新操作标识。
-        async confirmSyncUpload(pending, result) {
+        async confirmSyncUpload(pending, result, network = null) {
             const connection = {
                 ...this.syncConnection,
                 revision: result.revision,
@@ -3558,7 +3601,7 @@
                 pending: null,
                 uploadedPayloadKey: pending.payloadKey,
                 lastSuccessAt: Date.now()
-            });
+            }, { network });
             // 这一次确认的是 pending.payloadKey 那一版；后来的改动还没上去。
             if (this.storagePaused) return;
             this.syncUploadedPayloadKey = pending.payloadKey;
@@ -3792,7 +3835,9 @@
             };
             let failure = '';
             let material = null;
+            const network = this.syncNetworkGuard();
             try {
+                network.check();
                 const proof = await this.deriveSyncProof(passphrase);
                 if (releaseIfStale()) return;
                 if (this.syncProof && this.syncProof !== proof) throw new Error('请重新输入本次确认使用的口令');
@@ -3840,12 +3885,15 @@
                     });
                     const timer = setTimeout(() => controller.abort(new Error('撤销请求超时')), 20000);
                     try {
+                        network.check();
                         const receipt = await Promise.race([
                             API.post('/api/sync/device/reset', { proof, operationId, expectedSpaceId, expectedGeneration }, { signal }), cancelled
                         ]);
+                        network.check();
                         this.validateSyncResetReceipt(receipt, expectedSpaceId, expectedGeneration);
                         attempt.material = receipt;
                     } catch (error) {
+                        network.check();
                         const rejected = (error.status === 400 && error.code === 'reset_target_required') ||
                             (error.status === 409 && error.code === 'reset_target_changed');
                         if (rejected && current() && this.syncResetAttempt === attempt) {
@@ -3885,7 +3933,7 @@
             if (this.syncStatus === 'pending') this.renderSyncDialog();
             this.setSyncStatus('pending');
             try {
-                await this.finishSyncConnection(material, 'reset');
+                await this.finishSyncConnection(material, 'reset', null, network);
             } catch (error) {
                 if (!current() || this.syncResetAttempt?.cancelled) return;
                 this.syncBusy = false;
@@ -3975,8 +4023,11 @@
             const current = () => this.syncContextHeld(context) && task === JSON.stringify(this.syncPending);
             if (!current()) return;
             let cloud;
-            try { cloud = await this.fetchSyncCloud(current); }
-            catch (error) {
+            const network = this.syncNetworkGuard();
+            try {
+                cloud = await this.fetchSyncCloud(current, network);
+                network.check();
+            } catch (error) {
                 if (!current() || await this.handleSyncTerminal(error) || !current()) return;
                 this.setSyncStatus(aged ? 'pending' : 'failed');
                 if (aged) this.scheduleSyncRetry();
@@ -3984,7 +4035,7 @@
             }
             if (!current()) return;
             if (pending && this.syncContentEqual(pending.content.config, cloud.config, pending.content.modules, cloud.modules)) {
-                await this.confirmSyncUpload(pending, cloud);
+                await this.confirmSyncUpload(pending, cloud, network);
                 return;
             }
             // 比较跟随已保存的导航。缺少保存快照时，只有修订明确相同的任务可作副本。
@@ -3999,9 +4050,13 @@
             if (!this.syncDialogEl) this.showToast('云端已有别的设备的修改，请打开「同步」选择保留哪一份', 'error', 8000);
         }
 
-        async fetchSyncCloud(current) {
+        async fetchSyncCloud(current, network = null) {
+            network ||= this.syncNetworkGuard();
+            network.check();
             const context = this.syncContextSnapshot();
-            const cloud = await API.get('/api/sync/config', { token: context.deviceToken });
+            let cloud;
+            try { cloud = await API.get('/api/sync/config', { token: context.deviceToken }); }
+            finally { network.check(); }
             if (!this.syncContextHeld(context) || (current && !current())) throw Object.assign(new Error('同步连接已变化'), { code: 'stale' });
             // 重读可能跨越多次提交，候选修订至少覆盖已知连接和任务基线。
             const minimum = Math.max(1, this.syncConnection.revision ?? 1, this.syncPending?.baseRevision ?? 1);
@@ -4037,7 +4092,8 @@
             if (this.syncChecking && this.syncContextHeld(this.syncChecking)) return;
             const context = this.syncContextSnapshot();
             this.syncChecking = context;
-            const current = () => this.syncChecking === context && this.syncContextHeld(context);
+            const network = this.syncNetworkGuard();
+            const current = () => network.current() && this.syncChecking === context && this.syncContextHeld(context);
             this.syncVerified = null;
             // ⚠️ 判据是**内容指纹**而不是 `localRevision`：后者只是导航那条记录的
             // 修订号，模块开关/布局改了它不动，于是「飞行期间的模块改动」检测不到、
@@ -4091,7 +4147,7 @@
                         const local = this.syncPayload();
                         const same = this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules);
                         if (same) {
-                            await this.applyCloudConfig(cloud);
+                            await this.applyCloudConfig(cloud, network);
                             if (this.storagePaused) return;
                             this.setSyncStatus(this.syncSettledStatus());
                         } else {
@@ -4099,7 +4155,7 @@
                                 baseRevision: cloud.revision, updatedAt: cloud.updatedAt };
                             this.setSyncStatus('conflict');
                             try {
-                                await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison: cloud } });
+                                await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison: cloud } }, { network });
                             } catch (error) {
                                 if (!this.syncContextHeld(context)) return;
                                 this.syncError = '比较状态未保存，请保留两端副本并重新核对：' + error.message;
@@ -4120,7 +4176,7 @@
                     if (this.v3) {
                         const local = this.syncPayload();
                         if (this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules)) {
-                            this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key: payloadKey, at: Date.now() };
+                            network.verify(cloud.revision, payloadKey);
                         }
                     }
                     this.setSyncStatus(this.syncSettledStatus());
@@ -4136,7 +4192,7 @@
                     if (!this.syncDialogEl) this.showToast('云端配置已更新，当前编辑已保留', 'error', 8000);
                     return;
                 }
-                await this.applyCloudConfig(cloud);
+                await this.applyCloudConfig(cloud, network);
                 if (this.storagePaused) return;
                 this.setSyncStatus(this.syncSettledStatus());
             } catch (error) {
@@ -4149,8 +4205,8 @@
         }
 
         // 同步裁决与普通导航共用一次事务。确认提交后才替换页面中的已保存内容。
-        async applyCloudConfig(cloud) {
-            const networkEpoch = this.syncNetworkEpoch;
+        async applyCloudConfig(cloud, network) {
+            network.check();
             const context = this.syncContextSnapshot();
             const local = this.syncPayload();
             const connection = { ...this.syncConnection, revision: cloud.revision, generation: cloud.generation };
@@ -4158,16 +4214,18 @@
             const equal = this.syncContentEqual(local.config, cloud.config, local.modules, cloud.modules);
             const key = equal ? this.syncPayloadKey(local) : this.syncPayloadKey({ config: window.NavigationSchema.publicConfig(structuredClone(cloud.config)),
                 modules: cloud.modules || this.localModulePayload() });
-            const isCurrent = () => this.syncContextHeld(context) && !this.localError && !this.localPending && !this.localSettingsChanged() &&
+            const isCurrent = () => network.current() && this.syncContextHeld(context) && !this.localError && !this.localPending && !this.localSettingsChanged() &&
                 JSON.stringify(this.syncPayload()) === JSON.stringify(local);
             if (!isCurrent()) throw new Error('本机内容已变化，请重新比较');
             if (equal) {
                 await this.persistSyncRecord({
                     guard: { ...context, localRevision: this.localRevision, config: local.config, isCurrent },
                     connection, pending: null, claim: null, uploadedPayloadKey: key, lastSuccessAt: Date.now()
-                });
+                }, { network });
+                network.check();
                 if (this.storagePaused) return;
                 this.syncUploadedPayloadKey = key;
+                if (isCurrent()) network.verify(cloud.revision, key);
                 // 设置草稿由设置面板独立保护，只有正文变化才需要再次保存普通导航。
                 if (!isCurrent() && JSON.stringify(this.syncPayload()) !== JSON.stringify(local)) this.protectLateLocalEdit();
                 return;
@@ -4177,11 +4235,12 @@
                 adopt: cloud.config, connection, pending: null, claim: null,
                 recovery: { direction: 'local', savedAt: Date.now(), ...local },
                 uploadedPayloadKey: key, lastSuccessAt: Date.now()
-            });
+            }, { network });
+            network.check();
             if (this.storagePaused) return;
             this.syncUploadedPayloadKey = key;
             this.adoptCloudConfig(cloud, record.ordinary, isCurrent());
-            if (this.v3 && networkEpoch === this.syncNetworkEpoch) this.syncVerified = { connection: this.syncConnection, revision: cloud.revision, key, at: Date.now() };
+            network.verify(cloud.revision, key);
         }
 
         /**
@@ -4382,8 +4441,11 @@
                 return;
             }
             let cloud;
-            try { cloud = await this.fetchSyncCloud(); }
-            catch (error) {
+            const network = this.syncNetworkGuard();
+            try {
+                cloud = await this.fetchSyncCloud(null, network);
+                network.check();
+            } catch (error) {
                 if (this.syncConflict === conflict && this.syncContextHeld(context)) {
                     if (this.canHandleSyncReadError(error) && await this.handleSyncTerminal(error)) return;
                     this.setSyncStatus('conflict');
@@ -4409,7 +4471,7 @@
                     await this.persistSyncRecord({
                         guard: { ...context, localRevision, config: current.config },
                         connection: { ...this.syncConnection, comparison: cloud }
-                    });
+                    }, { network });
                     if (this.storagePaused) return;
                     this.notifySyncPeers('changed');
                 } catch (error) {
@@ -4419,7 +4481,7 @@
                 return;
             }
             if (direction === 'cloud' || (this.syncContentEqual(current.config, cloud.config, current.modules, cloud.modules))) {
-                try { await this.applyCloudConfig(cloud); }
+                try { await this.applyCloudConfig(cloud, network); }
                 catch (error) {
                     this.syncError = '本机未保存，请重新比较：' + error.message;
                     this.renderSyncDialog();
@@ -4449,7 +4511,7 @@
                         baseRevision: conflict.baseRevision,
                         createdAt: Date.now()
                     }
-                });
+                }, { network });
             } catch (error) {
                 this.syncError = '本机未保存，请重新比较：' + error.message;
                 this.renderSyncDialog();
@@ -6112,7 +6174,13 @@
             const item = { id: uid(), title, url, ...(iconUrl ? { iconUrl } : {}) };
             categories[index].bookmarks.push(item);
             window.NavigationSchema.appendRanks({ categories }, [item]);
-            this.applyDraftCategories(draft, categories);
+            // 在副本中校验编号后的大小，成功才原位追加，保留刷新中的书签与分类身份。
+            this.checkHomeDraft(draft);
+            window.NavigationSchema.validate({ ...this.localNavigationCandidate(), categories });
+            draft.categories[index].bookmarks.push(item);
+            window.NavigationSchema.appendRanks(draft, [item]);
+            this.renderGrid(this.homeSurface);
+            this.homeSurface.changed();
             return item.id;
         }
 

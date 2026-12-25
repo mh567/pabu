@@ -140,3 +140,17 @@ test('混合排序 HTML 新增按文件顺序追加，不穿插已有未编号�
     assert.deepEqual(schema.allBookmarks(result.config).map(b=>b.title),['已有','原有','甲','乙']);
     assert.equal(config.categories[1].bookmarks[0].allRank,undefined);
 });
+
+test('跨代回归 缓存 194 校验器混合排序追加保留文件顺序',()=>{
+    const vm=require('node:vm'),fs=require('node:fs');
+    const ctx=vm.createContext({TextEncoder,URL});
+    vm.runInContext(fs.readFileSync('tests/fixtures/navigation-schema-194.js','utf8'),ctx);
+    vm.runInContext(fs.readFileSync('public/bookmark-backup.js','utf8'),ctx);
+    const config=base();
+    config.categories[0].bookmarks[0].allRank=12;
+    config.categories.push({id:'b',name:'学习',bookmarks:[{id:'u',title:'原有',url:'https://old.test/'}]});
+    const result=ctx.BookmarkBackup.mergeHtml('<DL><DT><H3>学习</H3><DL><DT><A HREF="https://first.test/">甲</A></DL>'+
+        '<DT><H3>工作</H3><DL><DT><A HREF="https://next.test/">乙</A></DL></DL>',config);
+    ctx.NavigationSchema.validate(result.config);
+    assert.deepEqual(Array.from(ctx.NavigationSchema.allBookmarks(result.config),b=>b.title),['已有','原有','甲','乙']);
+});

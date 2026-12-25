@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v200');
+            assert.equal((await res.json()).cache,'pabu-v206');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -1221,4 +1221,26 @@ for(const mode of ['草稿','旧版','画布'])test('混合排序新增保留旧
     }
     assert.deepEqual(Array.from(schema.allBookmarks(config),b=>b.title),[...before,'追加项']);
     schema.validate(config);
+});
+
+for(const action of ['同组新增','异组新增','过期','删除','改址'])test('跨代回归 图标刷新期间'+action,async()=>{
+    const app=editingHome(),draft=app.localSettingsDraft,gate=Promise.withResolvers(),started=Promise.withResolvers();
+    draft.showBookmarkIcons=true;
+    const group=draft.categories[0],item=group.bookmarks[0],messages=[];
+    item.allRank=7;
+    app.showToast=text=>messages.push(text);
+    app.ensureBookmarkIcons=async()=>{};
+    app.refreshBookmarkIcon=()=>{started.resolve();return gate.promise};
+    const job=app.editHomeBookmark(0,0,app.homeSurface,['图标','https://example.test/','','one'],true);
+    await started.promise;
+    if(action.endsWith('新增'))app.addDraftBookmark(draft,['新增','https://new.test/','',action==='同组新增'?'one':'two']);
+    if(action==='过期')app.localSettingsDraft=structuredClone(draft);
+    if(action==='删除')group.bookmarks.shift();
+    if(action==='改址')item.url='https://changed.test/';
+    gate.resolve('');
+    await job;
+    const valid=action.endsWith('新增');
+    assert.equal(messages.includes('图标已刷新'),valid);
+    assert.equal(app.iconUpdates?.get(item),valid?1:undefined);
+    if(valid)assert.equal(draft.categories[0].bookmarks[0],item);
 });

@@ -5883,3 +5883,37 @@ test('同步弹窗双向循环焦点，嵌套弹窗独立处理，关闭后恢�
     await app.closeSyncDialog();
     assert.equal(document.activeElement.id,'syncBtn');
 });
+
+for(const direction of ['cloud','local'])test('跨代回归 冲突裁决在本机写入排队期间断网 '+direction,async()=>{
+    const {app,db,ordinary,sync}=await conflictFixture();
+    app.v3=true;
+    const write=db.writeSync.bind(db),gate=Promise.withResolvers(),entered=Promise.withResolvers();
+    db.writeSync=async(...args)=>{entered.resolve();await gate.promise;return write(...args)};
+    const before=app.syncConflict;
+    const job=app.resolveSyncConflict(direction);
+    await entered.promise;
+    app.onSyncOffline();
+    gate.resolve();
+    await job;
+    assert.deepEqual(await db.read(),ordinary);
+    assert.deepEqual(await db.readSync(),sync);
+    assert.equal(app.syncConflict,before);
+    assert.ok(!app.syncVerified);
+});
+
+for(const phase of ['读取','写入'])test('跨代回归 导入预览'+phase+'期间失效不替换本机或建立比较',async()=>{
+    const {app,db,ordinary,cloud}=await conflictFixture();
+    const next={...app.syncConnection};
+    delete next.comparison;
+    const sync=await db.writeSync({connection:next,pending:null},3,1);
+    Object.assign(app,{v3:true,syncStatus:'synced',syncConflict:null,syncPending:null,syncConnection:next,syncRecordRevision:sync.revision});
+    const write=db.write.bind(db);
+    app.fetchSyncCloud=async()=>{if(phase==='读取')app.onSyncOffline();return cloud;};
+    db.write=async(...args)=>{if(phase==='写入')app.onSyncOffline();return write(...args);};
+    const job=app.previewLocalChange(config('新导入'),3,'导入');
+    if(phase==='读取')await assert.rejects(job,/网络已变化/);
+    else {await job;assert.match(app.localError,/网络已变化/);}
+    assert.deepEqual(await db.read(),ordinary);
+    assert.deepEqual(await db.readSync(),sync);
+    assert.ok(!app.syncConflict);
+});

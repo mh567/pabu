@@ -56,7 +56,7 @@ const METHODS = [
     'canIssueSyncAuthorization', 'reportLocalSyncError',
     'validateSyncResetReceipt', 'confirmResetDevices', 'confirmStopSync', 'openSyncDialog',
     'protectLateLocalEdit', 'finishSyncConnection', 'persistSyncConnection', 'writeCloudConfig', 'syncCheckQuiet',
-    'deriveSyncProof', 'validateSyncPassphrase'
+    'deriveSyncProof', 'validateSyncPassphrase', 'beginSyncJoin', 'connectSyncSpace', 'createSyncSpace', 'releaseSyncCreation', 'releaseSupersededReset', 'syncNetworkGuard'
 ];
 
 /** 假时钟：定时器可推进，`advance` 会把到期的回调按时间顺序跑完。 */
@@ -247,7 +247,7 @@ function makeHarness(options = {}) {
     };
     const factory = new Function('setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date',
         'API', 'crypto', 'document', 'navigator', 'window', 'BroadcastChannel',
-        `${CONST_SOURCE}\nreturn { ${METHODS.map(name => methodBodyOf(cleanApp, name)).join(',')} };`);
+        `${CONST_SOURCE}\nconst $ = () => null; return { ${METHODS.map(name => methodBodyOf(cleanApp, name)).join(',')} };`);
     Object.assign(app, factory(clock.setTimeout, clock.clearTimeout, clock.setInterval, clock.clearInterval,
         class TestDate extends Date { static now() { return clock.now(); } }, api, cryptoStub, documentStub, navigatorStub, windowStub, function BroadcastChannelStub() { return channel; }));
     app.localStore = localStore;
@@ -1412,4 +1412,67 @@ for(const late of ['旧响应先到','旧响应后到','旧错误后到'])test('
     assert.equal(app.syncVerified,proof);
     assert.equal(state(),'synced');
     assert.equal(app.syncChecking,false);
+});
+
+for(const mode of ['连接读取','连接授权','创建回执','创建重读','重置读取','冲突云端','冲突本机','上传冲突'])test('跨代回归 '+mode,async()=>{
+    const gate=Promise.withResolvers(),started=Promise.withResolvers();
+    const reset=mode==='重置读取',joining=/^(连接|创建)/.test(mode),post=/授权|回执/.test(mode);
+    const receipt={success:true,spaceId:'space-1',deviceToken:'fresh',generation:reset?2:1,revision:mode==='创建回执'?1:3};
+    const cloud={...cloudOf(mode.startsWith('冲突')?{theme:'dark'}:{}),generation:receipt.generation};
+    const wait=async value=>{started.resolve();await gate.promise;return value};
+    const h=makeHarness({record:seedRecord(joining?{connection:null}:{}),
+        post:()=>post?wait(receipt):receipt,get:()=>wait(cloud)});
+    const {app,localStore,calls}=h;
+    app.v3=true;
+    if(joining)app.syncConnection=null;
+    if(reset){
+        h.document.getElementById=()=>({value:'synthetic-passphrase'});
+        app.deriveSyncProof=async()=> 'fixture-proof';
+    }
+    const conflict={local:app.syncPayload(),cloud,baseRevision:3,updatedAt:1};
+    if(mode.startsWith('冲突')){app.syncConflict=conflict;app.syncStatus='conflict';}
+    const before=localStore.snapshot();
+    const run=()=>joining?(mode.startsWith('创建')?app.createSyncSpace():app.connectSyncSpace('compare')):
+        reset?app.confirmResetDevices():mode==='上传冲突'?app.handleSyncConflict():app.resolveSyncConflict(mode==='冲突本机'?'local':'cloud');
+    const job=run();
+    await started.promise;
+    app.onSyncOffline();
+    if(mode!=='上传冲突')await app.onSyncOnline();
+    gate.resolve();
+    await job;
+    assert.ok(!app.syncVerified);
+    assert.ok(!app.adopted);
+    assert.equal(localStore.snapshot(),before);
+    assert.ok(!app.syncBusy);
+    if(joining){assert.ok(!app.syncConnection);assert.ok(app.syncError);}
+    if(mode.startsWith('冲突')){assert.equal(app.syncConflict,conflict);assert.equal(calls.posts.length,0);}
+    if(mode==='上传冲突')assert.ok(!app.syncConflict);
+    if(['重置读取','连接读取','冲突云端'].includes(mode)){
+        await run();
+        assert.equal(calls.gets.length,2);
+        assert.ok(app.syncVerified);
+        if(reset)assert.equal(calls.posts.length,1);
+    }
+});
+
+for(const rejected of [false,true])test('跨代回归 上传迟到后重新读取，不直接结清或断开 '+rejected,async()=>{
+    const gate=Promise.withResolvers(),started=Promise.withResolvers();
+    const h=makeHarness({post:async()=>{
+        started.resolve();
+        await gate.promise;
+        if(rejected)throw Object.assign(Error('旧拒绝'),{status:401});
+        return {success:true,revision:4,generation:1};
+    },get:()=>cloudOf()});
+    h.app.v3=true;
+    h.app.config.theme='dark';
+    const job=h.app.uploadOnce();
+    await started.promise;
+    h.app.onSyncOffline();
+    await h.app.onSyncOnline();
+    gate.resolve();
+    await job;
+    assert.equal(h.app.syncConnection?.revision,3);
+    assert.ok(h.app.syncPending);
+    assert.ok(!h.app.syncVerified);
+    assert.ok(h.calls.gets.length>=2);
 });
