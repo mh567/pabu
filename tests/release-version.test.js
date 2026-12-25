@@ -16,7 +16,9 @@ test('release: package, lockfile, runtime version and latest changelog agree', (
     assert.equal(json('version.json').version, version);
     const home = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(home.includes(`<meta name="pabu-version" content="${version}">`));
-    assert.equal(json('CHANGELOG.json').versions[0].version, version);
+    const { versions } = json('CHANGELOG.json');
+    assert.equal(versions[0].version, version);
+    assert.equal(versions.filter(entry => entry.version === version).length, 1);
     assert.equal(json('CHANGELOG.json').versions[0].releaseDate, json('version.json').releaseDate);
 });
 
