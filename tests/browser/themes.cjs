@@ -120,7 +120,9 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     await appearance(page, 'liquid', 'light');
     const home = page.locator('#v3Home');
     await home.waitFor();
-    await home.getByRole('button',{name:'分类目录',exact:true}).click();
+    await home.getByRole('button',{name:'偏好设置'}).click();
+    await home.getByRole('switch',{name:'分类目录'}).check();
+    await page.keyboard.press('Escape');
     const toggle = home.locator('.catHead').first();
     const filter = home.getByRole('combobox');
     const links = home.locator('a.site');
@@ -140,12 +142,14 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.equal(await links.count(), 0);
     await home.getByRole('button',{name:'编辑导航'}).click();
     await home.locator('.edit').waitFor();
+    await home.getByRole('button',{name:'管理分类'}).click();
     await home.getByRole('button',{name:'展开全部'}).click();
     assert.equal(await home.locator('button.site').count(),total);
     assert.equal(await toggle.getAttribute('draggable'),'true');
     await home.getByRole('button',{name:'取消'}).click();
     await home.getByRole('button',{name:'外观与布局'}).click();
-    await home.getByRole('link',{name:'返回旧版首页'}).click();
+    assert.equal(await home.getByRole('link',{name:'返回旧版首页'}).count(),0);
+    await page.goto(new URL('/',page.url()).href);
     await appearance(page,'prism','dark');
     assert.equal(await home.count(),0);
     assert.equal(await page.locator('.backboard > .site-footer').count(),1);

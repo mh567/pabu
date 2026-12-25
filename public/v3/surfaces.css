@@ -224,3 +224,41 @@ dialog.guard33[open]{display:block}
  .screen dialog :is(input:not([type=checkbox]),select,textarea){font-size:16px}
  .screen .edit button,.screen .shortcuts button{min-height:44px}
 }
+
+/* 分类只在水平方向溢出，纵向手势交给页面。 */
+.screen .rail .category{
+ overflow-y:hidden;overflow-x:auto;flex:1 1 auto;flex-wrap:nowrap;
+ overscroll-behavior-x:contain;touch-action:auto;
+}
+.screen .category [role=radiogroup]{width:max-content;max-width:none;flex:none;flex-wrap:nowrap}
+.screen .category [role=radio]{flex:none;white-space:nowrap}
+.screen .allCats{flex:none;display:grid;place-items:center;width:44px;height:44px}
+.screen .allCats svg{width:22px;height:22px}
+.screen header .editOption{min-height:44px;padding:0 12px;font-size:14px;color:inherit;border-radius:22px;background:#12234180}
+.screen .manage{flex-wrap:nowrap;gap:8px}
+.screen .rail + :is(section,.directory){margin-top:28px}
+.screen .query .engine{flex:0 0 146px;min-width:0;justify-content:space-between}
+.screen .query .engine svg{flex:none}
+.screen dialog.picker{box-sizing:border-box;min-width:0}
+.screen .picker article button{padding-inline:7px;gap:4px}
+.screen .picker .engineOptions button{padding-inline:4px;font-size:12px}
+.screen .picker .engineOptions i{flex:none}
+@media(max-width:600px){
+ .screen .query .engine{flex-basis:108px;padding-inline:6px}
+ .screen .picker article{padding:3px}
+ .screen .picker article button{padding-inline:4px;font-size:12px}
+ .screen .picker .engineOptions button{padding-inline:2px}
+ .screen .picker .engineOptions i{width:30px}
+ .screen header .editOption{padding-inline:8px;font-size:13px}
+}
+@keyframes query-rebound{
+ 0%{scale:1} 32%{scale:1.012 1.06} 65%{scale:.998 .985} 100%{scale:1}
+}
+@keyframes engine-open{from{opacity:0;translate:0 -3px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+ .screen .query:has(.find input:focus){animation:query-rebound .38s ease-out}
+ .screen dialog.picker[open]{animation:engine-open .16s ease-out}
+ .screen .query .engine svg{transition:transform .16s ease-out}
+}
+.screen .engineSummary p{margin:0;padding:12px 4px;border-bottom:1px solid #ffffff19}
+.screen .engineSummary small{color:#c1d4eb;overflow-wrap:anywhere}

@@ -4,6 +4,8 @@ Pabu 是从 Habu 独立拆分的轻量导航服务，核心功能是导航编辑
 
 ## 导航与存储
 
+新版首页的分类目录沿用本机 pabu.v3.dir。网站图标开关通过 saveLocalNavigation 保存完整个人配置，写入失败时仅还原本次候选。搜索引擎列表只读查看，主动编辑时才建立草稿。
+
 新版首页通过 homeSurface 操作本机草稿。分类、书签和主题沿用 NavigationSchema，浏览器对新版主题的跟随选择由 pabu.v3.followTheme 单独保存。设备管理中的撤销本设备复用停止同步流程，先断开本机，再核对服务端撤销回执。撤销全部旧设备仍须重新验证口令。站点列表的上下移与画布共用 siteSurface。
 
 - `public/navigation-schema.js` 在浏览器和服务端共同校验导航结构。

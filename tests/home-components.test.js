@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v150');
+            assert.equal((await res.json()).cache,'pabu-v152');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -937,4 +937,50 @@ test('跳过编辑页确认删除后，新引擎不继承旧编辑页返回记�
     show('管理引擎');
     show('编辑引擎');
     assert.equal(returns.current.has('编辑引擎'),false);
+});
+
+test('新版分类栏单行横滚，新增分类直接进入草稿，普通模式无查找入口',()=>{
+    assert.doesNotMatch(homeSource,/查找分类/);
+    assert.match(homeSource,/aria-label="新增分类"/);
+    assert.match(read('v3/surfaces.css'),/\.category\s*\{[^}]*overflow-y:hidden/);
+    assert.match(read('v3/surfaces.css'),/radiogroup\]\s*\{[^}]*width:max-content/);
+});
+
+test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
+    const prefs=homeSource.slice(homeSource.indexOf("{panel==='偏好设置'"),homeSource.indexOf("{panel==='外观与布局'"));
+    assert.match(prefs,/显示网站图标/);
+    assert.match(prefs,/分类目录/);
+    assert.doesNotMatch(homeSource,/返回旧版首页|设置网站图标/);
+    assert.doesNotMatch(homeSource.split('className="engineOptions"')[1].split('</>')[0],/管理搜索引擎/);
+    assert.match(homeSource,/d.style.width=r.width/);
+    assert.match(homeSource,/showDroplets=\{false\}/);
+});
+
+test('网站图标沿用个人导航保存，失败还原，禁止覆盖并发更新',async()=>{
+    for(const result of [true,false,'changed']){
+        const previous={showBookmarkIcons:false,categories:[{id:'a'}]};
+        const app={config:previous,canEditHome:()=>true,render(){},async saveLocalNavigation(candidate){
+            assert.equal(candidate.showBookmarkIcons,true);
+            assert.equal(candidate.categories,previous.categories);
+            assert.equal(this.config,candidate);
+            if(result==='changed')this.config={other:true};
+            return result===true;
+        }};
+        const toggle=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function toggleIcons('),homeSource.indexOf('function edit('))+')',{app,redraw(){},setIconBusy(){},setIssue(){}});
+        await toggle(true);
+        if(result==='changed')assert.ok(app.config.other);
+        else assert.equal(app.config.showBookmarkIcons,result);
+        assert.equal(app.editLayout,undefined);
+    }
+});
+
+test('目录只展开当前分类，保留其他分类的折叠记录',()=>{
+    const source=homeSource.slice(homeSource.indexOf('const foldControl='),homeSource.indexOf('const list=data.sites.filter'));
+    const {transformSync}=require('esbuild');
+    for(const editing of [true,false]){
+        const ctx={React:{createElement:(_,props)=>props},editing,hasFolded:true,fold:['a','b'],categories:[{id:'a'}],
+            dismiss(){},collapse(ids){assert.deepEqual(ids,['b']);}};
+        vm.runInNewContext(transformSync(source,{loader:'tsx'}).code+'\nfoldControl.onClick()',ctx);
+    }
+    assert.match(homeSource,/className="layoutRow">\s*\{foldControl\}/);
 });

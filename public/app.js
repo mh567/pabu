@@ -7623,16 +7623,16 @@
                         <p>液态玻璃下输入名称、分类或网址可筛选全部书签。按 Esc 清空筛选，恢复原分类。切换到分类目录后可折叠分组。</p></div>
                     <div class="help-section"><strong>编辑与同步</strong>
                         <p>点击「编辑」后可拖动分类名和书签，或用箭头调整分类。点书签可修改所属分类、顺序和图标。更换默认引擎后才能删除原引擎。</p>
-                        <p>分类和书签调整自动保存到本机。修改设置后点击「保存配置」。在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
+                        <p>${this.v3 ? '编辑分类和书签后点击「保存」。' : '分类和书签调整自动保存到本机。修改设置后点击「保存配置」。'}在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
                     <div class="help-section"><strong>分享与取件</strong>
                         <p>输入 &gt; 写文本，输入 》 选文件。输入取件码或本站分享链接取件。直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p></div>
-                    <details><summary>加载 200 项示例书签</summary>
+                    ${this.v3 ? '' : `<details><summary>加载 200 项示例书签</summary>
                         <p role="status">示例仅供浏览，点击查看目标地址。</p><div class="grid"></div>
-                    </details>
+                    </details>`}
                 </div>
             </div>`);
             const sample = overlay.querySelector('details');
-            sample.ontoggle = () => {
+            if (sample) sample.ontoggle = () => {
                 if (!sample.open) return;
                 sample.ontoggle = null;
                 const categories = Array.from({ length: 10 }, (_, i) => ({
@@ -7661,8 +7661,8 @@
                     close();
                 } else if (event.key === 'Tab') {
                     const first = overlay.querySelector('.help-close');
-                    const lastLink = sample.open && sample.querySelector('.category:last-child a:last-child');
-                    const last = lastLink || sample.querySelector('summary');
+                    const lastLink = sample?.open && sample.querySelector('.category:last-child a:last-child');
+                    const last = lastLink || sample?.querySelector('summary') || first;
                     if (document.activeElement === (event.shiftKey ? first : last)) {
                         event.preventDefault();
                         (event.shiftKey ? last : first).focus();

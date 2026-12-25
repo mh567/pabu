@@ -73,7 +73,6 @@ function Home({app,root,revision,onReady}) {
     const [group,filter] = useState(null)
     const [fold,collapse] = useState([])
     const [match,find] = useState('')
-    const [term,search] = useState('')
     const [hint,suggest] = useState('')
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
@@ -110,10 +109,13 @@ function Home({app,root,revision,onReady}) {
             setIssue('')
         }catch(error){setIssue(error.message)}
     }
-    const matchingCategories=config.categories.filter(c=>c.name.toLowerCase().includes(term.trim().toLowerCase()))
     const active=!match&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
     const hasFolded=categories.some(c=>fold.includes(c.id))
+    const foldControl=<button onClick={()=>{
+        collapse(hasFolded?fold.filter(id=>!categories.some(c=>c.id===id)):[...fold,...categories.map(c=>c.id)])
+        if(editing)dismiss()
+    }}>{hasFolded?'展开全部':'折叠全部'}</button>
     const list=data.sites.filter(s=>(active===null||s.category===active)&&
         (!match||[s.name,s.group,s.url].some(v=>v.toLowerCase().includes(match.toLowerCase()))))
     const layers=useMemo(()=>[
@@ -166,7 +168,7 @@ function Home({app,root,revision,onReady}) {
         return {top:rail.getBoundingClientRect().top,y:window.scrollY,left}
     }
     function switchGroup(id) {
-        pendingRail.current={...(keyPosition.current||railSnapshot()),focus:panel==='查找分类'}
+        pendingRail.current={...(keyPosition.current||railSnapshot())}
         // 受控标签会忽略与已提交值相同的请求，下一次按键前同步选中值和位置。
         flushSync(()=>{
             if(match) clear()
@@ -250,8 +252,27 @@ function Home({app,root,revision,onReady}) {
     const selected=config.searchEngines.find(item=>item.id===engineId)
     const [,redraw]=useState(0)
     const [failure,fail]=useState('')
+    const [iconBusy,setIconBusy]=useState(false)
+    async function toggleIcons(value){
+        if(!app.canEditHome()||app.editLayout||app.localPending||app.localSettingsSaving)return
+        const previous=app.config
+        const candidate={...previous,showBookmarkIcons:value}
+        setIconBusy(true)
+        setIssue('')
+        app.config=candidate
+        try{
+            app.render()
+            if(!await app.saveLocalNavigation(candidate))throw Error(app.localError||'图标设置未能保存')
+        }catch(error){
+            if(app.config===candidate){
+                app.config=previous
+                app.render()
+            }
+            setIssue(error.message)
+        }finally{setIconBusy(false)}
+    }
     function edit(section='') {
-        if(!app.canEditHome()||app.localSettingsSaving)return
+        if(!app.canEditHome()||app.localSettingsSaving||iconBusy)return
         if(section==='localDataDetails'){show('导航备份');return}
         if(!app.editLayout){
             clear()
@@ -259,7 +280,7 @@ function Home({app,root,revision,onReady}) {
             byId('layoutBtn').click()
         }
         if(!app.editLayout)return
-        show(section==='localEnginesDetails'?'管理引擎':section==='localIconsToggle'?'网站图标':'')
+        show(section==='localEnginesDetails'?'管理引擎':'')
     }
     async function save(){
         if(!app.editLayout||app.localSettingsSaving)return
@@ -311,14 +332,29 @@ function Home({app,root,revision,onReady}) {
             returns.current.delete(panel)
             const trigger=saved&&[...d.querySelectorAll('[data-return-key]')].find(
                 el=>!el.disabled&&el.dataset.returnKey===saved.trigger)
-            const target=trigger||d.querySelector(panel==='导航备份'?'.choose':['查找分类','新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
-                panel==='管理引擎'?'.rows button':panel==='网站图标'?'input':'.title button')
+            const target=trigger||d.querySelector(panel==='导航备份'?'.choose':['新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
+                panel==='管理引擎'?(editing?'.rows button':'.primary'):panel==='网站图标'?'input':'.title button')
             d.scrollTop=trigger?saved.top:0
             target?.focus({preventScroll:true})
             if(trigger)trigger.scrollIntoView({block:'nearest',inline:'nearest'})
         }
         else d.close()
-    },[panel])
+    },[panel,editing])
+    const lastMode=useRef(editing)
+    const railTop=useRef(0)
+    useLayoutEffect(()=>{
+        const rail=root.querySelector('.rail')
+        const delta=railTop.current-rail.getBoundingClientRect().top
+        if(lastMode.current!==editing&&rail.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+            const options={duration:260,easing:'cubic-bezier(.2,.75,.2,1)'}
+            for(const node of rail.parentElement.children){
+                if(node.hidden)continue
+                if(node.classList.contains('homeIntro'))node.animate([{opacity:0},{opacity:1}],options)
+                else node.animate([{translate:'0 '+delta+'px'},{translate:'0 0'}],options)
+            }
+        }
+        lastMode.current=editing
+    },[editing,root])
     useLayoutEffect(()=>{
         clippedRail.current=null
         // 编辑模式会隐藏搜索区，不能沿用另一种布局的吸顶距离。
@@ -352,7 +388,6 @@ function Home({app,root,revision,onReady}) {
             refreshRail.current?.()
         }
         box.scrollLeft=position.left
-        if(before.focus)selected.focus({preventScroll:true})
     })
     function focusSearch(){
         const field=input.current?.querySelector('input')
@@ -378,6 +413,7 @@ function Home({app,root,revision,onReady}) {
             if(window.scrollY===0||!sticky)rail.closest('.screen').style.removeProperty('min-height')
             if(!sticky||clippedRail.current?.landed!==window.scrollY)clippedRail.current=null
             const y=rail.getBoundingClientRect().top
+            railTop.current=y
             const pinned=sticky && y<=0
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
             if(clock){
@@ -455,6 +491,8 @@ function Home({app,root,revision,onReady}) {
  const above=r.top-gap-10,below=innerHeight-r.bottom-gap-10
  const up=below<Math.min(346,data.engines.length*40+100)&&above>below
  d.style.maxHeight=Math.max(80,Math.min(346,up?above:below))+'px'
+ d.style.width=r.width+'px'
+ d.style.transformOrigin=up?'bottom left':'top left'
  d.style.left=Math.max(10,Math.min(r.left,innerWidth-d.offsetWidth-10))+'px'
  d.style.top=(up?r.top-gap-d.offsetHeight:r.bottom+gap)+'px'
  }
@@ -463,7 +501,7 @@ function Home({app,root,revision,onReady}) {
  d.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
  window.addEventListener('resize',place)
  window.addEventListener('scroll',place)
- return ()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place);for(const k of ['top','left','max-height'])d.style.removeProperty(k)}
+ return ()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place);for(const k of ['top','left','max-height','width','transform-origin'])d.style.removeProperty(k)}
  },[panel])
     const current=list.find(s=>s.id===pick)
     const cat=config.categories.findIndex(c=>c.id===current?.category)
@@ -498,20 +536,22 @@ function Home({app,root,revision,onReady}) {
     }
     function view(name) {
         if(name==='多端同步'&&(app.syncConnection||app.syncRestoring||app.syncError||app.hasOrphanPending()||app.orphanDiscarded)) connect()
-        else if(name==='搜索引擎') edit('localEnginesDetails')
+        else if(name==='搜索引擎') show('管理引擎')
         else if(name==='导入、导出与恢复') edit('localDataDetails')
         else if(name==='使用说明') { modal.current.close(); show(''); byId('helpBtn').click() }
         else show(name)
     }
     const rows=[
-        ['外观与布局','壁纸、时钟、书签图标'],
+        ['外观与布局','主题、壁纸与时钟'],
         ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
-        ['多端同步','设备、同步状态、冲突处理'],['使用说明',release ? 'Pabu v'+release+' · V3 界面' : '搜索、导航与分享']
     ]
     return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
         style={{backgroundImage:'linear-gradient(180deg,rgba(6,14,37,.42),rgba(8,13,38,.24) 25%,rgba(5,12,31,.56) 53%,rgba(4,11,24,.69)), url(/v3/'+(prefs.night?'night':'lake')+'.jpg)'}}>
  <header><div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
-        {editing?<span>编辑导航 · {data.sites.length} 个书签</span>:<nav>
+        {editing?<nav aria-label="编辑选项">
+            <button className="editOption" onClick={()=>show('管理分类')}>管理分类</button>
+            <button className="editOption" onClick={()=>show('保存与恢复')}>保存选项</button>
+        </nav>:<nav>
             <button className="tool" title="多端同步" aria-label={'多端同步 · '+byId('syncBtn').title} onClick={()=>view('多端同步')}>
                 <Icon id="sync"/>{sync&&sync!=='local'&&<i className={sync==='synced'?'ok':'warn'}/>}
             </button>
@@ -537,7 +577,7 @@ function Home({app,root,revision,onReady}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch showDroplets={false} key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -553,16 +593,14 @@ function Home({app,root,revision,onReady}) {
             }}>
             <GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>
-        </div>{config.categories.length>4&&<button className="allCats" aria-haspopup="dialog" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
-        {editing&&<div className="manage">
-            <button onClick={()=>show('管理分类')}>管理分类</button>
-            <button onClick={()=>show('保存与恢复')}>保存选项</button>
-            <button onClick={()=>show(config.categories.length?'添加书签':'管理分类')}>＋ 添加书签</button>
-        </div>}
-        <div className="layoutRow">
+        </div>{editing&&<button className="allCats" aria-haspopup="dialog" aria-label="新增分类" title="新增分类"
+            disabled={config.categories.length>=100} onClick={()=>{chooseCategory(null);show('新增分类')}}><Icon id="plus"/></button>}</div>
+        {editing?<div className="manage">
             <button onClick={()=>change('dir',!prefs.dir)}>{prefs.dir?'切换网格':'分类目录'}</button>
-            {prefs.dir&&!match&&<button onClick={()=>collapse(hasFolded?fold.filter(id=>!categories.some(c=>c.id===id)):[...fold,...categories.map(c=>c.id)])}>{hasFolded?'展开全部':'折叠全部'}</button>}
-        </div>
+            <button onClick={()=>show(config.categories.length?'添加书签':'管理分类')}>＋ 添加书签</button>
+        </div>:prefs.dir&&!match&&<div className="layoutRow">
+            {foldControl}
+        </div>}
         {prefs.dir?<div className="directory">{categories.map(c=>{
             const links=list.filter(s=>s.category===c.id)
             if(match&&!links.length)return null
@@ -669,6 +707,13 @@ function Home({app,root,revision,onReady}) {
             <button onClick={()=>{dismiss();byId('localClearIconCacheBtn').click()}}>清除本机图标缓存</button>
             <div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
         </div>}
+        {panel==='管理引擎'&&!editing&&<div className="stack">
+            <div className="rows engineSummary">{config.searchEngines.map(e=><p key={e.id}>
+                <b>{e.name}</b>{e.id===config.searchEngine?' · 默认':''}<small>{e.url}</small>
+            </p>)}</div>
+            <button className="primary" disabled={iconBusy} onClick={()=>edit('localEnginesDetails')}>编辑搜索引擎</button>
+            <button onClick={()=>show('偏好设置')}>返回设置</button>
+        </div>}
         {panel==='管理引擎'&&editing&&<div className="stack">
             <div className="rows">{config.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
                 <button data-return-key={'engine:'+e.id} onClick={()=>{setEngineId(e.id);show('编辑引擎')}}><span><b>{e.name}</b><small>{e.url}</small></span>{e.id===config.searchEngine&&<em className="tag">默认</em>}</button>
@@ -721,6 +766,7 @@ function Home({app,root,revision,onReady}) {
             <button onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
         </div>}
         {panel==='管理分类'&&editing&&<div className="stack">
+            {prefs.dir&&foldControl}
             <div className="rows">{config.categories.map(c=><button key={c.id} data-return-key={'category:'+c.id} onClick={()=>{chooseCategory(c.id);show('编辑分类')}}>
                 <span><b>{c.name}</b><small>{c.bookmarks.length} 个书签</small></span><em>›</em>
             </button>)}</div>
@@ -756,13 +802,13 @@ function Home({app,root,revision,onReady}) {
  </div>
  <div className="engineOptions">
             <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
-            {app.canEditHome()&&<button onClick={()=>edit('localEnginesDetails')}>管理搜索引擎<span>›</span></button>}
         </div></>}
-        {panel==='偏好设置'&&<div className="rows">{rows.map(([label,sub])=><button key={label} data-return-key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>}
-        {panel==='查找分类'&&<div className="stack">
-            <input aria-label="查找分类" placeholder="查找分类" value={term} onChange={e=>search(e.target.value)}/>
-            <div className="rows">{!matchingCategories.length&&<p role="status">没有匹配的分类</p>}
-                {matchingCategories.map(c=><button key={c.id} aria-pressed={active===c.id} onClick={()=>switchGroup(c.id)}>{c.name}</button>)}</div>
+        {panel==='偏好设置'&&<div className="stack">
+            <div className="rows">{rows.map(([label,sub])=><button key={label} disabled={iconBusy} data-return-key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>
+            <label className="tick">分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
+            {app.canEditHome()&&<label className="tick">显示网站图标<input type="checkbox" role="switch" checked={config.showBookmarkIcons}
+                disabled={iconBusy} onChange={e=>toggleIcons(e.target.checked)}/></label>}
+            {issue&&<p role="alert">{issue}</p>}
         </div>}
         {panel==='外观与布局'&&<div className="stack">
             {app.canEditHome()&&<>
@@ -774,11 +820,8 @@ function Home({app,root,revision,onReady}) {
                 </select></label>}
                 {issue&&<p role="alert">{issue}</p>}
             </>}
-            <label className="tick">可折叠分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
             {look==='liquid'&&<div className="walls">{[[true,'山夜','night'],[false,'湖光','lake']].map(([n,label,f])=><button key={f} aria-pressed={prefs.night===n} onClick={()=>change('night',n)} style={{backgroundImage:'linear-gradient(transparent,#08132a90),url(/v3/'+f+'.jpg)'}}>{label}{prefs.night===n?' ✓':''}</button>)}</div>}
             <label className="tick">显示时钟和日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
-            {app.canEditHome()&&<button onClick={()=>edit('localIconsToggle')}>设置网站图标</button>}
-            {!editing&&<a href="/">返回旧版首页</a>}
             {editing?<div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
                 <div className="actions"><button onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
         </div>}

@@ -86,7 +86,7 @@ async function liquidPage(t) {
     const context = await browser.newContext({ locale: 'zh-CN' });
     const page = await context.newPage();
     await page.goto(site.base+'/v3/');
-    await page.waitForSelector('#v3Home .layoutRow');
+    await page.waitForSelector('#v3Home .rail');
     await page.evaluate(() => document.fonts.ready.then(() => true));
     return page;
 }
@@ -100,11 +100,11 @@ test('browser: PAB10 分类与结果间距', async t => {
         samples.push(await page.evaluate(() => {
             const root=document.querySelector('#v3Home').shadowRoot;
             const box = s => root.querySelector(s).getBoundingClientRect();
-            const status = box('.layoutRow');
+            const status = box('.rail');
             const links = [...root.querySelectorAll('a.site')].filter(a => a.offsetWidth);
             return {
                 width: innerWidth, group: root.querySelector('.rail [aria-checked=true]').textContent.trim(),
-                count: links.length, rail: status.top - box('.rail').bottom,
+                count: links.length, railHeight: status.height,
                 tools: box('.rail').top - box('.query').bottom,
                 items: Math.min(...links.map(a => a.getBoundingClientRect().top)) - status.bottom
             };
@@ -115,7 +115,8 @@ test('browser: PAB10 分类与结果间距', async t => {
     for (const row of samples) {
         assert.equal(row.group, '全部');
         assert.equal(row.count, 67);
-        for (const key of ['rail', 'tools', 'items']) assert.ok(row[key] >= 8, row.width + ' ' + key);
+        assert.ok(row.railHeight >= 44);
+        for (const key of ['tools', 'items']) assert.ok(row[key] >= 8, row.width + ' ' + key);
     }
 });
 

@@ -83,6 +83,8 @@ export type GlassSearchProps = {
   /** The layer the field looks in alone at first (its `value`). Default: every layer. */
   defaultLayer?: string | null
   onLayerChange?: (layer: string | null) => void
+  /** Show layer shortcuts beside an empty field. */
+  showDroplets?: boolean
   /** How long the empty field waits, under focus or the pointer, before its layers bud off, in ms. Default 2000. */
   layersAfter?: number
   /** Play the field's arrival when it mounts: it comes in a little large, out of a blur. For a field that is summoned. Default `false`. */
@@ -243,6 +245,7 @@ export function GlassSearch({
   onQueryChange,
   defaultLayer = null,
   onLayerChange,
+  showDroplets = true,
   layersAfter = 2000,
   arrive = false,
   empty = 'No results',
@@ -374,7 +377,7 @@ export function GlassSearch({
   const [rested, setRested] = useState(false)
   // As many droplets as leave the field room to type in; fewer than two are none (the chips still name every layer).
   const fit = Math.min(DROPLETS, Math.floor((width - BODY_MIN) / (HEIGHT + GAP)))
-  const droplets = layers.length > 1 && fit > 1 ? layers.slice(0, fit) : []
+  const droplets = showDroplets && layers.length > 1 && fit > 1 ? layers.slice(0, fit) : []
   const waitable = (focused || hovered) && !active && droplets.length > 0
   useEffect(() => {
     if (!waitable) {
