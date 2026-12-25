@@ -99,12 +99,13 @@ function Home({app,root,revision,onReady}) {
     useEffect(()=>{if(!editing)previewTheme(null)},[editing])
     const previewing=editing&&themeDraft===config
     const look=previewing||prefs.followTheme?window.NavigationSchema.appearance(config).style:'liquid'
-    function appearance(style,mode){
-        if(!editing)byId('layoutBtn').click()
-        if(!app.editLayout)return
+    async function appearance(style,mode){
+        const opening=app.enterEditLayout()
+        const draft=app.editLayout?app.localSettingsDraft:await opening
+        if(!draft||draft!==app.localSettingsDraft||app.localSettingsSaving)return
         try{
-            app.changeDraftAppearance(app.localSettingsDraft,style,mode)
-            previewTheme(app.localSettingsDraft)
+            app.changeDraftAppearance(draft,style,mode)
+            previewTheme(draft)
             redraw(n=>n+1)
             setIssue('')
         }catch(error){setIssue(error.message)}
@@ -276,13 +277,15 @@ function Home({app,root,revision,onReady}) {
             setIconBusy(false)
         }
     }
-    function edit(section='') {
-        if(!app.canEditHome()||app.localSettingsSaving||iconBusy)return
-        if(section==='localDataDetails'){show('导航备份');return}
+    async function edit(section='') {
+        if(!app.canEditHome()||app.localSettingsSaving)return
+        if(section==='localDataDetails'){if(!iconBusy)show('导航备份');return}
         if(!app.editLayout){
             clear()
             select(null)
-            byId('layoutBtn').click()
+            const opening=app.enterEditLayout()
+            const draft=app.editLayout?app.localSettingsDraft:await opening
+            if(!draft||draft!==app.localSettingsDraft)return
         }
         if(!app.editLayout)return
         show(section==='localEnginesDetails'?'管理引擎':'')
@@ -716,7 +719,7 @@ function Home({app,root,revision,onReady}) {
             <div className="rows engineSummary">{config.searchEngines.map(e=><p key={e.id}>
                 <b>{e.name}</b>{e.id===config.searchEngine?' · 默认':''}<small>{e.url}</small>
             </p>)}</div>
-            <button className="primary" disabled={iconBusy} onClick={()=>edit('localEnginesDetails')}>编辑搜索引擎</button>
+            <button className="primary" onClick={()=>edit('localEnginesDetails')}>编辑搜索引擎</button>
             <button onClick={()=>show('偏好设置')}>返回设置</button>
         </div>}
         {panel==='管理引擎'&&editing&&<div className="stack">

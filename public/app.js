@@ -474,9 +474,37 @@
             if (!this.canEditHome()) return;
             if (this.themeStyleSaving) return;
             if (this.editLayout) return this.saveEditSession();
-            this.editLayout = true;
-            this.renderLocalSettings();
-            this.syncEditLayoutUI();
+            return this.enterEditLayout();
+        }
+
+        enterEditLayout() {
+            // 多个入口共用同一次等待，按点击顺序处理主题预览和面板选择。
+            if (this.editOpening) return this.editOpening;
+            if (!this.localPending) return this.openEditDraft();
+            return this.editOpening = this.waitForEditDraft();
+        }
+
+        async waitForEditDraft() {
+            try {
+                // 等待期间可能追加引擎写入。让保存调用方先完成失败回滚。
+                while (this.localPending) {
+                    await this.localQueue;
+                    await Promise.resolve();
+                }
+                return this.openEditDraft();
+            } finally {
+                this.editOpening = null;
+            }
+        }
+
+        openEditDraft() {
+            if (!this.canEditHome() || this.themeStyleSaving || this.localSettingsSaving || this.storagePaused) return;
+            if (!this.editLayout) {
+                this.editLayout = true;
+                this.renderLocalSettings();
+                this.syncEditLayoutUI();
+            }
+            return this.localSettingsDraft;
         }
 
         syncGuestEditEntry() {
@@ -5386,7 +5414,7 @@
                 dropdown.hidden = true;
                 engineBtn.setAttribute('aria-expanded', 'false');
                 if (manage) {
-                    if (!this.editLayout) await this.toggleEditLayout();
+                    if (!this.editLayout) await this.enterEditLayout();
                     if (!this.editLayout) return;
                     this.setLocalDrawerOpen(true);
                     const editor = $('#localEnginesDetails');

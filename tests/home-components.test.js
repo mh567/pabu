@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v152');
+            assert.equal((await res.json()).cache,'pabu-v158');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -957,7 +957,7 @@ test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
 });
 
 function iconToggle(app){
-    return vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function toggleIcons('),homeSource.indexOf('function edit('))+')',{app,redraw(){},setIconBusy(){},setIssue(){}});
+    return vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('async function toggleIcons('),homeSource.indexOf('async function edit('))+')',{app,redraw(){},setIconBusy(){},setIssue(){}});
 }
 
 test('网站图标沿用个人导航保存，失败还原，禁止覆盖并发更新',async()=>{
@@ -990,7 +990,7 @@ test('目录只展开当前分类，保留其他分类的折叠记录',()=>{
 });
 
 for(const [icons,results,expected] of [
-    [false,[true],'b'], [true,[false],'a'], [false,[false],'a'],
+    [false,[],'a'], [false,[true],'b'], [true,[false],'a'], [false,[false],'a'],
     [false,[true,false],'b'], [true,[false,true],'a'], [false,[true,true,true],'b']
 ])test('网站图标与记住引擎交错保存 '+[icons,...results],async()=>{
     const {app,document,nodes}=home();
@@ -1003,22 +1003,26 @@ for(const [icons,results,expected] of [
         localStore:{async write(config,base){
             writes.push([config.showBookmarkIcons,config.searchEngine,base]);
             if(writes.length===1)await gate.promise;
-            if(![icons,...results][writes.length-1])throw Error('写入失败');
+            if(![icons,...results,true][writes.length-1])throw Error('写入失败');
             stored=structuredClone(config);
             return {config:stored,revision:++revision};
         }}});
     const saving=iconToggle(app)(true);
     await new Promise(setImmediate);
     const candidate=app.config;
+    app.setLocalDrawerOpen=app.syncEditLayoutUI=app.applyTheme=()=>{};
+    document.querySelector('#grid').querySelectorAll=()=>[];
+    const entering=results.length>1 ? app.toggleEditLayout() : null;
     const ids=results.map((_,i)=>i%2?'a':'b');
     const clicks=ids.map(id=>nodes['#engineDropdown'].onclick({target:{
         closest:selector=>selector==='.engine-option'?{dataset:{id}}:null
     }}));
     assert.equal(app.config,candidate);
-    assert.equal(candidate.searchEngine,ids.at(-1));
+    assert.equal(candidate.searchEngine,ids.at(-1)??'a');
     assert.equal(app.localPending,1+ids.length);
+    const repeated=app.toggleEditLayout();
     gate.resolve();
-    await Promise.all([saving,...clicks,app.localQueue]);
+    await Promise.all([saving,...clicks,app.localQueue,entering,repeated]);
     assert.equal(app.localPending,0);
     assert.deepEqual(writes,[[true,'a',1],...ids.map((id,i)=>[icons,id,1+Number(icons)+results.slice(0,i).filter(Boolean).length])]);
     assert.equal(stored.searchEngine,expected);
@@ -1026,6 +1030,50 @@ for(const [icons,results,expected] of [
     assert.deepEqual(app.localSaved,stored);
     assert.equal(app.config.searchEngine,expected);
     assert.equal(app.config.showBookmarkIcons,icons);
+    const draft=app.localSettingsDraft;
+    assert.equal(draft.showBookmarkIcons,icons);
+    assert.equal(draft.searchEngine,expected);
+    app.changeDraftAppearance(draft,'classic','dark');
+    await app.saveEditSession();
+    assert.equal(stored.theme,'dark');
+    assert.equal(stored.showBookmarkIcons,icons);
+    assert.equal(stored.searchEngine,expected);
+    assert.equal(writes.length,ids.length+2);
+});
+
+test('等待引擎回滚期间连续预览及打开编辑面板，共用草稿并保留主动修改',async()=>{
+    const {app,document,nodes}=home();
+    bindHomeSearch(app,document,nodes,directory(2).search);
+    const gate=Promise.withResolvers(),panels=[],previews=[];
+    let writes=0;
+    Object.assign(app,{v3:true,localQueue:Promise.resolve(),localPending:0,localSaved:structuredClone(app.config),
+        syncContextSnapshot:()=>({}),setLocalStatus(){},renderEngines(){},showToast(){},syncEditLayoutUI(){},
+        setLocalDrawerOpen(){},localStore:{async write(){writes++;await gate.promise;throw Error('写入失败');}}});
+    const handler=(start,end)=>vm.runInNewContext('('+homeSource.slice(homeSource.indexOf(start),homeSource.indexOf(end,homeSource.indexOf(start)))+')',
+        {app,clear(){},select(){},show:name=>panels.push(name),redraw(){},previewTheme:d=>previews.push(d),setIssue:m=>assert.equal(m,'')});
+    const preview=handler('async function appearance(','const active=!match');
+    const edit=handler('async function edit(','async function save(');
+    const choose=id=>nodes['#engineDropdown'].onclick({target:{closest:s=>s==='.engine-option'?{dataset:{id}}:null}});
+    const pending=[choose('b'),preview('classic','light'),edit(),choose('a'),choose('b'),edit('localEnginesDetails'),preview('classic','dark')];
+    assert.ok(!app.editLayout&&!app.localSettingsDraft);
+    assert.deepEqual(panels,[]);
+    gate.resolve();
+    await Promise.all(pending);
+    const draft=app.localSettingsDraft;
+    assert.equal(draft.searchEngine,'a');
+    assert.equal(draft.theme,'dark');
+    assert.deepEqual(panels,['','管理引擎']);
+    assert.equal(previews.length,2);
+    assert.ok(previews.every(item=>item===draft));
+    draft.searchEngine='b';
+    draft.showBookmarkIcons=true;
+    await edit();
+    await preview('classic','light');
+    assert.equal(app.localSettingsDraft,draft);
+    assert.equal(draft.searchEngine,'b');
+    assert.equal(draft.showBookmarkIcons,true);
+    assert.equal(draft.theme,'light');
+    assert.equal(writes,3);
 });
 
 test('长引擎列表只读时聚焦顶部关闭按钮，编辑时聚焦首行',()=>{
