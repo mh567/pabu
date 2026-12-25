@@ -60,6 +60,11 @@ async function checkGutter(t,classic) {
         }));
         const actual=await bounds();
         console.log('滚动条',classic?'经典':'覆盖',phase,gap,actual);
+        assert.ok(await home.locator('.screen').evaluate(el=>{
+            const root=getComputedStyle(document.documentElement);
+            return root.backgroundImage!=='none'&&root.backgroundImage===getComputedStyle(el).backgroundImage&&
+                getComputedStyle(document.body).backgroundImage==='none';
+        }));
         assert.equal(hidden,locked);
         if(!locked)assert.ok(classic?gap>0:gap===0);
         assert.deepEqual(actual,full);
@@ -83,6 +88,13 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
     const {page,bounds,full}=await checkGutter(t,true);
     const home=page.locator('#v3Home'),rail=home.locator('.rail'),tabs=rail.locator('[role=radio]');
     const a=tabs.nth(1),b=tabs.nth(2);
+    await page.evaluate(()=>scrollTo(0,900));
+    await settle(page);
+    assert.ok(await rail.evaluate(el=>{
+        const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+        const left=rect('.compactSearch'),right=rect('[role=radiogroup]'),bar=el.getBoundingClientRect();
+        return right.left-left.right<=12&&right.left>=left.right&&Math.abs(left.left+right.right-bar.left-bar.right)<2;
+    }));
     await a.click();
     for(const edit of [false,true]){
         if(edit){

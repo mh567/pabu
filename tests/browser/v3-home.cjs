@@ -121,10 +121,24 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
     await home.locator('dialog .walls').waitFor();
+    const scene=home.locator('.screen');
+    const savedWall=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('pabu.v3.wall')));
+    for(const [label,id] of [['乳白','milk'],['暖纸','paper'],['墨蓝','ink']]){
+        await dialog.getByText(label,{exact:true}).click();
+        assert.equal(await scene.getAttribute('data-wall'),id);
+        assert.equal(await savedWall(),null);
+        await dialog.getByText('还原背景').click();
+        assert.equal(await scene.getAttribute('data-wall'),'night');
+    }
+    await dialog.getByText('乳白',{exact:true}).click();
+    await dialog.getByText('保存背景').click();
+    assert.equal(await savedWall(),'milk');
+    await dialog.getByText('暖纸',{exact:true}).click();
     const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
     const locked=()=>page.evaluate(()=>getComputedStyle(document.documentElement).overflowY==='hidden');
     assert.ok(await locked());
     await home.getByText('返回设置',{exact:true}).click();
+    assert.equal(await scene.getAttribute('data-wall'),'milk');
     assert.ok(await focused(home.locator('dialog .rows button').first()));
     await page.keyboard.press('Escape');
     assert.ok(await focused(home.locator('[aria-label="偏好设置"]')));

@@ -97,6 +97,7 @@ src/glass.css
 src/glass.tsx
 src/v3/editor.mjs
 src/v3/home.tsx
+src/v3/presentation.mjs
 src/v3/rail.mjs
 tests/admin-auth-http.test.js
 tests/admin-extension.test.js
@@ -184,4 +185,5 @@ tests/transfer-browser.test.js
 tests/transfer-http.test.js
 tests/transfer-store.test.js
 tests/transfer-ui.test.js
+tests/v3-presentation.test.js
 version.json

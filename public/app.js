@@ -4860,6 +4860,7 @@
             try {
                 if (this.adminPage) this.identityMarker = this.readIdentityMarker();
                 else {
+                    this.deferHomeGrid = this.v3 && !window.__pabuBasicHome;
                     this.initialSession = this.boundedSessionProbe();
                     this.initialSession.catch(() => {});
                     await this.loadLocalNavigation();
@@ -4895,9 +4896,11 @@
                                 signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
                         } catch {
                             controller.abort();
+                            this.restoreHomeGrid();
                             this.showToast('新版组件加载失败，已保留基础入口', 'error');
                         } finally {
                             clearTimeout(timeout);
+                            this.deferHomeGrid = false;
                         }
                     }
                     $('#loader').remove();
@@ -5229,7 +5232,13 @@
             return this.homeSurface;
         }
 
+        restoreHomeGrid() {
+            this.deferHomeGrid = false;
+            this.renderGrid();
+        }
+
         renderGrid(surface = this.homeSurface) {
+            if (this.deferHomeGrid && surface === this.homeSurface) return;
             surface = this.surfaceOf(surface);
             const grid = surface.host;
             surface.cancelGridDrag?.();

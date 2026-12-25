@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v218');
+            assert.equal((await res.json()).cache,'pabu-v224');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -1243,4 +1243,29 @@ for(const action of ['同组新增','异组新增','过期','删除','改址'])t
     assert.equal(messages.includes('图标已刷新'),valid);
     assert.equal(app.iconUpdates?.get(item),valid?1:undefined);
     if(valid)assert.equal(draft.categories[0].bookmarks[0],item);
+});
+
+test('V3 首帧跳过基础书签构建，回退时完整还原，预览不受影响',()=>{
+    const {app,document}=home();
+    delete app.renderGrid;
+    const host={querySelectorAll:()=>[],replaceChildren(){}};
+    const surface={host,isEditing:()=>false,getConfig:()=>app.config};
+    document.createDocumentFragment=()=>({appendChild(){}});
+    document.createElement=()=>({content:{firstChild:{dataset:{},querySelector:()=>({
+        style:{setProperty(){}},classList:{add(){}},appendChild(){}
+    })}}});
+    app.homeSurface=surface;
+    app.config.categories=Array.from({length:100},(_,i)=>({
+        id:String(i),name:'分类'+i,bookmarks:Array.from({length:20},()=>({title:'书签'}))
+    }));
+    let calls=0;
+    app.createBookmark=()=>{calls++;return {}};
+    app.deferHomeGrid=true;
+    app.renderGrid();
+    assert.equal(calls,0);
+    app.renderGrid({...surface,preview:true});
+    assert.equal(calls,2000);
+    app.restoreHomeGrid();
+    assert.equal(calls,4000);
+    assert.equal(app.deferHomeGrid,false);
 });

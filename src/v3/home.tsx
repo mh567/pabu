@@ -1,5 +1,6 @@
 import {useState,useRef,useEffect,useLayoutEffect,useMemo} from 'react'
 import {syncBadge,sortProps,SYNC_FRESH_MS} from './editor.mjs'
+import {walls,resolveWall,groupSites} from './presentation.mjs'
 import {railPosition} from './rail.mjs'
 import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
@@ -80,12 +81,23 @@ function Home({app,root,revision,onReady}) {
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
         followTheme:setting('followTheme',false),
-        dir:setting('dir',false),night:setting('night',true),
+        dir:setting('dir',false),wall:resolveWall(setting('wall',null),setting('night',true)),
         clock:setting('clock',document.documentElement.dataset.showClock !== 'false')
     }))
     function change(key,value) {
         update(prev=>({...prev,[key]:value}))
         try {localStorage.setItem('pabu.v3.'+key,JSON.stringify(value))} catch {}
+    }
+    const [previewWall,setPreviewWall]=useState(null)
+    const wallId=previewWall??prefs.wall
+    const wall=walls[wallId]
+    function saveWall(){
+        try {
+            localStorage.setItem('pabu.v3.wall',JSON.stringify(wallId))
+            update(prev=>({...prev,wall:wallId}))
+            setPreviewWall(null)
+            setIssue('')
+        } catch {setIssue('背景保存失败，请检查浏览器本机存储')}
     }
     const modal=useRef(null), input=useRef(null)
     const editing=app.editLayout && !!app.localSettingsDraft
@@ -128,13 +140,23 @@ function Home({app,root,revision,onReady}) {
         }
     },[sync.state,verifiedAt])
     const data=useMemo(()=>({
-        ...prefs, engines:config.searchEngines,
+        engines:config.searchEngines,
         sites:config.categories.flatMap(c=>c.bookmarks.map(b=>({...b,name:b.title,group:c.name,category:c.id,refresh:app.iconUpdates?.get(b)})))
-    }),[config,revision,prefs])
+    }),[config,revision])
     const [themeDraft,previewTheme]=useState(null)
     useEffect(()=>{if(!editing)previewTheme(null)},[editing])
     const previewing=editing&&themeDraft===config
     const look=previewing||prefs.followTheme?window.NavigationSchema.appearance(config).style:'liquid'
+    useLayoutEffect(()=>{setPreviewWall(null)},[panel,look])
+    useLayoutEffect(()=>{
+        const html=document.documentElement
+        html.dataset.v3Look=look==='classic'?config.theme:look
+        html.style.setProperty('--v3-scene',wall.background)
+        return ()=>{
+            delete html.dataset.v3Look
+            html.style.removeProperty('--v3-scene')
+        }
+    },[look,config.theme,wall])
     async function withEditDraft(apply,preview=false){
         // 同一面板的预览按选择顺序生效，编辑入口只响应最后一次点击。
         const panelRequest=editRequest.current
@@ -159,6 +181,7 @@ function Home({app,root,revision,onReady}) {
     const list=data.sites.filter(s=>(active===null||s.category===active)&&
         (!match||[s.name,s.group,s.url].some(v=>v.toLowerCase().includes(match.toLowerCase()))))
     if(!directory&&active===null)list.sort((a,b)=>(a.allRank??Infinity)-(b.allRank??Infinity))
+    const grouped=directory?groupSites(list):null
     const layers=useMemo(()=>[
         {label:'本地书签',value:'local',icon:<Icon id="book"/>,items:data.sites.map(s=>({
             value:s.id,label:s.name,description:s.group,keywords:[s.group,s.url]}))},
@@ -494,7 +517,7 @@ function Home({app,root,revision,onReady}) {
         }
         refreshRail.current=update
         update()
-        window.addEventListener('scroll',update,{passive:true})
+        window.addEventListener('scroll',schedule,{passive:true})
         window.addEventListener('resize',schedule)
         reduced.addEventListener('change',schedule)
         const observer=new ResizeObserver(schedule)
@@ -505,7 +528,7 @@ function Home({app,root,revision,onReady}) {
             observer.disconnect()
             cancelAnimationFrame(frame)
             reduced.removeEventListener('change',schedule)
-            window.removeEventListener('scroll',update)
+            window.removeEventListener('scroll',schedule)
             window.removeEventListener('resize',schedule)
         }
     },[root,editing,prefs.clock,directory])
@@ -622,7 +645,7 @@ function Home({app,root,revision,onReady}) {
         <Icon id="plus"/>{directory&&'添加分类'}</button>
     function tile(s) {
         if(editing)return <button key={s.id} title={s.name+' · 点击编辑，长按拖动或按 Alt 加方向键排序'} className="site"
-            {...sortable('bookmark',s.id)} onKeyDown={e=>orderKey(e,directory?list.filter(item=>item.category===s.category):list,s.id,'bookmark')}
+            {...sortable('bookmark',s.id)} onKeyDown={e=>orderKey(e,directory?grouped.get(s.category):list,s.id,'bookmark')}
             onClick={()=>{if(editable()){select(s.id);show('修改书签')}}}>
             {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span><small>{s.group}</small>
             <span className="pencil"><Icon id="edit"/></span>
@@ -643,7 +666,7 @@ function Home({app,root,revision,onReady}) {
         ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
     ]
     return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
-        style={{backgroundImage:'linear-gradient(180deg,rgba(6,14,37,.42),rgba(8,13,38,.24) 25%,rgba(5,12,31,.56) 53%,rgba(4,11,24,.69)), url(/v3/'+(prefs.night?'night':'lake')+'.jpg)'}}>
+        data-wall={wallId} data-light={look==='liquid'&&wall.light?'true':undefined}>
  <header><div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
         {editing?<nav className="editActions" aria-label="编辑选项">
             <button className="editOption" onClick={()=>setDraftDir(!directory)}>{directory?'切换网格':'切换目录'}</button>
@@ -707,11 +730,11 @@ function Home({app,root,revision,onReady}) {
                         {remove}
                     </div>
                 })}
-            </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
+            </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>}
         </div>{editing&&addCategory}</div>}
         {directory?<div className="directory">{categories.map(c=>{
-            const links=list.filter(s=>s.category===c.id)
+            const links=grouped.get(c.id)??[]
             if(match&&!links.length)return null
             const open=editing||!!match||!fold.includes(c.id)
             const actions=editing?categoryActions(c):null
@@ -925,9 +948,20 @@ function Home({app,root,revision,onReady}) {
                 {look==='classic'&&<label>明暗模式<select value={config.theme} onChange={e=>appearance(look,e.target.value)}>
                     <option value="auto">随系统</option><option value="light">浅色</option><option value="dark">深色</option>
                 </select></label>}
-                {issue&&<p role="alert">{issue}</p>}
             </>}
-            {look==='liquid'&&<div className="walls">{[[true,'山夜','night'],[false,'湖光','lake']].map(([n,label,f])=><button key={f} aria-pressed={prefs.night===n} onClick={()=>change('night',n)} style={{backgroundImage:'linear-gradient(transparent,#08132a90),url(/v3/'+f+'.jpg)'}}>{label}{prefs.night===n?' ✓':''}</button>)}</div>}
+            {issue&&<p role="alert">{issue}</p>}
+            {look==='liquid'&&<>
+                <div className="walls" role="group" aria-label="背景预览">
+                    {Object.entries(walls).map(([id,item])=><button key={id} aria-pressed={wallId===id}
+                        onClick={()=>setPreviewWall(id)} style={{background:item.background}}>
+                        <span>{item.label}{wallId===id?' ✓':''}</span>
+                    </button>)}
+                </div>
+                {wallId!==prefs.wall&&<div className="actions">
+                    <button className="plain" onClick={()=>setPreviewWall(null)}>还原背景</button>
+                    <button className="primary" onClick={saveWall}>保存背景</button>
+                </div>}
+            </>}
             <label className="tick">显示时钟和日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
             {editing?<div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
                 <div className="actions"><button onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
@@ -956,9 +990,10 @@ export async function mount(app, signal) {
     signal.throwIfAborted()
     // 自定义滚动条可能忽略 stable。锁滚期间沿用最近一次可滚动时的占位宽度。
     const viewport=document.documentElement
+    let gap=0
     const measure=()=>{
-        if(getComputedStyle(viewport).overflowY!=='hidden')
-            host.style.setProperty('--v3-scrollbar',Math.max(0,innerWidth-viewport.clientWidth)+'px')
+        if(getComputedStyle(viewport).overflowY!=='hidden')gap=Math.max(0,innerWidth-viewport.clientWidth)
+        host.style.maxWidth=(innerWidth-gap)+'px'
     }
     measure()
     const gutter=new ResizeObserver(measure)
@@ -974,6 +1009,7 @@ export async function mount(app, signal) {
         observer.disconnect()
         gutter.disconnect()
         host.remove()
+        app.restoreHomeGrid?.()
         app.showToast('新版组件加载失败，已保留基础入口','error')
     }})
     signal.addEventListener('abort',()=>{

@@ -56,4 +56,20 @@
 
 /* 根滚动区在短页和弹窗锁滚时继续预留经典滚动条宽度。覆盖式滚动条不占位。 */
 :root[data-edition=v3] { scrollbar-gutter:stable; overflow-y:scroll; }
-#v3Home { max-width:calc(100vw - var(--v3-scrollbar,0px)); }
+
+/* 让根画布延续同一壁纸，包含经典滚动条保留区和锁滚后露出的区域。 */
+:root[data-edition=v3][data-v3-look] {
+    background:var(--v3-scene);
+    background-attachment:fixed;
+}
+@supports not selector(::-webkit-scrollbar) {
+    :root[data-edition=v3][data-v3-look] { scrollbar-color:#8293a8 transparent; }
+}
+:root[data-edition=v3][data-v3-look] body { background:transparent; }
+:root[data-edition=v3][data-v3-look] body::before { content:none; }
+:root[data-edition=v3][data-v3-look=prism] { background:radial-gradient(at 20% 0,#374e71,#171e30 55%,#0b1820) fixed; }
+:root[data-edition=v3]:is([data-v3-look=dark],[data-v3-look=auto]) { background:#252321; }
+:root[data-edition=v3][data-v3-look=light] { background:#f1ede6; }
+@media(prefers-color-scheme:light){
+    :root[data-edition=v3][data-v3-look=auto] { background:#f1ede6; }
+}

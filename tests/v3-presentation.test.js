@@ -1,0 +1,70 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const read = file => fs.readFileSync('public/'+file,'utf8');
+
+test('吸顶按钮与分类按内容居中，仅分类容器可收缩横滚',()=>{
+    const css=read('v3/surfaces.css');
+    assert.ok(/\.rail \.category\s*\{[^}]*flex:0 1 auto[^}]*width:max-content/.test(css));
+    assert.ok(/\.compactSlot\s*\{[^}]*flex:none/.test(css));
+    assert.ok(/\.rail \.category\s*\{[^}]*overflow-x:auto/.test(css));
+});
+
+test('滚动条占位继承当前画布，锁滚不会重复扣减视口',()=>{
+    const css=read('v3/home.css');
+    assert.ok(css.includes('background:var(--v3-scene)'));
+    assert.ok(css.includes('scrollbar-gutter:stable'));
+    assert.ok(!css.includes('100vw - var(--v3-scrollbar'));
+});
+
+test('新版首页先发现模块和两份阴影树样式',()=>{
+    const head=read('index.html').split('window.v3HomeStyle')[0];
+    assert.ok(head.includes('modulepreload')&&head.includes('/v3/home.js'));
+    assert.ok(head.includes('/v3/ui.css')&&head.includes('/v3/surfaces.css'));
+});
+
+test('背景只接受内置值，保留旧夜景布尔偏好',async()=>{
+    const {resolveWall,walls}=await import('../src/v3/presentation.mjs');
+    assert.equal(resolveWall(null,false),'lake');
+    assert.equal(resolveWall(undefined,true),'night');
+    assert.equal(resolveWall('url(invalid)',false),'lake');
+    for(const id of ['milk','paper','ink']){
+        assert.equal(resolveWall(id,false),id);
+        assert.ok(!walls[id].background.includes('url('));
+    }
+});
+
+test('目录按单次扫描分组，保留同组顺序和搜索结果',async()=>{
+    const {groupSites}=await import('../src/v3/presentation.mjs');
+    let reads=0;
+    const sites=Array.from({length:2000},(_,i)=>({get category(){reads++;return String(i%100)},i}));
+    const groups=groupSites(sites);
+    assert.equal(reads,2000);
+    assert.equal(groups.size,100);
+    assert.deepEqual(groups.get('15'),sites.filter(s=>s.i%100===15));
+    assert.equal(groupSites([]).size,0);
+});
+
+test('新版等待首帧时跳过基础网格，失败时恢复',()=>{
+    const app=read('app.js');
+    assert.ok(app.includes('if (this.deferHomeGrid && surface === this.homeSurface) return;'));
+    assert.ok(/controller\.abort\(\);\s*this\.restoreHomeGrid\(\)/.test(app));
+    assert.ok(fs.readFileSync('src/v3/home.tsx','utf8').includes('app.restoreHomeGrid?.()'));
+});
+
+test('本机背景写入成功才结束预览，失败保留已保存的偏好',()=>{
+    const src=fs.readFileSync('src/v3/home.tsx','utf8');
+    for(const blocked of [true,false]){
+        let prefs={wall:'lake',dir:true},preview='milk',issue='';
+        const storage=new Map();
+        require('node:vm').runInNewContext(src.slice(src.indexOf('function saveWall()'),src.indexOf('    const modal=useRef'))+'saveWall()',{
+            wallId:preview,update:fn=>prefs=fn(prefs),setPreviewWall:v=>preview=v,setIssue:v=>issue=v,
+            localStorage:{setItem(k,v){if(blocked)throw Error();storage.set(k,v);}}
+        });
+        assert.equal(prefs.dir,true);
+        assert.equal(prefs.wall,blocked?'lake':'milk');
+        assert.equal(preview,blocked?'milk':null);
+        assert.equal(Boolean(issue),blocked);
+        assert.equal(storage.get('pabu.v3.wall'),blocked?undefined:'"milk"');
+    }
+});

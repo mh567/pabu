@@ -210,11 +210,14 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         const res = await site.request(pathname);
         assert.equal(res.status, 200, pathname);
         const html = await res.text();
-        const sheets = [], requests = [], keys = [], classes = [];
+        const sheets = [], hints = [], requests = [], keys = [], classes = [];
         const documentElement = {dataset:{},classList:{add: name=>classes.push(name)}};
         require('node:vm').runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {
             location:{pathname}, window:{},
-            document:{documentElement,createElement:()=>({}),head:{append:link=>sheets.push(link.href)}},
+            document:{documentElement,createElement:()=>({}),head:{append:link=>{
+                if(link.rel==='stylesheet')sheets.push(link.href);
+                else hints.push([link.href,link.rel,link.as,link.crossOrigin]);
+            }}},
             localStorage:{getItem:key=>{keys.push(key)}},
             fetch:async url=>{requests.push(url);return {ok:true,json:()=>({})}}
         });
@@ -223,6 +226,11 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         assert.deepEqual(classes,admin?['admin-page']:[]);
         assert.deepEqual(requests,admin?[]:['/api/config']);
         assert.deepEqual(keys,admin?[]:['pabu-theme']);
+        assert.deepEqual(hints,v3&&!admin?[
+            ['/v3/home.js','modulepreload',undefined,'anonymous'],
+            ['/v3/ui.css','preload','fetch','anonymous'],
+            ['/v3/surfaces.css','preload','fetch','anonymous']
+        ]:[]);
         assert.deepEqual(sheets,v3?[admin?'/v3/admin.css':'/v3/home.css']:[]);
     }
     for(const path of ['/v3/share','/v3/share/','/share.html']){
