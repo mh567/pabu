@@ -152,3 +152,73 @@ dialog.guard33[open]{display:block}
 .screen dialog .stack:has(.syncChoices){gap:9px}
 .screen dialog .stack:has(.syncChoices) .compare>div{padding:10px}
 .screen dialog .stack:has(.syncChoices) .syncDiff{max-height:124px!important}
+
+/* 收拢和展开共用滚动进度。仅变换首屏绘制，不挤压书签网格。 */
+.homeIntro .clock{
+ transform-origin:center bottom;
+ transform:scale(calc(1 - .36 * var(--shrink,0)));
+ opacity:calc(1 - var(--shrink,0));
+}
+.homeIntro .query:not(:focus-within){
+ transform-origin:center bottom;
+ transform:scale(calc(1 - .12 * var(--compact,0)));
+ opacity:calc(1 - var(--compact,0));
+}
+.screen .rail{
+ --compact:0;--bar:#12213a;--slot:82px;
+ padding-top:env(safe-area-inset-top);
+}
+.screen[data-look=classic] .rail{--bar:#334358}
+.screen .rail::before,.screen .rail::after{
+ content:"";position:absolute;left:-100vw;right:-100vw;pointer-events:none;
+ opacity:var(--compact);z-index:-1;
+}
+.screen .rail::before{top:0;bottom:-1px;background:var(--bar)}
+.screen .rail.pinned::before{pointer-events:auto}
+/* 在栏底留出 10px 实色区，再按非线性梯度过渡到壁纸。 */
+.screen .rail::after{
+ top:100%;height:56px;
+ background:linear-gradient(to bottom,var(--bar) 10px,
+ color-mix(in srgb,var(--bar) 85%,transparent) 21px,
+ color-mix(in srgb,var(--bar) 28%,transparent) 40px,transparent);
+}
+.screen .compactSlot{
+ width:calc(var(--compact) * var(--slot));flex:none;overflow:clip;border-radius:22px;
+ margin-right:calc((var(--compact) - 1) * 6px);opacity:var(--compact);
+}
+.screen .compactSlot:not(:has(time)){--slot:44px}
+.screen .compactSearch{
+ width:var(--slot);height:44px;display:flex;flex-direction:row-reverse;gap:6px;align-items:center;justify-content:center;
+ color:white;background:#ffffff10;border:1px solid #ffffff29;border-radius:24px;visibility:hidden;
+}
+.screen .rail.merging .compactSearch{
+ visibility:visible;transform:translateX(calc((var(--compact) - 1) * 100%));
+}
+.screen .rail + .layoutRow,.screen .rail + .manage{margin-top:24px}
+.screen .rail.pinned .category{scroll-padding-inline:8px}
+.screen .compactSearch:hover{background:#ffffff20}
+.screen .compactSearch:focus-visible{outline-offset:-3px}
+.screen .compactSearch svg{width:17px;flex:none}
+/* 留够完整时间的宽度后再淡入数字，避免滚到一半时只显示分钟。 */
+.screen .compactSearch time{opacity:clamp(0, calc((var(--compact) - .89) / .11), 1);font-size:13px;line-height:1;font-weight:600;letter-spacing:0;font-variant-numeric:tabular-nums}
+.screen :is(.site,.catHead,.layoutRow button,.manage button){scroll-margin-block:calc(112px + env(safe-area-inset-top))}
+@media(prefers-reduced-motion:reduce){
+ .screen .homeIntro :is(.clock,.query:not(:focus-within)){transform:none;opacity:1}
+}
+.screen .editing :is(.site,.catHead){scroll-margin-bottom:100px}
+.screen :is(.catHead,.rows button,.rows button span,.stack p){min-width:0;overflow-wrap:anywhere}
+.screen .rows button[aria-pressed=true]{color:#addaff;font-weight:650}
+.screen .edit{bottom:max(16px,env(safe-area-inset-bottom))}
+.screen footer{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+@media(max-height:400px){
+ .screen .rail,.screen .edit{position:relative;inset:auto}
+ .screen .rail::before,.screen .rail::after,.screen .compactSlot{display:none}
+}
+
+.screen .rail .category{border-radius:999px;scrollbar-width:none}
+.screen dialog .discardPrompt{padding:20px}
+.screen dialog article[hidden]{display:none!important}
+@media(pointer:coarse),(max-width:600px){
+ .screen dialog :is(input:not([type=checkbox]),select,textarea){font-size:16px}
+ .screen .edit button,.screen .shortcuts button{min-height:44px}
+}

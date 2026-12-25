@@ -66,3 +66,10 @@
 .share-shell.v3-share.standalone > header { width:min(100%,688px); margin:0 auto 12px; min-height:26px; justify-content:space-between; }
 .share-shell.v3-share.standalone > header button { margin-left:auto; min-height:26px; }
 .v3-share.standalone .share-desk > small { display:block; margin-top:6px; }
+
+@media (pointer:coarse), (max-width:600px) {
+    .share-shell.v3-share.standalone > header button,
+    .v3-share .share-desk > nav button { min-height:44px; }
+    .v3-share .share-desk :is(textarea,select,input:not([type=checkbox])) { font-size:16px; }
+    .v3-share .share-desk .protection { gap:10px; grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+}

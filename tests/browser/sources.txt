@@ -120,6 +120,7 @@ tests/browser/sync-governance.cjs
 tests/browser/sync-space.cjs
 tests/browser/themes.cjs
 tests/browser/transfer-flows.cjs
+tests/browser/v3-home.cjs
 tests/caption-actions.test.js
 tests/config-shadowing.test.js
 tests/db-scope.test.js

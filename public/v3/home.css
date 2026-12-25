@@ -4,7 +4,9 @@
 #app > #v3Home:not([hidden]) ~ .backboard { display:contents; }
 #app > #v3Home:not([hidden]) ~ .backboard > :not(.local-navigation-feedback) { display:none!important; }
 #app > #v3Home:not([hidden]) ~ .backboard > .local-navigation-feedback {
-    position:fixed; z-index:20; bottom:16px; left:50%; transform:translateX(-50%); background:#fff; border-radius:12px;
+    position:fixed; z-index:20; bottom:calc(96px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    width:max-content; max-width:92vw; max-height:35dvh; overflow:auto; overflow-wrap:anywhere;
+    padding:10px 14px; color:#132944; background:#fff; border-radius:12px;
 }
 #app > #v3Home:not([hidden]) ~ .backboard > .local-navigation-feedback:not(:has(> :not([hidden]))) { display:none; }
 #app:has(> #v3Home[hidden]) .site-footer { position:sticky; bottom:0; background:var(--glass-strong); padding:12px; z-index:4; }

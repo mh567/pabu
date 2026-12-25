@@ -117,6 +117,17 @@ test('release: v0.10.0 upgrades once and the repeat skips', t => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(app, 'version.json'))), json('version.json'));
 });
 
+test('release: v0.10.1 upgrades once and the repeat skips', t => {
+    // v0.10.1:version.json，源码包也能离线执行。
+    const installed = { version: '0.10.1', releaseDate: '2026-12-25' };
+    const { app, result } = runUpdate(t, installed);
+    assert.equal(result.status, 0, result.stderr);
+    for (const event of ['STOP_SERVICE', 'COPY_SOURCE', 'START_SERVICE', '已是最新版本，无需更新']) {
+        assert.equal(result.stdout.split('\n').filter(line => line === event).length, 1, result.stdout);
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(app, 'version.json'))), json('version.json'));
+});
+
 for (const [label, entry, compact] of [
     ['empty', { highlights: [] }],
     ['missing', {}],

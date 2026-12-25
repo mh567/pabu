@@ -1,6 +1,7 @@
 import {useState,useRef,useEffect,useMemo} from 'react'
 import {createRoot} from 'react-dom/client'
 const glyph={
+search:'M17 17l5 5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
 settings:'M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
 share:'M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2',
 edit:'M4 16 16 4a2.9 2.9 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
@@ -10,7 +11,8 @@ info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
 close:'M6 6l12 12M6 18 18 6',book:'M6 3h12v18l-6-4-6 4Z',web:'M3 12h18M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3Q4 12 12 21Q20 12 12 3',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',plus:'M12 4v16M4 12h16',check:'m4 13 5 5L20 6'
 }
 function Icon({id}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyph[id]}/></svg>}
-function Clock(){const [now,time]=useState(new Date());useEffect(()=>{let id=setInterval(()=>time(new Date()),15000);return()=>clearInterval(id)},[])
+function Clock({compact=false}){const [now,time]=useState(new Date());useEffect(()=>{let id=setInterval(()=>time(new Date()),15000);return()=>clearInterval(id)},[])
+if(compact)return <time>{now.toTimeString().slice(0,5)}</time>
 return <div className="clock"><time>{now.toTimeString().slice(0,5)}</time><p>{now.getMonth()+1}月{now.getDate()}日　星期{'日一二三四五六'[now.getDay()]}</p></div>}
 import {GlassButton} from '../components/liquid-glass/glass-button'
 import {GlassTabs} from '../components/liquid-glass/glass-tabs'
@@ -96,8 +98,10 @@ function Home({app,root,revision,onReady}) {
             setIssue('')
         }catch(error){setIssue(error.message)}
     }
-    const active=config.categories.some(c=>c.id===group)?group:null
+    const matchingCategories=config.categories.filter(c=>c.name.toLowerCase().includes(term.trim().toLowerCase()))
+    const active=!match&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
+    const hasFolded=categories.some(c=>fold.includes(c.id))
     const list=data.sites.filter(s=>(active===null||s.category===active)&&
         (!match||[s.name,s.group,s.url].some(v=>v.toLowerCase().includes(match.toLowerCase()))))
     const layers=useMemo(()=>[
@@ -133,10 +137,18 @@ function Home({app,root,revision,onReady}) {
         query('')
     }
     function switchGroup(id) {
+        const rail=root.querySelector('.rail')
+        const pinned=rail.classList.contains('pinned')
         if(match) clear()
         filter(id)
         show('')
         requestAnimationFrame(()=>{
+            if(pinned){
+                // 吸顶时 scrollIntoView 只能看到固定位置，先恢复自然位置再定位。
+                rail.style.position='relative'
+                rail.scrollIntoView({block:'start',behavior:'instant'})
+                rail.style.removeProperty('position')
+            }
             const selected=root.querySelector('.category [aria-checked=true]')
             selected?.scrollIntoView({block:'nearest',inline:'nearest'})
             if(panel==='查找分类')selected?.focus({preventScroll:true})
@@ -154,6 +166,37 @@ function Home({app,root,revision,onReady}) {
         file.current.accept=accept
         file.current.click()
     }
+    const [leaveTarget,setLeaveTarget]=useState(null)
+    const previousFocus=useRef(null)
+    const originalFields=useRef('')
+    function fields(){
+        const form=modal.current.querySelector('form')
+        return form ? JSON.stringify([...new FormData(form)]) : ''
+    }
+    function cancelPanel(event){
+        event.preventDefault()
+        if(leaveTarget!==null)return setLeaveTarget(null)
+        if(removing)return confirmRemoval(false)
+        const parent={
+            '新增分类':'管理分类','编辑分类':'管理分类',
+            '添加引擎':'管理引擎','编辑引擎':'管理引擎','删除引擎':'编辑引擎',
+            '新建同步空间':'多端同步'
+        }
+        leaveForm(parent[panel]||'')
+    }
+    function leaveForm(next=''){
+        if(leaveTarget!==null)return setLeaveTarget(null)
+        if(fields()===originalFields.current)return show(next)
+        previousFocus.current=root.activeElement
+        setLeaveTarget(next)
+    }
+    useEffect(()=>{
+        if(leaveTarget!==null)modal.current.querySelector('[data-continue]')?.focus()
+        else if(previousFocus.current){
+            previousFocus.current.focus()
+            previousFocus.current=null
+        }
+    },[leaveTarget])
     function dismiss(){modal.current.close();show('')}
     function connect(){dismiss();app.openSyncDialog()}
     const [categoryId,chooseCategory]=useState(null)
@@ -227,26 +270,85 @@ function Home({app,root,revision,onReady}) {
     }
     useEffect(()=>{
         const d=modal.current
+        originalFields.current=fields()
         if(panel) {
             if(!d.open)d.showModal()
             setIssue('')
             confirmRemoval(false)
-            d.querySelector(panel==='导航备份'?'.choose':['新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
+            d.querySelector(panel==='导航备份'?'.choose':['查找分类','新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
                 panel==='管理引擎'?'.rows button':panel==='网站图标'?'input':'.title button')?.focus({preventScroll:true})
             d.scrollTop=0
         }
         else d.close()
     },[panel])
+    function focusSearch(){
+        const field=input.current?.querySelector('input')
+        if(!field)return
+        field.focus({preventScroll:true})
+        window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+    }
+    useEffect(()=>{
+        const rail=root.querySelector('.rail')
+        const hero=root.querySelector('.homeIntro')
+        const clock=hero.querySelector('.clock')
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
+        const ease=x=>{
+            const t=Math.max(0,Math.min(1,x))
+            return t*t*(3-2*t)
+        }
+        // 根据实际位置计算进度，不改变首屏高度，滚动途中反向也不需要重启动画。
+        let frame=0, last=-1, previousClock=-1
+        function update(){
+            if(frame)cancelAnimationFrame(frame)
+            frame=0
+            const y=rail.getBoundingClientRect().top
+            const sticky=getComputedStyle(rail).position==='sticky'
+            const pinned=sticky && y<=0
+            const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
+            if(clock){
+                const distance=hero.getBoundingClientRect().top+window.scrollY+80
+                const shrink=sticky&&!reduced.matches ? ease(window.scrollY/Math.max(1,distance)) : 0
+                if(shrink!==previousClock)clock.style.setProperty('--shrink',String(shrink))
+                previousClock=shrink
+            }
+            if(last===progress && rail.classList.contains('pinned')===pinned)return
+            last=progress
+            rail.classList.toggle('pinned',pinned)
+            rail.classList.toggle('merging',progress>0)
+            const slot=rail.querySelector('.compactSlot')
+            if(slot)slot.inert=progress<.85
+            rail.style.setProperty('--compact',String(progress))
+            hero.style.setProperty('--compact',String(progress))
+        }
+        function schedule(){
+            if(!frame)frame=requestAnimationFrame(update)
+        }
+        update()
+        window.addEventListener('scroll',update,{passive:true})
+        window.addEventListener('resize',schedule)
+        reduced.addEventListener('change',schedule)
+        const observer=new ResizeObserver(schedule)
+        observer.observe(rail.parentElement)
+        observer.observe(hero)
+        return ()=>{
+            observer.disconnect()
+            cancelAnimationFrame(frame)
+            reduced.removeEventListener('change',schedule)
+            window.removeEventListener('scroll',update)
+            window.removeEventListener('resize',schedule)
+        }
+    },[root,editing,prefs.clock])
     useEffect(()=>{
         function shortcut(e){
             if(panel||app.editLayout||e.defaultPrevented||e.key!=='/'||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||
                 document.querySelector('.ui-dialog-overlay,.help-overlay,.share-shell,.fav-dialog-overlay')||
                 /INPUT|TEXTAREA|SELECT/.test(e.composedPath()[0].tagName)) return
             e.preventDefault()
-            input.current.querySelector('input')?.focus()
+            focusSearch()
         }
         function protect(e){
-            if(input.current?.querySelector('input')?.value.startsWith('>') && match.length>1){
+            if((modal.current?.open && fields()!==originalFields.current) ||
+                (input.current?.querySelector('input')?.value.startsWith('>') && match.length>1)){
                 e.preventDefault()
                 e.returnValue=''
             }
@@ -310,7 +412,7 @@ function Home({app,root,revision,onReady}) {
             onDragEnd:()=>drag.current=null,onDragOver:e=>{if(editing)e.preventDefault()},onDrop:e=>drop(e,item)}
     }
     function tile(s) {
-        if(editing)return <button key={s.id} className={'site '+(pick===s.id?'picked':'')} {...dragProps(s)} onClick={()=>select(s.id)}>
+        if(editing)return <button key={s.id} aria-pressed={pick===s.id} title={s.name} className={'site '+(pick===s.id?'picked':'')} {...dragProps(s)} onClick={()=>select(s.id)}>
             {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span><small>{s.group}</small>
         </button>
         return <a key={s.id} className="site" href={s.url} target="_blank" rel="noopener noreferrer" title={s.name+' · '+s.url}>
@@ -342,7 +444,7 @@ function Home({app,root,revision,onReady}) {
         </nav>}
     </header>
     <main className={editing?'editing':''}>
-        <div hidden={editing}>
+        <div className="homeIntro" hidden={editing}>
         {prefs.clock&&<Clock/>}
         {hint&&<div className="shortcuts">
             <button onMouseDown={e=>e.preventDefault()} onClick={()=>openShare(hint)}>{hint==='pickup'?'识别为取件信息 · 打开取件':hint==='file'?'选择文件分享':'编写加密文本'}</button>
@@ -362,10 +464,16 @@ function Home({app,root,revision,onReady}) {
             </div>
         </div>
         </div>
-        <div className="rail"><div className="category">
+        <div className="rail">
+        {!editing&&<div className="compactSlot">
+            <button className="compactSearch" aria-label="回到顶部搜索" title="回到顶部搜索" onClick={focusSearch}>
+                <Icon id="search"/>{prefs.clock&&<Clock compact/>}
+            </button>
+        </div>}
+        <div className="category">
             <GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:c.name}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>
-        </div>{config.categories.length>4&&<button className="allCats" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
+        </div>{config.categories.length>4&&<button className="allCats" aria-haspopup="dialog" aria-label="查找分类" onClick={()=>{search('');show('查找分类')}}>☰</button>}</div>
         {editing&&<div className="manage">
             <button onClick={()=>show('管理分类')}>管理分类</button>
             <button onClick={()=>show('保存与恢复')}>保存选项</button>
@@ -373,7 +481,7 @@ function Home({app,root,revision,onReady}) {
         </div>}
         <div className="layoutRow">
             <button onClick={()=>change('dir',!prefs.dir)}>{prefs.dir?'切换网格':'分类目录'}</button>
-            {prefs.dir&&!match&&<button onClick={()=>collapse(fold.length?[]:config.categories.map(c=>c.id))}>{fold.length?'展开全部':'折叠全部'}</button>}
+            {prefs.dir&&!match&&<button onClick={()=>collapse(hasFolded?fold.filter(id=>!categories.some(c=>c.id===id)):[...fold,...categories.map(c=>c.id)])}>{hasFolded?'展开全部':'折叠全部'}</button>}
         </div>
         {prefs.dir?<div className="directory">{categories.map(c=>{
             const links=list.filter(s=>s.category===c.id)
@@ -393,8 +501,18 @@ function Home({app,root,revision,onReady}) {
         <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
         <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={save}>保存</GlassButton>
     </div>:<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={()=>show('')} onClick={e=>{if(e.target===modal.current) show('')}}>
-        <article><div className="title"><h2>{panel}</h2><button onClick={()=>show('')} aria-label="关闭"><Icon id="close"/></button></div>
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onClick={e=>{if(e.target===modal.current)leaveForm()}}>
+        {leaveTarget!==null&&<div className="stack discardPrompt" role="alert">
+            <div className="title"><h2>放弃本次表单输入？</h2></div>
+            <p>已应用到草稿的修改会保留。</p>
+            <button data-continue className="primary" onClick={()=>setLeaveTarget(null)}>继续编辑</button>
+            <button className="danger" onClick={()=>{
+                previousFocus.current=null
+                setLeaveTarget(null)
+                show(leaveTarget)
+            }}>放弃输入</button>
+        </div>}
+        <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button onClick={()=>leaveForm()} aria-label="关闭"><Icon id="close"/></button></div>
         {editing&&(panel==='添加书签'||(panel==='修改书签'&&pos>=0))&&<form key={panel} className="stack" onSubmit={e=>{
             e.preventDefault()
             const form=new FormData(e.currentTarget)
@@ -484,8 +602,8 @@ function Home({app,root,revision,onReady}) {
             <label className="tick">设为默认引擎<input name="defaultOn" type="checkbox" role="switch" defaultChecked={engineId===config.searchEngine} disabled={engineId===config.searchEngine}/></label>
             {issue&&<p role="alert">{issue}</p>}
             <button type="submit" className="primary">应用到草稿</button>
-            <div className="actions"><button type="button" onClick={()=>show('管理引擎')}>返回</button>
-                {selected&&<button type="button" className="danger" disabled={engineId===config.searchEngine} onClick={()=>show('删除引擎')}>删除引擎</button>}</div>
+            <div className="actions"><button type="button" onClick={()=>leaveForm('管理引擎')}>返回</button>
+                {selected&&<button type="button" className="danger" disabled={engineId===config.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
         </form>}
         {panel==='删除引擎'&&editing&&selected&&<div className="stack">
             <p>从草稿中移除「{selected.name}」？</p>
@@ -541,7 +659,7 @@ function Home({app,root,revision,onReady}) {
                 <button disabled={categoryIndex===config.categories.length-1} onClick={()=>shiftCategory(1)}>后移</button>
                 <button className="danger" disabled={!!category.bookmarks.length||config.categories.length<2} onClick={()=>changeCategory(null)}>删除空分类</button>
             </div>{!!category.bookmarks.length&&<small>请先移动本分类下的书签，再删除空分类。</small>}</>}
-            <button onClick={()=>show('管理分类')}>返回分类</button>
+            <button onClick={()=>leaveForm('管理分类')}>返回分类</button>
         </div>}
         {panel==='切换引擎'&&<>
  <div className="engineList" onKeyDown={e=>{
@@ -560,7 +678,8 @@ function Home({app,root,revision,onReady}) {
         {panel==='偏好设置'&&<div className="rows">{rows.map(([label,sub])=><button key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>}
         {panel==='查找分类'&&<div className="stack">
             <input aria-label="查找分类" placeholder="查找分类" value={term} onChange={e=>search(e.target.value)}/>
-            <div className="rows">{config.categories.filter(c=>c.name.toLowerCase().includes(term.toLowerCase())).map(c=><button key={c.id} onClick={()=>switchGroup(c.id)}>{c.name}</button>)}</div>
+            <div className="rows">{!matchingCategories.length&&<p role="status">没有匹配的分类</p>}
+                {matchingCategories.map(c=><button key={c.id} aria-pressed={active===c.id} onClick={()=>switchGroup(c.id)}>{c.name}</button>)}</div>
         </div>}
         {panel==='外观与布局'&&<div className="stack">
             {app.canEditHome()&&<>

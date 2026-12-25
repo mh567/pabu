@@ -520,7 +520,7 @@
             const tools = $('#localNavigationTools');
             if (tools) this.setLocalSettingsVisible(editing);
             const status = $('#localNavigationStatus');
-            if (status) status.hidden = !editing && !this.localStatusError;
+            if (status) status.hidden = this.localStatusQuiet || (!editing && !this.localStatusError);
             const engine = $('#engineBtn');
             if (engine) {
                 engine.disabled = editing;
@@ -591,6 +591,7 @@
             if (status) {
                 status.textContent = message;
                 const quiet = !error && (message === '仅保存在本机' || message === '正在保存到本机');
+                this.localStatusQuiet = quiet;
                 status.hidden = quiet || (!this.editLayout && !error);
                 this.localStatusError = error;
                 status.dataset.state = error ? 'error' : '';
