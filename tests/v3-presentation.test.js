@@ -84,3 +84,14 @@ test('经典滚动条轨道取同一画布右端，禁止另起一张缩放壁�
     assert.ok(css.includes('background-size:var(--v3-layer-size)'));
     assert.ok(read('v3/surfaces.css').includes('background-size:var(--v3-layer-size)'));
 });
+
+test('已挂载首页丢失时只观察直接子节点，按新配置恢复一次并释放观察',async()=>{
+    const {app,writes,watchers,loseHome}=await require('./helpers/home-start.cjs')((_app,_signal,env)=>env.attach());
+    assert.equal(watchers.size,1);
+    assert.equal(writes.length,0);
+    app.config.categories[0].bookmarks[0].title='挂载完成后更新';
+    loseHome();
+    assert.equal(watchers.size,0);
+    assert.equal(writes.length,1);
+    assert.ok(writes[0][0].includes('挂载完成后更新'));
+});

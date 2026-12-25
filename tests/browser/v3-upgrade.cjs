@@ -49,6 +49,13 @@ async function open(t,oldCore,oldHome,mode,wall){
     await page.addInitScript(({mode,wall})=>{
         if(mode==='short')localStorage.setItem('pabu.v3.dir','true');
         if(wall)localStorage.setItem('pabu.v3.wall',JSON.stringify(wall));
+        const controllers=new WeakMap();
+        if(mode==='abort'){
+            const Native=window.AbortController;
+            window.AbortController=class extends Native{
+                constructor(){super();controllers.set(this.signal,this);}
+            };
+        }
         window.gridWrites=0;
         const replace=Element.prototype.replaceChildren;
         Element.prototype.replaceChildren=function(...args){
@@ -63,6 +70,7 @@ async function open(t,oldCore,oldHome,mode,wall){
         window.fetch=async function(...args){
             const result=await load.apply(this,args);
             if(args[0]==='/v3/ui.css'){
+                if(mode==='abort')window.homeController=controllers.get(args[1].signal);
                 const select=app.selectedEngine;
                 app.selectedEngine=function(...params){
                     if(window.failFrame&&document.getElementById('v3Home')){
@@ -108,15 +116,21 @@ async function open(t,oldCore,oldHome,mode,wall){
 for(const [oldCore,oldHome,mode] of [
     [true,false,'ok'],[true,false,'error'],[false,true,'ok'],[false,true,'error'],
     [false,true,'changed-error'],[false,false,'ok'],[false,false,'error'],
-    [false,false,'mounted-error'],[false,false,'changed-ok'],[false,false,'changed-error'],[false,false,'timeout']
+    [false,true,'mounted-error'],[false,true,'updated-mounted-error'],[false,false,'mounted-error'],
+    [false,false,'changed-ok'],[false,false,'changed-error'],[false,false,'timeout']
 ])test('V3 核心 '+(oldCore?'218':'当前')+' 组件 '+(oldHome?'218':'当前')+' '+mode,async t=>{
     const page=await open(t,oldCore,oldHome,mode);
-    if(mode==='mounted-error'){
-        await page.evaluate(()=>{
+    if(mode.endsWith('mounted-error')){
+        await page.evaluate(updated=>{
             if(!document.querySelector('#v3Home').shadowRoot.querySelector('.screen'))throw Error('缺少已挂载首页');
+            if(updated){
+                const next=structuredClone(app.config);
+                next.categories[0].bookmarks[0].title='挂载后更新';
+                app.config=next;
+            }
             window.failFrame=true;
             document.querySelector('#grid').classList.add('refresh-test');
-        });
+        },mode==='updated-mounted-error');
         await page.waitForFunction(()=>!document.getElementById('v3Home'));
         await settle(page);
     }
@@ -131,9 +145,52 @@ for(const [oldCore,oldHome,mode] of [
     assert.equal(observed.injected>0,mode.endsWith('error'));
     assert.equal(observed.host,success);
     assert.equal(observed.waiting,false);
-    assert.deepEqual(observed.links,[mode.startsWith('changed')||mode==='timeout'?'等待期间更新':'书签0','书签1']);
+    const first=mode==='updated-mounted-error'?'挂载后更新':
+        mode.startsWith('changed')||mode==='timeout'?'等待期间更新':'书签0';
+    assert.deepEqual(observed.links,[first,'书签1']);
     assert.equal(observed.grid,success&&!oldCore?0:2);
     assert.equal(observed.writes,success&&!oldCore?0:1);
+});
+
+for(const action of ['replace','remove','abort','edit'])test('218 已挂载首页正常切换及清理 '+action,async t=>{
+    const page=await open(t,false,true,action);
+    const home=page.locator('#v3Home');
+    assert.equal(await page.evaluate(()=>gridWrites),0);
+    if(action==='edit'){
+        await home.locator('[aria-label="编辑导航"]').click();
+        await home.locator('.editActions').getByText('取消').click();
+        await home.locator('[aria-label="编辑导航"]').waitFor();
+        await settle(page);
+        // 进入与取消编辑各渲染一次，不能触发额外恢复。
+        assert.deepEqual(await page.evaluate(()=>[gridWrites,app.homeGridRestored]),[2,false]);
+        assert.equal(await home.locator('.site').count(),2);
+        return;
+    }
+    await page.evaluate(()=>{document.getElementById('v3Home').hidden=true;});
+    await settle(page);
+    assert.equal(await page.evaluate(()=>gridWrites),0);
+    await page.evaluate(()=>{
+        const host=document.getElementById('v3Home');
+        host.hidden=false;
+        host.parentNode.prepend(host);
+    });
+    await settle(page);
+    assert.equal(await home.locator('.site').count(),2);
+    const before=await page.evaluate(()=>gridWrites);
+    await page.evaluate(action=>{
+        const host=document.getElementById('v3Home');
+        if(action==='abort')window.homeController.abort();
+        else if(action==='replace'){
+            const next=document.createElement('div');
+            next.id='v3Home';
+            host.replaceWith(next);
+            host.shadowRoot.replaceChildren();
+        }else host.remove();
+    },action);
+    await settle(page);
+    assert.equal(before,0);
+    assert.equal(await page.evaluate(()=>gridWrites),0);
+    assert.equal(await home.count(),action==='replace'?1:0);
 });
 
 // 读取按钮上沿内侧的实际合成像素，包含半透明背景、壁纸和吸顶栏。

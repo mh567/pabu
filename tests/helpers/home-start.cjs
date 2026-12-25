@@ -7,7 +7,18 @@ const assert=require('node:assert/strict');
 module.exports=async function startHome(mount,source=fs.readFileSync('public/app.js','utf8')){
     const writes=[],messages=[];
     let host=null,expire;
-    const appNode={hidden:true};
+    const appNode={hidden:true,isConnected:true};
+    const watchers=new Set();
+    class MutationObserver{
+        constructor(callback){this.callback=callback;}
+        observe(node,options){
+            assert.equal(node,appNode);
+            assert.deepEqual(Object.keys(options),['childList']);
+            assert.equal(options.childList,true);
+            watchers.add(this);
+        }
+        disconnect(){watchers.delete(this);}
+    }
     const grid={querySelectorAll:()=>[],replaceChildren(fragment){
         writes.push(fragment.children.flatMap(group=>group.links));
     }};
@@ -15,6 +26,7 @@ module.exports=async function startHome(mount,source=fs.readFileSync('public/app
         readyState:'loading',addEventListener(){},
         querySelector(selector){
             if(selector==='#app')return appNode;
+            if(selector==='#grid')return grid;
             if(selector==='#loader')return {remove(){}};
             if(selector==='#app > #v3Home'||selector==='#v3Home')return host;
             return null;
@@ -30,9 +42,9 @@ module.exports=async function startHome(mount,source=fs.readFileSync('public/app
         }
     };
     const window={addEventListener(){},v3HomeStyle:Promise.resolve(true)};
-    const ctx={window,document,AbortController,requestAnimationFrame(){},moduleUnderTest:{mount:(app,signal)=>mount(app,signal,{
+    const ctx={window,document,MutationObserver,AbortController,requestAnimationFrame(){},moduleUnderTest:{mount:(app,signal)=>mount(app,signal,{
         attach(connected=true,screen=true){
-            host={isConnected:connected,remove(){host=null;},shadowRoot:{querySelector:s=>s==='.screen'&&screen?{}:null}};
+            host={parentNode:appNode,isConnected:connected,remove(){host=null;},shadowRoot:{querySelector:s=>s==='.screen'&&screen?{}:null}};
         },
         detach(){host=null;},expire(){expire();},writes
     })},setTimeout(fn,ms){assert.equal(ms,12000);expire=fn;return 1;},clearTimeout(){},console};
@@ -47,5 +59,14 @@ module.exports=async function startHome(mount,source=fs.readFileSync('public/app
     await app.init();
     assert.equal(appNode.hidden,false);
     assert.equal(app.deferHomeGrid,false);
-    return {app,writes,messages,attached:!!host?.isConnected};
+    return {app,writes,messages,attached:!!host?.isConnected,watchers,
+        loseHome(){
+            const removed=host;
+            host=null;
+            removed.isConnected=false;
+            removed.parentNode=null;
+            removed.shadowRoot.querySelector=()=>null;
+            for(const w of watchers)w.callback([{removedNodes:[removed]}]);
+        }
+    };
 };

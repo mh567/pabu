@@ -4902,6 +4902,8 @@
                                 // 仍在文档中的空宿主会让外层样式继续隐藏基础入口。
                                 if (host?.isConnected) host.remove();
                                 this.restoreHomeGrid();
+                            } else {
+                                this.watchHomeHost(host, controller);
                             }
                         } catch {
                             controller.abort();
@@ -5239,6 +5241,29 @@
                 });
             }
             return this.homeSurface;
+        }
+
+        watchHomeHost(host, controller) {
+            // 218 组件在后续渲染失败时卸载首页、移除宿主，但不会通知核心恢复网格。
+            const parent = host.parentNode;
+            const grid = $('#grid');
+            const { signal } = controller;
+            const observer = new MutationObserver(() => {
+                if (host.parentNode === parent) return;
+                stop();
+                if (signal.aborted || host.isConnected) return;
+                // 原样移走的宿主仍有首页。先判别，再中止已脱离文档的组件及其观察器。
+                const failed = !host.hidden && !host.shadowRoot.querySelector('.screen');
+                controller.abort();
+                if (failed && parent.isConnected && !parent.hidden && !$('#v3Home') &&
+                    grid && $('#grid') === grid) this.restoreHomeGrid();
+            });
+            const stop = () => {
+                observer.disconnect();
+                signal.removeEventListener('abort', stop);
+            };
+            signal.addEventListener('abort', stop, { once: true });
+            observer.observe(parent, { childList: true });
         }
 
         restoreHomeGrid() {
