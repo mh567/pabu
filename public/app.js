@@ -7079,11 +7079,12 @@
                     const encryptedContent = await Crypto.encryptWithShortCode(content, code, pin || '');
 
                     if (!current()) return;
-                    const body = { code: id, content: encryptedContent, proof };
+                    const body = { code: id, content: encryptedContent, proof, revocable: true };
                     if (pin) body.pin = pin;
                     if (options.ttlMinutes) body.ttl = options.ttlMinutes;
 
                     const res = await fetch('/api/p', {
+                        redirect: 'error',
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(body)
@@ -7105,7 +7106,7 @@
                     this.showPasteResult(ShareCode.formatShortCode(code), !!pin, data.expiresAt, {
                         kind: 'text',
                         link: `${location.origin}/p/${id}#${code}`
-                    });
+                    }, data.code === id ? data.revokeToken : null);
                 } else {
                     this.showToast((data && data.error) || '创建分享失败', 'error');
                 }
@@ -7121,7 +7122,7 @@
             return meta.link || `${location.origin}/${meta.kind === 'file' ? 'f' : 'p'}/${code}`;
         }
 
-        showPasteResult(code, hasPin = false, expiresAt = null, meta = {}) {
+        showPasteResult(code, hasPin = false, expiresAt = null, meta = {}, revokeToken) {
             this.pasteRequest = null;
             this.hidePasteResult();
 
@@ -7207,6 +7208,11 @@
                 input.focus();
             };
             result.append(receive);
+            if (typeof revokeToken === 'string' && /^[A-Za-z0-9_-]{43}$/.test(revokeToken)) {
+                const path = meta.kind === 'file' ? '/api/file/' + encodeURIComponent(code)
+                    : '/api' + new URL(url).pathname;
+                this.bindShareRevocation(result, path, revokeToken);
+            }
             if (this.workspace) $('[data-results]', this.workspace).append(result);
             else $('#searchForm').after(result);
         }
@@ -7222,7 +7228,60 @@
             return `${Math.round(minutes / 1440)}天后过期`;
         }
 
+        bindShareRevocation(result, path, token) {
+            const revoke = document.createElement('button');
+            revoke.type = 'button';
+            revoke.className = 'paste-revoke';
+            revoke.textContent = '撤销分享';
+            const status = document.createElement('div');
+            status.className = 'paste-revoke-status';
+            status.setAttribute('role', 'status');
+            status.textContent = '仅本页可撤销。关闭结果或刷新后将失去撤销权限。';
+            result.append(revoke, status);
+            const forget = () => {
+                token = null;
+                revoke.remove();
+                window.removeEventListener('pagehide', forget);
+                if (this.forgetShare === forget) this.forgetShare = null;
+                status.textContent = '本页撤销权限已失效。';
+            };
+            this.forgetShare = forget;
+            window.addEventListener('pagehide', forget, { once: true });
+            const finish = message => {
+                forget();
+                status.textContent = message;
+                result.replaceChildren(result.querySelector('.paste-close'), status);
+            };
+            revoke.onclick = async () => {
+                if (!token || revoke.disabled || !result.isConnected) return;
+                revoke.disabled = true;
+                try {
+                    const confirmed = await this.confirmAction('撤销后取件码和链接将失效。已经开始领取的内容无法追回。',
+                        '撤销这次分享？', true, '确认撤销');
+                    if (!confirmed || !token || !result.isConnected) return;
+                    status.textContent = '正在撤销，请保持页面打开…';
+                    const res = await fetch(path, {
+                        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(8000),
+                        headers: { 'X-Pabu-Request': '1', 'X-Pabu-Revoke': token, 'X-Pabu-Result': '1' }
+                    });
+                    const data = await res.json();
+                    if (!token || !result.isConnected) return;
+                    if (res.ok && data.success === true && data.revoked === true) return finish('分享已撤销，取件码和链接已失效。');
+                    if (res.status === 404) return finish('分享已失效，可能已领取、已撤销或已过期。已领取内容无法追回。');
+                    if (res.status === 409) return finish('领取已开始，无法撤销或追回。');
+                    if (res.status === 403) status.textContent = '撤销未获授权，请核对后重试。';
+                    else if (res.status === 429) status.textContent = '操作过于频繁，请稍后重试。';
+                    else status.textContent = '撤销结果未确认，分享可能仍有效，请重试。';
+                } catch {
+                    if (token) status.textContent = '撤销结果未确认，分享可能仍有效，请重试。';
+                } finally {
+                    revoke.disabled = false;
+                }
+            };
+        }
+
         hidePasteResult() {
+            this.forgetShare?.();
             const existing = $('#pasteResult');
             if (existing) existing.remove();
         }
@@ -7512,7 +7571,7 @@
                 kind: 'file',
                 name: file.name,
                 size: file.size
-            });
+            }, initialized.revokeToken);
         }
 
         showHelp() {

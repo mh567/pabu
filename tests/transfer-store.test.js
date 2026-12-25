@@ -387,3 +387,28 @@ for (const stage of ['writeChunk','finish']) test('上传实例 存储层 '+stag
     }
     await assert.rejects(store.finish(code,current.uploadToken,instance),/缺少 2 个分片/);
 });
+
+test('075 发送页撤销立即回收容量，过期或已领取拒绝撤销', async t => {
+    const {store,directory,advance} = makeStore(t);
+    const {code} = initInput();
+    const create = async () => {
+        const {uploadToken,revokeToken} = await store.init(initInput());
+        await store.writeChunk(code,0,Buffer.alloc(36),uploadToken);
+        await store.writeChunk(code,1,Buffer.alloc(30),uploadToken);
+        await store.finish(code,uploadToken);
+        return revokeToken;
+    };
+    const key = await create();
+    assert.ok(await store.revoke(code,key));
+    assert.equal(store.stats().bytes,0);
+    assert.equal(fs.readdirSync(directory).length,0);
+    const second = await create();
+    advance(6*MINUTE);
+    assert.equal(await store.revoke(code,second),false);
+    const last = await create();
+    const claim = store.consumeToken((await store.access(code)).token,code);
+    await assert.rejects(store.revoke(code,last),{status:409});
+    await claim.complete();
+    claim.release();
+    assert.equal(store.stats().bytes,0);
+});

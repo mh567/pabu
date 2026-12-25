@@ -1,5 +1,7 @@
 /* Keep the text in one plane while the glass swells underneath. */
 .screen .category [role=radiogroup]{background-color:rgb(16 29 54 / 92%)!important}
+/* Bound the specular peak beneath the foreground labels without changing spring motion. */
+.screen .category canvas{filter:brightness(.43)}
 .screen .category [role=radio]{color:#fff;transition:none;font-weight:600;text-shadow:0 1px 3px #071b38}
 .screen .category .categoryPill{background-color:rgb(255 255 255 / 20%);box-shadow:inset 0 1px #ffffff40}
 .screen .category [role=radio]:focus-visible{outline:2px solid #addefe;outline-offset:-2px}

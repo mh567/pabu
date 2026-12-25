@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v126');
+            assert.equal((await res.json()).cache,'pabu-v130');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
@@ -775,4 +775,26 @@ test('新版设备管理区分本机撤销和全设备重连，旧版保持原�
     app.renderSyncDialog();
     assert.match(body.innerHTML,/确认撤销本设备/);
     assert.doesNotMatch(body.innerHTML,/syncResetConfirm/);
+});
+
+test('V3 图标观察可见容器并在卸载时解绑，图片初始隐藏也能进入队列',async()=>{
+    const source=fs.readFileSync('src/v3/home.tsx','utf8');
+    const {transformSync}=require('esbuild');
+    const logo=source.slice(source.indexOf('function Logo('),source.indexOf('function Home('));
+    const img={isConnected:true,dataset:{iconMode:'auto',bookmarkUrl:'https://example.invalid'}};
+    const observed=[],released=[];
+    let dispose;
+    const ctx={React:{createElement:(tag,props)=>props},URL,
+        useRef:()=>({current:{replaceChildren(){}}}),useEffect:f=>{dispose=f()}};
+    vm.runInNewContext(transformSync(logo,{loader:'tsx'}).code,ctx);
+    const props=ctx.Logo({app:{
+        createBookmark:()=>({querySelector:()=>img}),ensureBookmarkIcons:async()=>{},
+        bookmarkIconIsPrivate:()=>false,
+        bookmarkIconObserver:{observe:el=>observed.push(el),unobserve:el=>released.push(el)}
+    },site:{}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(observed,[props.ref.current]);
+    assert.match(props.className,/\bbookmark\b/);
+    dispose();
+    assert.deepEqual(released,observed);
 });

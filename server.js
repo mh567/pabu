@@ -465,7 +465,7 @@ app.use((req, res, next) => {
 
 app.use('/api', (req, res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-        || ['/p', '/p/code'].includes(req.path) || req.path.startsWith('/p/')) return next();
+        || (req.method === 'POST' && (req.path === '/p' || req.path.startsWith('/p/')))) return next();
     const origin = req.headers.origin;
     const expected = `${req.protocol}://${req.get('host')}`;
     if (req.headers['x-pabu-request'] !== '1'
@@ -1358,7 +1358,9 @@ app.post('/api/p', (req, res) => {
         return res.status(503).json({ error: '分享服务繁忙，请稍后再试' });
     }
 
+    const revokeToken = req.body.revocable === true ? crypto.randomBytes(32).toString('base64url') : null;
     pasteStorage.set(code, {
+        revokeDigest: revokeToken && crypto.createHash('sha256').update(revokeToken).digest(),
         content,
         pin: pin || null,
         proof: proof || null,
@@ -1368,12 +1370,33 @@ app.post('/api/p', (req, res) => {
 
     console.log(`[Paste] Created: ${code} (expires in ${ttlMinutes}min)`);
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
         success: true,
+        ...(revokeToken ? { revokeToken } : {}),
         code,
         expiresAt,
         hasPin: !!pin
     });
+});
+
+// 校验与删除在同一事件循环轮次内执行，与一次性领取互斥。
+app.delete('/api/p/:code', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (transferLimited(req, res, resolveClientIp(req) + ':paste:delete', TRANSFER_DELETE_LIMIT)) return;
+    const { code } = req.params;
+    if (!isShareIdFormat(code)) return res.sendStatus(400);
+    const paste = pasteStorage.get(code);
+    if (!paste || Date.now() > paste.expiresAt) {
+        pasteStorage.delete(code);
+        return res.status(404).json({ error: '分享不存在或已失效' });
+    }
+    const token = req.headers['x-pabu-revoke'];
+    if (!paste.revokeDigest || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+        !crypto.timingSafeEqual(paste.revokeDigest, crypto.createHash('sha256').update(token).digest())) {
+        return res.status(403).json({ error: '撤销凭据无效' });
+    }
+    pasteStorage.delete(code);
+    res.json({ success: true, revoked: true });
 });
 
 // 获取分享 (API)
@@ -1636,8 +1659,12 @@ app.get('/api/file/:code/download', asyncRoute(async (req, res) => {
 app.delete('/api/file/:code', asyncRoute(async (req, res) => {
     if (transferLimited(req, res, `${resolveClientIp(req)}:file:delete`, TRANSFER_DELETE_LIMIT)) return;
     if (!isPasteCodeFormat(req.params.code)) return res.status(400).json({ error: '无效的分享码' });
-    await transferStore.remove(req.params.code, req.headers['x-pabu-revoke']);
-    res.json({ success: true });
+    res.set('Cache-Control', 'no-store');
+    const revoked = await transferStore.revoke(req.params.code, req.headers['x-pabu-revoke']);
+    // 保留旧上传取消接口的幂等回执。发送结果页要求本次实际删除。
+    if (req.headers['x-pabu-result'] !== '1') return res.json({ success: true });
+    if (!revoked) return res.status(404).json({ error: '文件不存在或已失效' });
+    res.json({ success: true, revoked: true });
 }));
 
 // ========== 二期：5 位码实时配对与 WebRTC 信令 ==========

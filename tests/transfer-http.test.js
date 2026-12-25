@@ -274,3 +274,30 @@ for (const stage of ['chunk', 'finish']) {
         });
     }
 }
+
+test('075 文件撤销与领取授权互斥，重复撤销不冒充成功', async t => {
+    const app = await installation(t, {env:{PABU_TRANSFER_CHUNK_SIZE:'8'}});
+    await app.start();
+    const code = 'lake-317', path = '/api/file/' + code;
+    const create = async () => {
+        const {uploadToken,revokeToken} = await (await app.request('/api/file/init',{body:{
+            code,size:SIZE,storedSize:STORED_SIZE,chunkSize:CHUNK_SIZE,chunkBytes:CHUNK_BYTES,ttl:5,name:'fixture.txt'
+        }})).json();
+        await putChunk(app,code,0,FIRST,uploadToken);
+        await putChunk(app,code,1,LAST,uploadToken);
+        assert.equal((await app.request(path+'/finish',{body:{},headers:{'X-Pabu-Upload':uploadToken}})).status,200);
+        return revokeToken;
+    };
+    const remove = token => app.request(path,{method:'DELETE',headers:{
+        Origin:app.base,'X-Pabu-Request':'1','X-Pabu-Revoke':token,'X-Pabu-Result':'1'
+    }});
+    const take = () => app.request(path+'/access',{body:{}});
+    const token = await create();
+    assert.equal((await remove(token)).status,200);
+    assert.equal((await remove(token)).status,404);
+    assert.equal((await take()).status,404);
+    const next = await create();
+    assert.equal((await take()).status,200);
+    assert.equal((await remove(next)).status,409);
+    assert.equal((await app.request(path+'/meta')).status,200);
+});

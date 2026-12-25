@@ -135,7 +135,7 @@ test('分类原型、基线与候选双端采样',async t=>{
                         contentType:url.pathname.endsWith('js')?'application/javascript':'text/css'});
                 return route.continue();
             });
-            await ctx.addInitScript(value=>localStorage.setItem('pabu.v3.night',JSON.stringify(value)),wall==='night');
+            await ctx.addInitScript(value=>location.protocol==='http:'&&localStorage.setItem('pabu.v3.night',JSON.stringify(value)),wall==='night');
             const page=await ctx.newPage();
             page.setDefaultTimeout(5000);
             await page.goto(site.base+(build==='prototype'?'/home.html#site='+encodeURIComponent(JSON.stringify(data)):'/v3/'));

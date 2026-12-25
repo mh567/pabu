@@ -2563,3 +2563,17 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
     .grid.is-editing .bookmark[data-bm] { min-height: 48px; padding-right: 46px; }
     .local-engine-actions .btn { min-width: 44px; min-height: 44px; }
 }
+
+.paste-result .paste-revoke {
+    min-height: 44px;
+    margin: 6px 0 0 8px;
+    padding: 0 14px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg-hover);
+    border: 1px solid currentColor;
+    border-radius: 12px;
+    cursor: pointer;
+}
+.paste-result .paste-revoke:disabled { opacity: .6; cursor: wait; }
+.paste-revoke-status { padding: 12px 16px 4px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }

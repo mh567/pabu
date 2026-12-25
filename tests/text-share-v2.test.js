@@ -76,7 +76,7 @@ test('浏览器端生成 6 位短码、散列 ID 并把短码放进 fragment', (
     assert.match(app, /await ShareCode\.deriveId\(code\)/);
     assert.match(app, /Crypto\.encryptWithShortCode\(content, code, pin \|\| ''\)/);
     assert.match(app, /ShareCode\.deriveProof\(code\)/);
-    assert.match(app, /const body = \{ code: id, content: encryptedContent, proof \}/);
+    assert.match(app, /const body = \{ code: id, content: encryptedContent, proof, revocable: true \}/);
     assert.match(app, /\/p\/\$\{id\}#\$\{code\}/);
     assert.equal(app.includes("fetch('/api/p/code'"), false, '文本分享不再向服务端申请短码');
 });
@@ -227,4 +227,39 @@ test('HTTP text share v2: GET /p/:code 连续探测不存在记录会触发 429'
     }
     const blocked = await fetch(`${appUnderTest.base}/p/${ID}`);
     assert.equal(blocked.status, 429);
+});
+
+test('075 文本仅创建页可撤销，重复、重用和领取互斥', async t => {
+    const site = await installation(t);
+    await site.start();
+    const path = '/api/p/' + ID;
+    const create = async () => {
+        const res = await site.request('/api/p', {body:{code:ID,content:'fixture',proof:PROOF,revocable:true}});
+        assert.equal(res.status, 200);
+        assert.match(res.headers.get('cache-control') || '', /no-store/);
+        const {revokeToken} = await res.json();
+        assert.ok(typeof revokeToken === 'string' && revokeToken.length === 43);
+        return revokeToken;
+    };
+    const revoke = (token, origin = site.base) => site.request(path, {method:'DELETE',headers:{
+        Origin:origin,'X-Pabu-Request':'1','X-Pabu-Revoke':token
+    }});
+    const take = () => site.request(path, {body:{proof:PROOF}});
+    const token = await create();
+    assert.equal((await revoke(PROOF)).status, 403);
+    assert.equal((await revoke(token, 'http://127.0.0.1:1')).status, 403);
+    assert.equal((await revoke(token)).status, 200);
+    assert.equal((await take()).status, 404);
+    assert.equal((await revoke(token)).status, 404);
+    const next = await create();
+    assert.equal((await revoke(token)).status, 403);
+    const received = await (await take()).json();
+    assert.equal(received.content, 'fixture');
+    assert.ok(!JSON.stringify(received).includes(next));
+    assert.equal((await revoke(next)).status, 404);
+    const race = await create();
+    const pair = await Promise.all([take(), revoke(race)]);
+    assert.deepEqual(pair.map(r => r.status).sort(), [200,404]);
+    const logs = await site.capturedLogs();
+    for (const secret of [token,next,race]) assert.ok(!logs.includes(secret));
 });

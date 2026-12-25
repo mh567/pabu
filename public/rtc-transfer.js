@@ -262,7 +262,7 @@
             finally { this.opening = false; }
         }
 
-        async openSender(file, options) {
+        async openSender(file, options, retry) {
 
             let config;
             try {
@@ -279,6 +279,7 @@
                 return { ok: false, reason: 'too_large' };
             }
 
+            if (retry && retry !== this.repair) return { ok: false };
             let room;
             try {
                 room = await request('/api/rtc/room', {
@@ -289,6 +290,12 @@
                 return { ok: false, reason: 'error', error };
             }
 
+            if (retry && retry !== this.repair) {
+                const reply = await signalRequest('/api/rtc/room/' + encodeURIComponent(room.code),
+                    { method: 'DELETE', token: room.token, keepalive: true }, true);
+                if (!reply?.closed) this.toast('新配对已取消，房间关闭未确认。', 'info');
+                return { ok: false };
+            }
             this.resetSession();
             this.active = true;
             this.mode = 'send';
@@ -463,7 +470,7 @@
                     try { await this.handleSignal(message); }
                     catch (error) { console.error('[RTC] 处理信令失败', error); }
                 }
-                if (data.state === 'closed' && !(data.messages || []).length) {
+                if (!this.closed && token === this.token && data.state === 'closed' && !(data.messages || []).length) {
                     this.onRoomGone(Object.assign(new Error('会话已结束'), { status: 410 }));
                     return;
                 }
@@ -1100,6 +1107,46 @@
             }
         }
 
+        async retryDirect() {
+            let job = this.repair;
+            if (!job) {
+                if (!this.retryBinding?.matches() || this.closed || this.finished || this.fallbackActive ||
+                    this.mode !== 'send' || !window.app?.v3 || this.sentBytes >= this.file.size) return;
+                job = { file: this.file, options: this.options, code: this.code, token: this.token };
+                this.close({ keepRoom: true });
+                this.round++;
+                this.repair = job;
+                this.active = true;
+                this.createOverlay('重新配对');
+            }
+            if (job.busy) return;
+            job.busy = true;
+            const cancel = { label: '取消', action: 'cancel', danger: true };
+            const show = (status, failed = false) => this.paint({
+                file: job.file, status, buttons: failed
+                    ? [{ label: '重试直连', action: 'retry-direct', primary: true }, cancel] : [cancel]
+            });
+            this.transferActive(true);
+            try {
+                if (!job.ended) {
+                    show('正在结束上次配对…');
+                    const result = await signalRequest('/api/rtc/room/' + encodeURIComponent(job.code),
+                        { method: 'DELETE', token: job.token, keepalive: true }, true);
+                    if (this.repair !== job) return;
+                    if (!result?.ok || result.role !== 'sender' || result.closed !== true) {
+                        return show('上次配对结束未确认，尚未创建新配对。', true);
+                    }
+                    job.ended = true;
+                }
+                show('正在创建新配对，请重新核对确认码。');
+                const result = await this.openSender(job.file, job.options, job);
+                if (!result.ok && this.repair === job) show('新配对创建失败，请重试。', true);
+            } finally {
+                job.busy = false;
+                if (this.repair === job) this.transferActive(false);
+            }
+        }
+
         onConnectionFailed(reason) {
             if (this.closed || this.finished) return;
             this.savePickerPending = false;
@@ -1115,13 +1162,17 @@
             // 不要把等待取件码的界面改成错误。
             if (this.mode === 'receive' && this.fallbackPending) return;
             if (this.mode === 'send') {
+                this.retryBinding = window.app?.v3 && !this.fallbackActive && this.sentBytes < this.file?.size
+                    ? this.signalBinding() : null;
                 this.paint({
                     file: this.file,
                     code: this.code,
-                    status: reason || '直连失败',
+                    status: this.retryBinding ? (this.started ? '发送中断：' : '连接失败：') + (reason || '直连失败') : reason || '直连失败',
+                    hint: this.retryBinding ? '重试将更换取件码，双方重新核码后才能发送。' : '',
                     warning: '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
                     buttons: [
-                        { label: '改用服务器中转', action: 'fallback', primary: true },
+                        ...(this.retryBinding ? [{ label: '重试直连', action: 'retry-direct', primary: true }] : []),
+                        { label: '改用服务器中转', action: 'fallback', primary: !this.retryBinding },
                         { label: '取消', action: 'cancel', danger: true }
                     ]
                 });
@@ -1251,6 +1302,9 @@
         // ---------- 状态与清理 ----------
 
         resetSession() {
+            if (this.repair) this.transferActive(false);
+            this.repair = null;
+            this.retryBinding = null;
             this.retryTermination = null;
             clearTimeout(this.relayTimer);
             this.clearSaveWait();
@@ -1367,6 +1421,11 @@
         }
 
         close(options = {}) {
+            if (this.repair) {
+                this.repair = null;
+                this.active = false;
+                this.transferActive(false);
+            }
             clearTimeout(this.relayTimer);
             const { keepRoom = false } = options;
             if (this.closed) {
@@ -1521,7 +1580,7 @@
             this.updateStatsText();
 
             body.querySelectorAll('[data-action]').forEach(button => {
-                button.onclick = () => this.onAction(button.dataset.action);
+                button.onclick = () => { if (this.overlay?.contains(button)) this.onAction(button.dataset.action); };
             });
             const primary = body.querySelector('.btn-primary') || body.querySelector('[data-action="cancel"]');
             if (primary) primary.focus({ preventScroll: true });
@@ -1627,6 +1686,7 @@
         }
 
         onAction(action) {
+            if (action === 'retry-direct') return this.retryDirect();
             if (action === 'retry-end') return this.retryTermination?.();
             if (action === 'copy') return this.copyCode();
             if (action === 'cancel') return this.cancel();

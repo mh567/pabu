@@ -2875,3 +2875,49 @@ test('整房R1 隔离 HTTP 重配后保留加入序号和独立轮询游标',asy
     assert.equal((await poll(next)).state,'closed');
     assert.equal((await join()).status,410);
 });
+
+test('080 仅新版发送失败允许重配，旧房间确认关闭后只新建一次', async () => {
+    const end = gate();
+    const {c,win,calls,views}=client('send',call=>call.method==='DELETE'?end.promise:
+        Response.json({code:'54321',token:'second',room:{}}));
+    c.pollLoop=()=>{};
+    c.onConnectionFailed('直连失败');
+    const actions=()=>Array.from(views.at(-1).buttons,b=>b.action);
+    assert.deepEqual(actions(),['fallback','cancel']);
+    win.app={v3:true};
+    c.onConnectionFailed('直连失败');
+    assert.deepEqual(actions(),['retry-direct','fallback','cancel']);
+    const run=c.onAction('retry-direct');
+    c.onAction('retry-direct');
+    await tick();
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].token,'first');
+    end.resolve(Response.json({ok:true,closed:true,role:'sender'}));
+    await run;
+    assert.equal(calls.length,2);
+    assert.equal(c.code,'54321');
+    assert.equal(c.started,false);
+    assert.equal(c.sas,'');
+    assert.equal(c.peerJoined,false);
+    assert.equal(c.active,true);
+});
+test('080 未确认关闭、取消和迟到建房回执不能引发发送',async()=>{
+    const late=gate();
+    let confirmed=false;
+    const {c,win,calls}=client('send',call=>call.method==='DELETE'?
+        Response.json({ok:true,closed:confirmed,role:'sender'}):late.promise);
+    win.app={v3:true};
+    c.onConnectionFailed('发送失败');
+    await c.onAction('retry-direct');
+    assert.equal(calls.length,1);
+    confirmed=true;
+    const run=c.onAction('retry-direct');
+    await tick();
+    assert.equal(calls.length,3);
+    c.cancel();
+    late.resolve(Response.json({code:'54321',token:'second'}));
+    await run;
+    assert.equal(c.active,false);
+    assert.equal(calls.at(-1).method,'DELETE');
+    assert.equal(calls.at(-1).token,'second');
+});

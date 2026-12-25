@@ -33,11 +33,15 @@ function Logo({app, site}) {
         element.replaceChildren(image, image.nextElementSibling)
         app.ensureBookmarkIcons().then(() => {
             if (!image.isConnected) return
-            if (app.bookmarkIconObserver) app.bookmarkIconObserver.observe(image)
+            // The image starts hidden. Observe its visible bookmark container instead.
+            if (image.dataset.iconMode==='auto' && app.bookmarkIconIsPrivate(new URL(image.dataset.bookmarkUrl))) {
+                image.dataset.iconMode='local'
+            }
+            if (app.bookmarkIconObserver) app.bookmarkIconObserver.observe(element)
             else app.queueBookmarkIcon(image, 0)
         }).catch(() => {})
         return () => {
-            app.bookmarkIconObserver?.unobserve(image)
+            app.bookmarkIconObserver?.unobserve(element)
             app.cancelBookmarkIcon?.(image)
             const url = app.bookmarkIconObjectUrls?.get(image)
             if (url) URL.revokeObjectURL(url)
@@ -45,7 +49,7 @@ function Logo({app, site}) {
             element.replaceChildren()
         }
     }, [site.url, site.iconUrl, site.title, app.bookmarkIconCacheEpoch, site.refresh])
-    return <span ref={host} className="logo"/>
+    return <span ref={host} className="logo bookmark"/>
 }
 
 function Home({app,root,revision}) {
