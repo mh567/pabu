@@ -356,18 +356,27 @@ function Home({app,root,revision,onReady}) {
     },[panel,editing])
     const lastMode=useRef(editing)
     const railTop=useRef(0)
+    const railMotion=useRef(null)
     useLayoutEffect(()=>{
         const rail=root.querySelector('.rail')
-        const delta=railTop.current-rail.getBoundingClientRect().top
-        if(lastMode.current!==editing&&rail.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-            const options={duration:260,easing:'cubic-bezier(.2,.75,.2,1)'}
-            for(const node of rail.parentElement.children){
-                if(node.hidden)continue
-                if(node.classList.contains('homeIntro'))node.animate([{opacity:0},{opacity:1}],options)
-                else node.animate([{translate:'0 '+delta+'px'},{translate:'0 0'}],options)
-            }
-        }
+        const changed=lastMode.current!==editing
         lastMode.current=editing
+        if(!changed||!rail.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+        const delta=railTop.current-rail.getBoundingClientRect().top
+        const options={duration:260,easing:'cubic-bezier(.2,.75,.2,1)'}
+        const animations=[]
+        for(const node of rail.parentElement.children){
+            if(node.hidden)continue
+            const frames=node.classList.contains('homeIntro') ? [{opacity:0},{opacity:1}] :
+                [{translate:'0 '+delta+'px'},{translate:'0 0'}]
+            const animation=node.animate(frames,options)
+            animations.push(animation)
+            if(node===rail)railMotion.current=animation
+        }
+        return ()=>{
+            railMotion.current=null
+            animations.forEach(animation=>animation.cancel())
+        }
     },[editing,root])
     useLayoutEffect(()=>{
         clippedRail.current=null
@@ -428,6 +437,8 @@ function Home({app,root,revision,onReady}) {
             if(!sticky||clippedRail.current?.landed!==window.scrollY)clippedRail.current=null
             const y=rail.getBoundingClientRect().top
             railTop.current=y
+            // translate 不触发 ResizeObserver，逐帧记录到终点，反向切换也从当前位置开始。
+            if(railMotion.current?.playState==='running')schedule()
             const pinned=sticky && y<=0
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
             if(clock){
@@ -633,7 +644,13 @@ function Home({app,root,revision,onReady}) {
         <button disabled={pos<0} onClick={()=>show('修改书签')}>修改</button>
         <GlassButton material="tinted" className="bg-blue-500 text-white" onClick={save}>保存</GlassButton>
     </div>:<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onClickCapture={e=>{
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onKeyDown={e=>{
+            // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
+            if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
+            e.stopPropagation()
+            if(e.repeat)e.preventDefault()
+            else cancelPanel(e)
+        }} onClickCapture={e=>{
             const trigger=e.target.closest('[data-return-key]')
             if(trigger)trigger.focus({preventScroll:true})
         }} onClick={e=>{if(e.target===modal.current)leaveForm()}}>

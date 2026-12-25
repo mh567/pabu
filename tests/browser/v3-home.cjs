@@ -231,9 +231,14 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     const title = home.locator('input[name=name]');
     await title.fill('临时草稿');
     await page.keyboard.press('Escape');
+    assert.ok(await focused(home.getByText('继续编辑')));
     await home.getByText('继续编辑').click();
     assert.equal(await title.inputValue(),'临时草稿');
+    assert.ok(await focused(title));
     await page.keyboard.press('Escape');
+    assert.ok(await home.locator('dialog[open] .discardPrompt').isVisible());
+    assert.ok(await focused(home.getByText('继续编辑')));
+    assert.equal(await title.inputValue(),'临时草稿');
     await home.getByText('放弃输入').click();
     await home.locator('.edit').getByText('保存',{exact:true}).click();
     await preferences.waitFor();
@@ -251,4 +256,40 @@ for (const width of [1440,390,320]) test('V3 长列表、搜索和表单保护 '
     await home.locator('.edit').getByText('取消',{exact:true}).click();
     await home.locator('.edit').waitFor({state:'detached'});
     await home.locator('[aria-label="编辑导航"]').waitFor();
+    await scroll(0);
+    await track.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+    for(const reducedMotion of ['no-preference','reduce']){
+        await page.emulateMedia({reducedMotion});
+        for(const entering of [true,false]){
+            const sampling=await track.evaluateHandle(el=>{
+                const frames=[];
+                function sample(){
+                    frames.push([el.getBoundingClientRect().top,scrollY,el.getAnimations().length]);
+                    id=requestAnimationFrame(sample);
+                }
+                let id;
+                sample();
+                return ()=>{cancelAnimationFrame(id);return frames};
+            });
+            if(entering)await home.locator('[aria-label="编辑导航"]').click();
+            else await home.locator('.edit').getByText('取消',{exact:true}).click();
+            await home.locator('.edit').waitFor({state:entering?'visible':'detached'});
+            await track.evaluate(async el=>{
+                await Promise.all(el.getAnimations().map(a=>a.finished));
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            });
+            const frames=await sampling.evaluate(stop=>stop());
+            await sampling.dispose();
+            const distance=frames.at(-1)[0]-frames[0][0];
+            assert.ok(entering?distance < -100:distance > 100);
+            assert.ok(frames.every(([,y])=>y===0));
+            assert.equal(frames.at(-1)[2],0);
+            if(reducedMotion==='reduce')assert.ok(frames.every(([, ,active])=>!active));
+            else for(let i=1;i<frames.length;i++){
+                const step=(frames[i][0]-frames[i-1][0])/distance;
+                assert.ok(step>=-0.01&&step<0.65,JSON.stringify(frames));
+            }
+            await track.locator('[role=radio]').first().click({trial:true});
+        }
+    }
 });
