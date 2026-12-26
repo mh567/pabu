@@ -1933,7 +1933,12 @@ app.get('/p/:code', (req, res) => {
         .expired-mark { font-size: 32px; line-height: 1; color: var(--text-secondary); margin-bottom: 14px; }
         .error .btn { text-decoration: none; margin-top: 22px; }
         .pin-form .btn { margin-top: 0; }
-        @media (max-width: 480px) { body { padding: 14px; } .container { padding: 20px 17px; } .pin-form .btn { min-height: 44px; } }
+        @media (max-width: 480px) { body { padding: 14px; } .container { padding: 20px 17px; } }
+        .container .pin-input { min-height: var(--pabu-field, 42px); }
+        @media (max-width: 600px), (pointer: coarse) {
+            .container :is(.btn, .pin-input) { min-height: var(--pabu-target, 44px); }
+            .container .btn { min-width: var(--pabu-target, 44px); }
+        }
         @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:hover, .btn:active { transform: none; } }
         @media (prefers-reduced-transparency: reduce) { .container { background: var(--input-bottom); backdrop-filter: none; -webkit-backdrop-filter: none; } }
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .container { background: var(--input-bottom); } }
