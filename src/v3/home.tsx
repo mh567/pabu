@@ -56,10 +56,10 @@ function measureMark({currentTarget:image}) {
         for(let i=0;i<pixels.length;i+=4){
             const r=pixels[i],g=pixels[i+1],b=pixels[i+2],a=pixels[i+3]
             if(a<32)clear++
-            if(a<160)continue
+            if(!a)continue
             const high=Math.max(r,g,b)
             if(high>92||high-Math.min(r,g,b)>24)return
-            solid++
+            if(a>=160)solid++
         }
         if(solid && clear>=8)image.dataset.darkMark=''
     } catch { /* 无法读取像素时保持原图 */ }
@@ -1040,6 +1040,9 @@ export async function mountSitePreview(grid,config){
     const root=host.attachShadow({mode:'open'})
     await attachStyles(root,undefined)
     if(!grid.isConnected||!doc.defaultView?.frameElement?.isConnected)return
+    const defaults=doc.defaultView.getComputedStyle(doc.documentElement)
+    const enabled=name=>defaults.getPropertyValue(name).trim()!=='0'
+    const tools=enabled('--pabu-guest-editing')?['sync','edit','settings']:['sync','settings']
     const engine=config.searchEngines.find(item=>item.id===config.searchEngine)??config.searchEngines[0]
     const links=window.NavigationSchema.allBookmarks(config)
     const staging=document.createElement('div')
@@ -1048,12 +1051,12 @@ export async function mountSitePreview(grid,config){
         flushSync(()=>renderer.render(
             <div className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall="sky">
                 <header inert><Brand liquid/><nav>
-                    {['sync','edit','settings'].map(id=><span key={id} className="tool"><Icon id={id}/></span>)}
+                    {tools.map(id=><span key={id} className="tool" data-tool={id}><Icon id={id}/></span>)}
                     <span className="shareAction">分享与取件<Icon id="share"/></span>
                 </nav></header>
                 <main>
                     <div className="homeIntro">
-                        <Clock liquid preview/>
+                        {enabled('--pabu-show-clock')&&<Clock liquid preview/>}
                         <div className="query" inert>
                             <button className="engine"><span>{engine?.name}</span><Icon id="right"/></button>
                             <div className="previewHint"><Icon id="search"/>搜索书签或网页</div>

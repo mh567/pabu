@@ -19,7 +19,7 @@ node scripts/test-matrix.cjs
 | 保存、备份、恢复 | 035 至 047 | tests/storage-version.test.js、tests/browser/local-navigation.cjs |
 | 空间连接、同步和冲突 | 048 至 067 | tests/sync-http.test.js、tests/sync-client.test.js、tests/browser/sync-space.cjs |
 | 快捷分享、直连、中转和领取 | 068 至 087 | tests/transfer-http.test.js、tests/browser/run-transfer.sh |
-| 登录、概览、站点草稿和发布 | 088 至 106 | tests/admin-auth-http.test.js、tests/site-partitions.test.js、tests/browser/site-editor.cjs |
+| 登录、概览、站点草稿和发布 | 088 至 106 | tests/admin-auth-http.test.js、tests/site-partitions.test.js、tests/browser/site-editor.cjs、tests/browser/v3-preview.cjs |
 | 空间治理和快照 | 107 至 118 | tests/browser/sync-governance.cjs、tests/governance-pages.test.js |
 | 主题、设置、邀请与策略 | 119 至 138 | tests/site-partitions.test.js、tests/browser/site-admin.cjs |
 | 账户、会话与返回 | 139 至 144 | tests/admin-auth-http.test.js、tests/browser/site-admin.cjs |

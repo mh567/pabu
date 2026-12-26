@@ -537,3 +537,48 @@ test('分类触控快速纵滑、横滑与长按排序分离',async t=>{
         await home.getByLabel('编辑导航').waitFor();
     }
 });
+
+test('粗指针分享按钮的实际命中区与半透明彩色图标', async t => {
+    // 先登记浏览器回收，失败时保留回环站点供原宿主核对。
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const site = await installation(t);
+    await site.start();
+    const config = await (await site.request('/api/config')).json();
+    config.themeStyle = 'liquid';
+    config.showBookmarkIcons = true;
+    config.categories = [{ id: 'a', name: '样本', bookmarks: ['mixed', 'dark'].map(id => ({
+        id, title: id, url: site.base + '/' + id, iconUrl: site.base + '/' + id + '.svg'
+    })) }];
+    for (const width of [390, 768]) {
+        const ctx = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+        await ctx.route('**/*', route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== site.base) return route.abort();
+            if (url.pathname === '/api/config') return route.fulfill({ json: config });
+            if (['/mixed.svg', '/dark.svg'].includes(url.pathname)) {
+                const fill = url.pathname === '/mixed.svg' ? '#044958' : '#111';
+                return route.fulfill({ contentType: 'image/svg+xml', body:
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+                    '<rect x="4" y="4" width="24" height="16" fill="#111"/>' +
+                    '<rect x="4" y="20" width="24" height="8" fill="' + fill + '" opacity=".45"/></svg>' });
+            }
+            return route.continue();
+        });
+        const page = await ctx.newPage();
+        await page.goto(site.base + '/');
+        const home = page.locator('#v3Home');
+        await home.locator('.site img[data-icon-state=loaded]').nth(1).waitFor();
+        assert.deepEqual(await home.locator('.site img').evaluateAll(images =>
+            images.map(img => getComputedStyle(img).filter.includes('invert'))), [false, true]);
+        const hit = await home.locator('.shareAction').evaluate(button => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            const root = button.getRootNode();
+            return Array.from({ length: 44 }, (_, i) => i - 22).every(offset =>
+                button.contains(root.elementFromPoint(x + width / 2, y + height / 2 + offset)) &&
+                button.contains(root.elementFromPoint(x + width / 2 + offset, y + height / 2)));
+        });
+        assert.ok(hit, '分享命中区不足 44px，视口宽度 ' + width);
+        await ctx.close();
+    }
+});

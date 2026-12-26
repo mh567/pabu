@@ -432,6 +432,9 @@ dialog.guard33[open]{display:block}
  justify-content:center;gap:9px;font-size:var(--pabu-text-body);font-weight:500;
 }
 .shareAction svg{width:20px;height:20px}
+@media(max-width:680px),(pointer:coarse){
+ .screen[data-look=liquid] .shareAction::after{content:"";position:absolute;inset:-3px 0}
+}
 .screen[data-look=liquid] main{width:min(100% - 36px,804px)}
 .screen[data-look=liquid] main:not(.editing){margin-top:clamp(20px,5vh,45px)}
 .screen[data-look=liquid] .clock time{display:block;translate:-2px -5px;font-size:clamp(64px,12vh,108px);line-height:1;letter-spacing:-5px;font-weight:300;padding-right:5px}
@@ -490,7 +493,6 @@ dialog.guard33[open]{display:block}
  .screen[data-look=liquid] .brand{font-size:0;gap:0}
  .screen[data-look=liquid] nav:not(.editActions){gap:0}
  .screen[data-look=liquid] header nav .shareAction:last-child{min-height:0;width:111px;height:39px;font-size:13px;gap:4px;margin-left:7px}
- .screen[data-look=liquid] .shareAction::after{content:"";position:absolute;inset:-3px 0}
  .screen[data-look=liquid] main{width:calc(100% - 34px)}
  .screen[data-look=liquid] main:not(.editing){margin-top:clamp(16px,3.8vh,32px)}
  .screen[data-look=liquid] .clock time{font-size:clamp(58px,9.25vh,78px);letter-spacing:-3px;translate:-2px -4px}

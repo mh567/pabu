@@ -116,6 +116,16 @@ test('深色剪影只标记透明单色 Blob，换图或像素不可读时恢复
     assert.equal(marked(),false);
     data.set([22,22,20,255]);
     assert.equal(marked(),true);
+    for(const alpha of [1,31,32,80,128,159,160,255]){
+        data.set([10,73,83,alpha],4);
+        assert.equal(marked(),false,'彩色区域 alpha='+alpha);
+    }
+    data.set([10,73,83,0],4);
+    assert.equal(marked(),true);
+    data.set([22,22,20,128],4);
+    assert.equal(marked(),true);
+    data.set([22,22,20,159]);
+    assert.equal(marked(),false);
     data.set([10,73,83,255]);
     assert.equal(marked(),false);
     data.fill(255);

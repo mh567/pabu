@@ -790,10 +790,12 @@
                 }
                 this.renderSitePreview(preview.documentElement, candidate);
                 if (preview.documentElement.dataset.themeStyle === 'liquid') {
-                    const sheet = preview.createElement('link');
-                    sheet.rel = 'stylesheet';
-                    sheet.href = '/v3/home.css';
-                    preview.head.append(sheet);
+                    for (const href of ['/v3/home.css', '/site-defaults.css']) {
+                        const sheet = preview.createElement('link');
+                        sheet.rel = 'stylesheet';
+                        sheet.href = href;
+                        preview.head.append(sheet);
+                    }
                     preview.querySelector('.search-input').id = 'searchInput';
                     frame.addEventListener('load', async () => {
                         const grid = frame.contentDocument?.querySelector('#grid');
