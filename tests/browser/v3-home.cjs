@@ -121,25 +121,18 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await page.keyboard.press('Escape');
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
-    await home.locator('dialog .walls').waitFor();
     const scene=home.locator('.screen');
-    const savedWall=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('pabu.v3.wall')));
-    for(const [label,id] of [['山夜','night'],['湖光','lake'],['乳白','milk'],['暖纸','paper'],['墨蓝','ink']]){
-        await dialog.getByText(label,{exact:true}).click();
-        assert.equal(await scene.getAttribute('data-wall'),id);
-        assert.equal(await savedWall(),null);
-        await dialog.getByText('还原背景').click();
-        assert.equal(await scene.getAttribute('data-wall'),'sky');
-    }
-    await dialog.getByText('乳白',{exact:true}).click();
-    await dialog.getByText('保存背景').click();
-    assert.equal(await savedWall(),'milk');
-    await dialog.getByText('暖纸',{exact:true}).click();
+    assert.equal(await dialog.locator('select').count(),0);
+    assert.equal(await dialog.locator('input[type=file]').count(),1);
+    await dialog.getByText('晨山',{exact:true}).waitFor();
+    await dialog.getByRole('switch').uncheck();
+    assert.equal(await home.locator('.homeIntro .clock').count(),0);
+    await dialog.getByRole('switch').check();
     const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
     const locked=()=>page.evaluate(()=>getComputedStyle(document.documentElement).overflowY==='hidden');
     assert.ok(await locked());
     await home.getByText('返回设置',{exact:true}).click();
-    assert.equal(await scene.getAttribute('data-wall'),'milk');
+    assert.equal(await scene.getAttribute('data-wall'),'sky');
     assert.ok(await focused(home.locator('dialog .rows button').first()));
     await page.keyboard.press('Escape');
     assert.ok(await focused(home.locator('[aria-label="偏好设置"]')));

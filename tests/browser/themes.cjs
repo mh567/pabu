@@ -148,7 +148,10 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.ok(await toggle.getAttribute('data-sort-id'));
     await home.getByRole('button',{name:'取消'}).click();
     await home.getByRole('button',{name:'外观与布局'}).click();
-    await home.getByRole('button',{name:'打开旧版首页'}).click();
+    await home.getByText('壁纸设置',{exact:true}).waitFor();
+    assert.equal(await home.getByRole('button',{name:'打开旧版首页'}).count(),0);
+    await page.keyboard.press('Escape');
+    await page.goto(new URL('/classic/',page.url()).href);
     await page.waitForURL(url=>url.pathname==='/classic/');
     await appearance(page,'classic','auto');
     assert.equal(await home.count(),0);

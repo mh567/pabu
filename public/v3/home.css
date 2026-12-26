@@ -99,8 +99,7 @@
 }
 :root[data-edition=v3][data-v3-look] body { background:transparent; }
 :root[data-edition=v3][data-v3-look] body::before { content:none; }
-:root[data-edition=v3]:is([data-v3-look=dark],[data-v3-look=auto]) { background:#252321; }
-:root[data-edition=v3][data-v3-look=light] { background:#f1ede6; }
-@media(prefers-color-scheme:light){
-    :root[data-edition=v3][data-v3-look=auto] { background:#f1ede6; }
-}
+:root[data-tinted] #syncDialog .ui-dialog :is(h3,label,button,input,summary,.sync-hint) { color:var(--pabu-glass-ink); }
+:root[data-tinted] #syncDialog .ui-dialog :is(input,.btn,.sync-dialog-close) { background:var(--wall-field); border-color:var(--pabu-glass-rim); }
+:root[data-tinted] #syncDialog .ui-dialog .btn-primary { background:var(--wall-action); color:var(--wall-field-ink,var(--wall-dark)); }
+:root[data-wall-light] #syncDialog .sync-error { color:#912138; }

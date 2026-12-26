@@ -30,13 +30,14 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v284');
+            assert.equal((await res.json()).cache,'pabu-v290');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
-    for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js','wallpapers/night.webp','wallpapers/lake.webp']){
+    for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
         assert.ok(!paths.includes('/'+path),path);
     }
     assert.ok(paths.includes('/home-controls.css'));
+    assert.ok(paths.includes('/wallpaper.js'));
 });
 
 function home(){
@@ -1039,15 +1040,14 @@ for(const [icons,results,expected] of [
 
 function editHandlers(ctx){
     const handler=(start,end)=>vm.runInNewContext('('+homeSource.slice(homeSource.indexOf(start),homeSource.indexOf(end,homeSource.indexOf(start)))+')',ctx);
-    ctx.withEditDraft=handler('async function withEditDraft(','async function appearance(');
+    ctx.withEditDraft=handler('async function withEditDraft(','const active=!match');
     return {
-        preview:handler('async function appearance(','const active=!match'),
         edit:handler('async function edit(','async function save(')
     };
 }
 
-for(const previewing of [false,true])for(const success of [true,false])for(const action of ['返回设置','Esc','切换面板','重新编辑','继续编辑','新建草稿']){
-    test((previewing?'主题预览':'进入编辑')+'等待引擎保存期间'+action+(success?'成功':'失败'),async()=>{
+for(const success of [true,false])for(const action of ['返回设置','Esc','切换面板','重新编辑','继续编辑','新建草稿']){
+    test('进入编辑'+'等待引擎保存期间'+action+(success?'成功':'失败'),async()=>{
         const {app,document,nodes}=home();
         bindHomeSearch(app,document,nodes,directory(2).search);
         const gate=Promise.withResolvers(),panels=[];
@@ -1063,16 +1063,16 @@ for(const previewing of [false,true])for(const success of [true,false])for(const
                 stored=structuredClone(config);
                 return {config,revision:2};
             }}});
-        const ctx={app,editRequest:{current:{sequence:0}},panel:previewing?'外观与布局':'管理引擎',
+        const ctx={app,editRequest:{current:{sequence:0}},panel:'管理引擎',
             previewTheme(){},redraw(){},setIssue:m=>assert.equal(m,''),returns:{current:new Map()},root:{},
             modal:{current:{querySelector:()=>null}},originalFields:{current:''},leaveTarget:null,removing:false,
             clear(){},select(){},setPanel(next){panels.push(next);ctx.panel=next;}};
         ctx.show=homeFunction('show','const [group',ctx);
-        const {edit,preview}=editHandlers(ctx);
+        const {edit}=editHandlers(ctx);
         const saving=nodes['#engineDropdown'].onclick({target:{closest:s=>s==='.engine-option'?{dataset:{id:'b'}}:null}});
-        const pending=[saving,previewing?preview('classic','dark'):edit('localEnginesDetails')];
+        const pending=[saving,edit('localEnginesDetails')];
         assert.ok(!app.editLayout&&!app.localSettingsDraft);
-        const otherPanel=previewing?'管理引擎':'外观与布局';
+        const otherPanel='外观与布局';
         if(action==='Esc'){
             vm.runInNewContext(homeSource.slice(homeSource.indexOf('function fields()'),homeSource.indexOf('useLayoutEffect(',homeSource.indexOf('function fields()')))+'cancelPanel({preventDefault(){}})',ctx);
         }else if(action!=='继续编辑'){
@@ -1091,7 +1091,7 @@ for(const previewing of [false,true])for(const success of [true,false])for(const
             expected.push('管理引擎');
         }
         const editing=['重新编辑','继续编辑'].includes(action);
-        if(editing&&(!previewing||action==='重新编辑'))expected.push('管理引擎');
+        if(editing)expected.push('管理引擎');
         gate.resolve();
         await Promise.all(pending);
         assert.deepEqual(panels,expected);
@@ -1103,9 +1103,9 @@ for(const previewing of [false,true])for(const success of [true,false])for(const
             assert.equal(active.showBookmarkIcons,true);
         }else if(editing)assert.equal(app.localSettingsDraft.searchEngine,app.config.searchEngine);
         else assert.ok(!app.editLayout&&!app.localSettingsDraft);
-        if(previewing&&app.editLayout){
+        if(app.editLayout){
             const draft=app.localSettingsDraft;
-            assert.equal(draft.themeStyle,action==='继续编辑'?'classic':'liquid');
+            assert.equal(draft.themeStyle,'liquid');
             if(action==='重新编辑'){
                 draft.searchEngines[0].name='新名称';
                 await app.saveEditSession();
@@ -1117,57 +1117,32 @@ for(const previewing of [false,true])for(const success of [true,false])for(const
     });
 }
 
-test('预览等待返回后再次检查面板，快速离开再打开不污染已建立的草稿',async()=>{
-    const gate=Promise.withResolvers(),draft={themeStyle:'liquid'};
-    const app={enterEditLayout:()=>gate.promise,changeDraftAppearance(){draft.themeStyle='classic';}};
-    const ctx={app,editRequest:{current:{sequence:0}},panel:'外观与布局',returns:{current:new Map()},
-        root:{},setPanel(next){ctx.panel=next;},previewTheme(){},redraw(){},setIssue(){}};
-    const show=homeFunction('show','const [group',ctx);
-    const {preview}=editHandlers(ctx);
-    const pending=preview('classic','auto');
-    Object.assign(app,{editLayout:true,localSettingsDraft:draft});
-    gate.resolve(draft);
-    show('偏好设置');
-    show('外观与布局');
-    await pending;
-    assert.equal(draft.themeStyle,'liquid');
-    await preview('classic','auto');
-    assert.equal(draft.themeStyle,'classic');
-});
-
-test('等待引擎回滚期间连续预览及打开编辑面板，共用草稿并保留主动修改',async()=>{
+test('等待引擎回滚期间连续打开编辑面板，共用草稿并保留主动修改',async()=>{
     const {app,document,nodes}=home();
     bindHomeSearch(app,document,nodes,directory(2).search);
-    const gate=Promise.withResolvers(),panels=[],previews=[];
+    const gate=Promise.withResolvers(),panels=[];
     let writes=0;
     Object.assign(app,{v3:true,localQueue:Promise.resolve(),localPending:0,localSaved:structuredClone(app.config),
         syncContextSnapshot:()=>({}),setLocalStatus(){},renderEngines(){},showToast(){},syncEditLayoutUI(){},
         setLocalDrawerOpen(){},localStore:{async write(){writes++;await gate.promise;throw Error('写入失败');}}});
     const editRequest={current:{sequence:0}};
-    const ctx={app,editRequest,clear(){},select(){},show:name=>panels.push(name),redraw(){},previewTheme:d=>previews.push(d),setIssue:m=>assert.equal(m,'')};
-    const {edit,preview}=editHandlers(ctx);
+    const ctx={app,editRequest,clear(){},select(){},show:name=>panels.push(name),redraw(){},setIssue:m=>assert.equal(m,'')};
+    const {edit}=editHandlers(ctx);
     const choose=id=>nodes['#engineDropdown'].onclick({target:{closest:s=>s==='.engine-option'?{dataset:{id}}:null}});
-    const pending=[choose('b'),preview('classic','light'),edit(),choose('a'),choose('b'),edit('localEnginesDetails'),preview('classic','dark')];
+    const pending=[choose('b'),edit(),choose('a'),choose('b'),edit('localEnginesDetails')];
     assert.ok(!app.editLayout&&!app.localSettingsDraft);
     assert.deepEqual(panels,[]);
     gate.resolve();
     await Promise.all(pending);
     const draft=app.localSettingsDraft;
     assert.equal(draft.searchEngine,'a');
-    assert.equal(draft.theme,'dark');
     assert.deepEqual(panels,['管理引擎']);
-    assert.equal(previews.length,2);
-    assert.ok(previews.every(item=>item===draft));
     draft.searchEngine='b';
     draft.showBookmarkIcons=true;
     await edit();
-    const immediate=preview('classic','light');
-    assert.equal(draft.theme,'light');
-    await immediate;
     assert.equal(app.localSettingsDraft,draft);
     assert.equal(draft.searchEngine,'b');
     assert.equal(draft.showBookmarkIcons,true);
-    assert.equal(draft.theme,'light');
     assert.equal(writes,3);
 });
 

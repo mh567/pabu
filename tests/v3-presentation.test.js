@@ -23,20 +23,11 @@ test('新版首页先发现模块和两份阴影树样式',()=>{
     assert.ok(head.includes('/v3/ui.css')&&head.includes('/v3/surfaces.css'));
 });
 
-test('背景只接受内置值，保留旧夜景布尔偏好',async()=>{
-    const {resolveWall,walls}=await import('../src/v3/presentation.mjs');
-    assert.equal(resolveWall(null,null),'sky');
-    assert.equal(resolveWall('night',null),'night');
-    assert.equal(resolveWall('lake',true),'lake');
-    assert.equal(resolveWall('sky',false),'sky');
+test('仅晨山内置，旧偏好无法覆盖新版',async()=>{
+    const {walls}=await import('../src/v3/presentation.mjs');
+    assert.deepEqual(Object.keys(walls),['sky']);
     assert.match(walls.sky.background,/sky\.webp/);
-    assert.equal(resolveWall(null,false),'lake');
-    assert.equal(resolveWall(undefined,true),'night');
-    assert.equal(resolveWall('url(invalid)',false),'lake');
-    for(const id of ['milk','paper','ink']){
-        assert.equal(resolveWall(id,false),id);
-        assert.ok(!walls[id].background.includes('url('));
-    }
+    assert.doesNotMatch(fs.readFileSync('src/v3/home.tsx','utf8'),/followTheme|主题预览|打开旧版首页|resolveWall/);
 });
 
 test('目录按单次扫描分组，保留同组顺序和搜索结果',async()=>{
@@ -62,21 +53,20 @@ for(const [state,connected,screen] of [['正常',true,true],['脱离文档',fals
     });
 }
 
-test('本机背景写入成功才结束预览，失败保留已保存的偏好',()=>{
-    const src=fs.readFileSync('src/v3/home.tsx','utf8');
-    for(const blocked of [true,false]){
-        let prefs={wall:'lake',dir:true},preview='milk',issue='';
-        const storage=new Map();
-        require('node:vm').runInNewContext(src.slice(src.indexOf('function saveWall()'),src.indexOf('    const modal=useRef'))+'saveWall()',{
-            wallId:preview,update:fn=>prefs=fn(prefs),setPreviewWall:v=>preview=v,setIssue:v=>issue=v,
-            localStorage:{setItem(k,v){if(blocked)throw Error();storage.set(k,v);}}
-        });
-        assert.equal(prefs.dir,true);
-        assert.equal(prefs.wall,blocked?'lake':'milk');
-        assert.equal(preview,blocked?'milk':null);
-        assert.equal(Boolean(issue),blocked);
-        assert.equal(storage.get('pabu.v3.wall'),blocked?undefined:'"milk"');
+test('静态图限制与分区明暗',async()=>{
+    const {validate,palette}=await import('../public/wallpaper.js');
+    for(const blob of [new Blob([]),new Blob(['<svg/>'],{type:'image/png'}),new Blob([new Uint8Array(5242881)])]){
+        await assert.rejects(validate(blob));
     }
+    const pixels=Uint8Array.from([255,240,200,255,10,0,0,255]);
+    const warm=palette(pixels);
+    assert.ok(warm.top>warm.bottom);
+    assert.equal(warm.upper.light,true);
+    assert.equal(warm.lower.light,false);
+    assert.equal(warm.upper.opacity,0);
+    assert.equal(warm.lower.opacity,0);
+    assert.equal(palette(new Uint8Array(8).fill(255)).saturation,0);
+    assert.notEqual(warm.hue,palette(Uint8Array.from([0,0,255,255,0,0,255,255])).hue);
 });
 
 test('紧凑按钮与可见分类组对齐，编辑态保留删除按钮边距',()=>{

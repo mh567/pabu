@@ -478,7 +478,7 @@
         }
 
         enterEditLayout(isCurrent = () => true) {
-            // 多个入口共用同一次等待，按点击顺序处理主题预览和面板选择。
+            // 多个入口共用同一次等待，由当前面板决定是否进入编辑。
             if (!this.editOpening && !this.localPending) return this.openEditDraft();
             if (!this.editOpening) this.editOpening = this.waitForEditQueue();
             return this.editOpening.then(() => {
@@ -4401,7 +4401,9 @@
         }
 
         bindSyncChannel() {
-            this.syncTabId = `tab-${crypto.randomUUID()}`;
+            // Plain HTTP on a LAN may expose getRandomValues without randomUUID.
+            const tab = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+            this.syncTabId = `tab-${tab}`;
             if (!('BroadcastChannel' in window)) return;
             this.syncChannel = new BroadcastChannel('pabu-space-sync');
             this.syncChannel.onmessage = event => {
@@ -6223,6 +6225,7 @@
             }
         }
 
+        // Mixed-version clients can still load a cached home module that calls this method.
         changeDraftAppearance(draft, themeStyle, theme) {
             this.checkHomeDraft(draft);
             window.NavigationSchema.validate({ ...this.localNavigationCandidate(), themeStyle, theme });

@@ -1,6 +1,6 @@
 import {useState,useRef,useEffect,useLayoutEffect,useMemo} from 'react'
 import {syncBadge,sortProps,SYNC_FRESH_MS} from './editor.mjs'
-import {walls,resolveWall,groupSites} from './presentation.mjs'
+import {walls,groupSites} from './presentation.mjs'
 import {railPosition} from './rail.mjs'
 import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
@@ -15,7 +15,7 @@ info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
 close:'M6 6l12 12M6 18 18 6',book:'M6 3h12v18l-6-4-6 4Z',web:'M3 12h18M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3Q4 12 12 21Q20 12 12 3',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',plus:'M12 4v16M4 12h16',check:'m4 13 5 5L20 6'
 }
 function Icon({id}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyph[id]}/></svg>}
-function Clock({compact=false,liquid=false,preview=false}){
+function Clock({compact=false,preview=false}){
     const [now,time]=useState(new Date())
     useEffect(()=>{
         if(preview)return
@@ -25,10 +25,10 @@ function Clock({compact=false,liquid=false,preview=false}){
     const digits=<time>{now.toTimeString().slice(0,5)}</time>
     if(compact)return digits
     return <div className="clock">{digits}
-        <p>{now.getMonth()+1}月{now.getDate()}日{liquid?' · ':'　'}星期{'日一二三四五六'[now.getDay()]}</p>
+        <p>{now.getMonth()+1}月{now.getDate()}日 · 星期{'日一二三四五六'[now.getDay()]}</p>
     </div>
 }
-import {GlassButton} from '../components/liquid-glass/glass-button'
+import {watchWallpaper} from '../../public/wallpaper.js'
 import {GlassTabs} from '../components/liquid-glass/glass-tabs'
 import {GlassSearch} from '../components/liquid-glass/glass-search'
 
@@ -96,8 +96,7 @@ function Logo({app, site}) {
     return <span ref={host} className="logo bookmark"/>
 }
 
-function Brand({liquid}) {
-    if(!liquid)return <div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
+function Brand() {
     return <div className="brand"><svg viewBox="0 0 24 26" fill="none" aria-hidden="true">
         <path d="M2 23V10C2 -1 21 -1 21 10C21 20 7 21 7 13C7 9 10 8 13 8" stroke="currentColor" strokeWidth="3.85" strokeLinecap="round"/>
     </svg>Pabu</div>
@@ -123,25 +122,36 @@ function Home({app,root,revision,onReady}) {
     const [hint,suggest] = useState('')
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
-        followTheme:setting('followTheme',false),
-        dir:setting('dir',false),wall:resolveWall(setting('wall',null),setting('night',null)),
+        dir:setting('dir',false),
         clock:setting('clock',document.documentElement.dataset.showClock !== 'false')
     }))
     function change(key,value) {
         update(prev=>({...prev,[key]:value}))
         try {localStorage.setItem('pabu.v3.'+key,JSON.stringify(value))} catch {}
     }
-    const [previewWall,setPreviewWall]=useState(null)
-    const wallId=previewWall??prefs.wall
-    const wall=walls[wallId]
-    function saveWall(){
-        try {
-            localStorage.setItem('pabu.v3.wall',JSON.stringify(wallId))
-            update(prev=>({...prev,wall:wallId}))
-            setPreviewWall(null)
-            setIssue('')
-        } catch {setIssue('背景保存失败，请检查浏览器本机存储')}
+    const [custom,setCustom]=useState(null)
+    const [wallBusy,setWallBusy]=useState(false)
+    const [wallError,setWallError]=useState('')
+    const wallpaper=useRef(null)
+    useEffect(()=>{
+        const service=watchWallpaper((record,url)=>{
+            if(!record)return setCustom(null)
+            const tint=zone=>'rgb('+(zone.light?'255 255 255':'0 0 0')+' / '+zone.opacity+')'
+            const shade='linear-gradient('+tint(record.upper)+' 42%,'+tint(record.lower)+' 56%)'
+            setCustom({ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
+                upper:record.upper.light,lower:record.lower.light})
+        },setWallError)
+        wallpaper.current=service
+        return ()=>service.close()
+    },[])
+    async function changeWall(file){
+        setWallError('')
+        setWallBusy(true)
+        try {await wallpaper.current.change(file)}
+        finally {setWallBusy(false)}
     }
+    const wallId=custom?'custom':'sky'
+    const wall=custom||walls.sky
     const modal=useRef(null), input=useRef(null)
     const editing=app.editLayout && !!app.localSettingsDraft
     const [pick,select]=useState(null)
@@ -186,14 +196,9 @@ function Home({app,root,revision,onReady}) {
         engines:config.searchEngines,
         sites:config.categories.flatMap(c=>c.bookmarks.map(b=>({...b,name:b.title,group:c.name,category:c.id,refresh:app.iconUpdates?.get(b)})))
     }),[config,revision])
-    const [themeDraft,previewTheme]=useState(null)
-    useEffect(()=>{if(!editing)previewTheme(null)},[editing])
-    const previewing=editing&&themeDraft===config
-    const look=previewing||prefs.followTheme?window.NavigationSchema.appearance(config).style:'liquid'
-    useLayoutEffect(()=>{setPreviewWall(null)},[panel,look])
     useLayoutEffect(()=>{
         const html=document.documentElement
-        html.dataset.v3Look=look==='classic'?config.theme:look
+        html.dataset.v3Look='liquid'
         html.dataset.v3Wall=wallId
         html.style.setProperty('--v3-scene',wall.background)
         if(wall.ratio)html.style.setProperty('--v3-ratio',String(wall.ratio))
@@ -203,25 +208,14 @@ function Home({app,root,revision,onReady}) {
             html.style.removeProperty('--v3-scene')
             html.style.removeProperty('--v3-ratio')
         }
-    },[look,config.theme,wall,wallId])
-    async function withEditDraft(apply,preview=false){
-        // 同一面板的预览按选择顺序生效，编辑入口只响应最后一次点击。
+    },[wall,wallId])
+    async function withEditDraft(apply){
         const panelRequest=editRequest.current
-        const sequence=preview?null:++panelRequest.sequence
-        const isCurrent=()=>editRequest.current===panelRequest&&(preview||sequence===panelRequest.sequence)
+        const sequence=++panelRequest.sequence
+        const isCurrent=()=>editRequest.current===panelRequest&&sequence===panelRequest.sequence
         const opening=app.editLayout?app.localSettingsDraft:app.enterEditLayout(isCurrent)
         const draft=app.editLayout?app.localSettingsDraft:await opening
         if(isCurrent()&&app.editLayout&&draft&&draft===app.localSettingsDraft&&!app.localSettingsSaving)apply(draft)
-    }
-    async function appearance(style,mode){
-        return withEditDraft(draft=>{
-            try{
-                app.changeDraftAppearance(draft,style,mode)
-                previewTheme(draft)
-                redraw(n=>n+1)
-                setIssue('')
-            }catch(error){setIssue(error.message)}
-        },true)
     }
     const active=!match&&!directory&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
@@ -406,8 +400,6 @@ function Home({app,root,revision,onReady}) {
             show('保存与恢复')
         }else{
             if(directory!==prefs.dir)change('dir',directory)
-            if(previewing)change('followTheme',true)
-            previewTheme(null)
             fail('')
         }
     }
@@ -709,12 +701,12 @@ function Home({app,root,revision,onReady}) {
         else show(name)
     }
     const rows=[
-        ['外观与布局','主题、壁纸与时钟'],
+        ['外观与布局','壁纸与时钟'],
         ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
     ]
-    return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
-        data-wall={wallId} data-light={look==='liquid'&&wall.light?'true':undefined}>
- <header><Brand liquid={look==='liquid'}/>
+    return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall={wallId}
+        data-bright-top={custom?.upper||undefined} data-bright-bottom={custom?.lower||undefined}>
+ <header><Brand/>
         {editing?<nav className="editActions" aria-label="编辑选项">
             <button className="editOption" onClick={()=>setDraftDir(!directory)}>{directory?'切换网格':'切换目录'}</button>
             <button className="editOption" onClick={()=>app.cancelEditSession()}>取消</button>
@@ -725,13 +717,12 @@ function Home({app,root,revision,onReady}) {
             </button>
             {app.canEditHome()&&<button className="tool" title="编辑导航" aria-label="编辑导航" onClick={()=>edit()}><Icon id="edit"/></button>}
             <button className="tool" title="偏好设置" aria-label="偏好设置" onClick={()=>show('偏好设置')}><Icon id="settings"/></button>
-            {look==='liquid'?<button className="shareAction" onClick={()=>openShare('text')}>分享与取件<Icon id="share"/></button>:
-            <GlassButton size="md" icon={<Icon id="share"/>} className="text-white" onClick={()=>openShare('text')}>分享与取件</GlassButton>}
+            <button className="shareAction" onClick={()=>openShare('text')}>分享与取件<Icon id="share"/></button>
         </nav>}
     </header>
     <main className={editing?'editing':''}>
         <div className="homeIntro" hidden={editing}>
-        {prefs.clock&&<Clock liquid={look==='liquid'}/>}
+        {prefs.clock&&<Clock/>}
         {hint&&<div className="shortcuts">
             <button onMouseDown={e=>e.preventDefault()} onClick={()=>openShare(hint)}>{hint==='pickup'?'识别为取件信息 · 打开取件':hint==='file'?'选择文件分享':'编写加密文本'}</button>
             <button onClick={()=>{suggest('');input.current.querySelector('input').focus()}}>忽略 · Esc</button>
@@ -779,7 +770,7 @@ function Home({app,root,revision,onReady}) {
                     </div>
                 })}
             </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
-                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className={look==='liquid'?'':'bg-slate-950/45! text-white'} foregroundLabels highlightClassName="categoryPill"/>}
+                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} foregroundLabels highlightClassName="categoryPill"/>}
         </div>{editing&&addCategory}</div>}
         {directory?<div className="directory">{categories.map(c=>{
             const links=grouped.get(c.id)??[]
@@ -989,29 +980,25 @@ function Home({app,root,revision,onReady}) {
             {issue&&<p role="alert">{issue}</p>}
         </div>}
         {panel==='外观与布局'&&<div className="stack">
-            {app.canEditHome()&&<>
-                <label>主题预览<select value={look} onChange={e=>appearance(e.target.value,config.theme)}>
-                    <option value="liquid">液态玻璃</option><option value="classic">经典</option>
-                </select></label>
-                {look==='classic'&&<label>明暗模式<select value={config.theme} onChange={e=>appearance(look,e.target.value)}>
-                    <option value="auto">随系统</option><option value="light">浅色</option><option value="dark">深色</option>
-                </select></label>}
-            </>}
-            {!editing&&<button onClick={()=>location.assign('/classic/')}>打开旧版首页</button>}
-            {issue&&<p role="alert">{issue}</p>}
-            {look==='liquid'&&<>
-                <div className="walls" role="group" aria-label="背景预览">
-                    {Object.entries(walls).map(([id,item])=><button key={id} aria-pressed={wallId===id}
-                        onClick={()=>setPreviewWall(id)} style={{background:item.background}}>
-                        <span>{item.label}{wallId===id?' ✓':''}</span>
-                    </button>)}
+            <div className="wallSetting" role="group" aria-label="壁纸设置" aria-busy={wallBusy}>
+                <strong>壁纸设置</strong>
+                <div className="wallSample" style={{background:wall.background}}>
+                    <span>{custom?'自定义壁纸':'晨山'}</span>
                 </div>
-                {wallId!==prefs.wall&&<div className="actions">
-                    <button className="plain" onClick={()=>setPreviewWall(null)}>还原背景</button>
-                    <button className="primary" onClick={saveWall}>保存背景</button>
-                </div>}
-            </>}
-            <label className="tick">显示时钟和日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
+                <small>仅保存在此浏览器，可存一张静态 JPG、PNG 或 WebP 图片，最大 5 MiB。</small>
+                <div className="actions">
+                    <label className="importFile">{wallBusy?'处理中…':custom?'替换壁纸':'上传壁纸'}
+                        <input type="file" disabled={wallBusy} accept="image/jpeg,image/png,image/webp" onChange={event=>{
+                            const file=event.currentTarget.files?.[0]
+                            event.currentTarget.value=''
+                            if(file)changeWall(file)
+                        }}/>
+                    </label>
+                    {custom&&<button className="plain" disabled={wallBusy} onClick={()=>changeWall(null)}>删除并恢复晨山</button>}
+                </div>
+                {wallError&&<p role="alert">{wallError}</p>}
+            </div>
+            <label className="tick">显示时钟与日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
             {editing?<div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
                 <div className="actions"><button onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
         </div>}
@@ -1050,13 +1037,13 @@ export async function mountSitePreview(grid,config){
     try{
         flushSync(()=>renderer.render(
             <div className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall="sky">
-                <header inert><Brand liquid/><nav>
+                <header inert><Brand/><nav>
                     {tools.map(id=><span key={id} className="tool" data-tool={id}><Icon id={id}/></span>)}
                     <span className="shareAction">分享与取件<Icon id="share"/></span>
                 </nav></header>
                 <main>
                     <div className="homeIntro">
-                        {enabled('--pabu-show-clock')&&<Clock liquid preview/>}
+                        {enabled('--pabu-show-clock')&&<Clock preview/>}
                         <div className="query" inert>
                             <button className="engine"><span>{engine?.name}</span><Icon id="right"/></button>
                             <div className="previewHint"><Icon id="search"/>搜索书签或网页</div>

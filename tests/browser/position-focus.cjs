@@ -58,21 +58,17 @@ async function checkWallpaperEdge(page,home) {
             return Array.from(ctx.getImageData(0,0,18,200).data);
         },png.toString('base64'));
     };
-    for(const [id,label] of [['sky','晨山'],['night','山夜'],['lake','湖光'],['milk','乳白'],['night','山夜']]){
+    for(const [id,label] of [['sky','晨山'],['custom','自定义']]){
         if(await home.locator('.screen').getAttribute('data-wall')!==id){
             await home.locator('[aria-label="偏好设置"]').click();
             const dialog=home.locator('dialog');
             await dialog.getByText('外观与布局',{exact:true}).click();
-            await dialog.getByText(label,{exact:true}).click();
-            await dialog.getByText('保存背景').click();
+            if(id==='sky')await dialog.getByText('删除并恢复晨山').click();
+            else await dialog.locator('input[type=file]').setInputFiles('public/v3/sky.webp');
+            await home.locator('[data-wall='+id+']').waitFor();
             await page.keyboard.press('Escape');
             await dialog.waitFor({state:'hidden'});
         }
-        if(id!=='milk')await page.evaluate(async id=>{
-            const img=new Image();
-            img.src='/v3/'+id+(id==='sky'?'.webp':'.jpg');
-            await img.decode();
-        },id);
         assert.equal(await home.locator('.screen').getAttribute('data-wall'),id);
         assert.equal(await page.evaluate(()=>innerWidth-document.documentElement.clientWidth),17);
         const track=await sample();

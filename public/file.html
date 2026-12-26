@@ -194,6 +194,9 @@
             :root[data-theme-style="liquid"] .container { background: #142944; }
         }
     </style>
+    <script type="module">
+        import('/wallpaper.js').then(m=>m.watchWallpaper()).catch(()=>{})
+    </script>
 </head>
 <body>
     <div class="container">

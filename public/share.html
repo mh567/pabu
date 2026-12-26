@@ -16,6 +16,9 @@
         }
     </script>
     <script defer data-share src="/app.js"></script>
+    <script type="module">
+        import('/wallpaper.js').then(m=>m.watchWallpaper()).catch(()=>{})
+    </script>
 </head>
 <body></body>
 </html>

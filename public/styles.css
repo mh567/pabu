@@ -2581,6 +2581,89 @@ html.receipt-frame body { display:block; background:#172942; padding:6px; min-he
 html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:none; }
 @media (prefers-reduced-transparency:reduce) { .share-desk { backdrop-filter:none; background:#172942; } }
 
+/* Personal colours never contain a file name or a URL. */
+:root[data-tinted] {
+    --tone: var(--wall-hue) var(--wall-sat);
+    --wall-dark: hsl(var(--tone) 12%);
+    --wall-light: hsl(var(--tone) 95%);
+    --wall-action: hsl(var(--tone) 82%);
+    --wall-active: hsl(var(--tone) 32%);
+    --wall-field: hsl(var(--tone) 11% / .7);
+    --wall-hover: hsl(var(--tone) 80% / .18);
+    --wall-focus: hsl(var(--tone) 84%);
+    --wall-scheme: dark;
+    --pabu-glass-panel: linear-gradient(145deg,hsl(var(--tone) 24% / .98),var(--wall-dark));
+    --pabu-glass-ink: white;
+    --pabu-glass-sub: hsl(var(--tone) 86%);
+    --pabu-glass-rim: hsl(var(--tone) 80% / .42);
+}
+:root[data-wall-light] {
+    --wall-action: hsl(var(--tone) 31%);
+    --wall-field: hsl(var(--tone) 99% / .85);
+    --wall-hover: hsl(var(--tone) 20% / .12);
+    --wall-focus: hsl(var(--tone) 28%);
+    --wall-scheme: light;
+    --pabu-glass-panel: linear-gradient(145deg,hsl(var(--tone) 99% / .98),var(--wall-light));
+    --pabu-glass-ink: var(--wall-dark);
+    --pabu-glass-sub: hsl(var(--tone) 31%);
+    --pabu-glass-rim: hsl(var(--tone) 25% / .42);
+}
+:root[data-tinted] :focus-visible { outline-color:var(--wall-focus); }
+:root[data-tinted][data-edition=v3]:not(.admin-page) .ui-dialog-overlay .ui-dialog,
+:root[data-tinted] :is(.share-shell .share-desk,.share-shell.standalone,.help-overlay .help-content) {
+    --text:var(--pabu-glass-ink); --text-secondary:var(--pabu-glass-sub);
+    --accent:var(--wall-focus); --border:var(--pabu-glass-rim);
+    --focus:var(--wall-focus); --bg-card:var(--wall-field); --bg-hover:var(--wall-hover);
+    --text-muted:var(--pabu-glass-sub); --glass-strong:var(--wall-field);
+    background:var(--pabu-glass-panel); color:var(--text); color-scheme:var(--wall-scheme);
+}
+:root[data-tinted] .share-shell .share-desk :is(nav,input:not([type=checkbox]),select,textarea,button:not([aria-pressed=true])) {
+    background:var(--wall-field); color:var(--pabu-glass-ink); border-color:var(--pabu-glass-rim);
+}
+:root[data-tinted] .share-shell .share-desk :is([aria-pressed=true],button[data-file],button[data-send],form button) {
+    background:var(--wall-action); color:var(--wall-field-ink,var(--wall-dark));
+}
+:root[data-wall-light] { --wall-field-ink:white; }
+:root[data-tinted] .share-shell .share-desk [data-protect]:checked { background:var(--wall-active); }
+:root[data-tinted] .share-shell .share-desk :focus-visible { outline-color:var(--wall-focus); }
+:root[data-tinted] :is(.share-desk [data-output] .container,body>.container) {
+    --text:var(--pabu-glass-ink); --text-secondary:var(--pabu-glass-sub); --text-muted:var(--text-secondary);
+    --accent:var(--wall-focus); --input-top:var(--wall-field); --input-bottom:var(--wall-field);
+    color:var(--text); background:var(--pabu-glass-panel); color-scheme:var(--wall-scheme);
+}
+:root[data-tinted] body:has(>.container) { background:var(--pabu-glass-panel); }
+:root[data-tinted] .container :is(.btn,.pin-input,.status,.notice) {
+    background:var(--wall-field); color:var(--pabu-glass-ink); border-color:var(--pabu-glass-rim);
+}
+:root[data-wall-light] :is(.share-desk [role=alert],.container .error-msg) { color:#912138; }
+:root[data-tinted][data-edition=classic] {
+    --bg:var(--wall-light); --bg-card:hsl(var(--tone) 98%);
+    --glass-strong:var(--bg-card); --control-bottom:var(--wall-light);
+    --accent:hsl(var(--tone) 30%); --focus:var(--accent);
+    --text-muted:hsl(var(--tone) 35%); --text-secondary:var(--text-muted);
+    --card-bottom:var(--bg); --glass:var(--bg-card);
+}
+:root[data-tinted][data-edition=classic] body { background:var(--bg); }
+:root[data-tinted][data-edition=classic][data-theme=dark] {
+    --bg:var(--wall-dark); --bg-card:hsl(var(--tone) 20%);
+    --control-bottom:var(--bg-card); --accent:hsl(var(--tone) 82%); --text-muted:var(--accent);
+}
+@media(prefers-color-scheme:dark){
+    :root[data-tinted][data-edition=classic]:not([data-theme=light]) {
+        --bg:var(--wall-dark); --bg-card:hsl(var(--tone) 20%);
+        --control-bottom:var(--bg-card); --accent:hsl(var(--tone) 82%); --text-muted:var(--accent);
+    }
+}
+
+:root[data-tinted][data-edition=classic] .search-btn {
+    background:var(--wall-active); color:white; border-color:var(--wall-active);
+}
+:root[data-tinted] .share-desk :is(input,textarea)::placeholder {
+    color:var(--pabu-glass-sub); opacity:1;
+}
+:root[data-tinted][data-edition=classic] :focus-visible { outline-color:var(--accent); }
+:root[data-tinted] .help-content .help-close { color:var(--text); background:var(--wall-field); }
+
 /* home touch */
 .ui-dialog-field select { width: 100%; min-height: 44px; padding-inline: 10px; }
 .grid.is-editing .category-action:disabled { opacity: .45; cursor: default; }

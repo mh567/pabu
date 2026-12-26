@@ -1,4 +1,4 @@
-.share-shell.standalone { background:linear-gradient(#061125bb,#08162bdc),url(/v3/night.jpg) center/cover fixed; }
+.share-shell.standalone { background:linear-gradient(#061125bb,#08162bdc),url(/v3/sky.webp) center/cover fixed; }
 .share-shell .share-desk {
     width:min(var(--pabu-share-width),94vw); padding:clamp(20px,4vw,36px); color:#f4f8ff;
     background:linear-gradient(135deg,#d8ecff29,#081a3682); border:1px solid #e5f4ff44;
@@ -25,7 +25,7 @@
 }
 .share-shell.v3-share.standalone {
     display:block; overflow:auto; padding:clamp(12px,4vw,48px);
-    background:linear-gradient(#061125bb,#08162bdc),url(/v3/night.jpg) center/cover fixed;
+    background:linear-gradient(#061125bb,#08162bdc),url(/v3/sky.webp) center/cover fixed;
 }
 .v3-share.standalone > header {
     display:flex; align-items:center; justify-content:space-between; max-width:var(--pabu-share-width); margin:0 auto 16px;

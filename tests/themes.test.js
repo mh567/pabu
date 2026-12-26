@@ -104,7 +104,7 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
     let cached, online = true;
     const cache = {
         async addAll(paths) {
-            for (const path of ['/liquid-glass.js', '/wallpapers/night.webp', '/wallpapers/lake.webp',
+            for (const path of ['/liquid-glass.js',
                 '/admin.js', '/bookmark-icons.js', '/rtc-transfer.js', '/lib/qrcode.js']) {
                 assert.ok(!paths.includes(path), path);
             }
@@ -117,7 +117,8 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
             }
             if (key.url === 'https://pabu.test/.pabu-shell-integrity') {
                 const manifest = await response.json();
-                assert.equal(manifest.cache,'pabu-v284');
+                assert.equal(manifest.cache,'pabu-v290');
+                assert.match(manifest.shell['/wallpaper.js'],/^sha384-/);
                 assert.equal(Object.hasOwn(manifest.shell,'/liquid-glass.js'),false);
                 return;
             }

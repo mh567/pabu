@@ -754,7 +754,7 @@
                 const appearance = window.NavigationSchema.appearance(candidate, this.classic);
                 host.dataset.themeStyle = appearance.style;
                 if (appearance.mode !== 'auto') host.dataset.theme = appearance.mode;
-                if (appearance.style === 'liquid') host.dataset.pabuScene = 'night';
+                if (appearance.style === 'liquid') host.dataset.pabuScene = 'sky';
                 const grid = host.querySelector('.grid');
                 const surface = this.gridSurface({ host: grid, isEditing: () => false, getConfig: () => candidate });
                 surface.preview = true;

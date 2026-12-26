@@ -9,7 +9,6 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         <div class="liquid-options">
             <button type="button" class="liquid-layout"></button>
             <button type="button" class="liquid-fold">折叠全部</button>
-            <button type="button" class="liquid-scene"></button>
             <button type="button" class="liquid-time-toggle"></button>
         </div><span role="status"></span>`;
     grid.before(tools);
@@ -38,7 +37,6 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
     };
     const layout = tools.querySelector<HTMLButtonElement>('.liquid-layout')!;
     const fold = tools.querySelector<HTMLButtonElement>('.liquid-fold')!;
-    const scene = tools.querySelector<HTMLButtonElement>('.liquid-scene')!;
     const clockToggle = tools.querySelector<HTMLButtonElement>('.liquid-time-toggle')!;
     const status = tools.querySelector('span')!;
     const events = new AbortController();
@@ -65,17 +63,15 @@ export function mountDirectory(grid: HTMLElement, attachLayer: (button: HTMLElem
         } catch { /* 禁用存储时仅本次页面有效 */ }
         return value ?? fallback;
     }
-    let directory = setting('directory'), lake = setting('lake'), hideClock = setting('hideClock');
+    let directory = setting('directory'), hideClock = setting('hideClock');
     let selected = '', collapsed = new Set<string>();
     let groups: ReturnType<typeof category>[] = [];
     let disposeLayer: (() => void) | undefined;
     function appearance() {
-        document.documentElement.dataset.pabuScene = lake ? 'lake' : 'night';
-        scene.textContent = lake ? '切换山夜' : '切换湖光';
+        document.documentElement.dataset.pabuScene = 'sky';
         clockToggle.textContent = hideClock ? '显示时钟' : '隐藏时钟';
         clock.hidden = tools.hidden || hideClock;
     }
-    scene.onclick = () => { lake = setting('lake', !lake); appearance(); };
     clockToggle.onclick = () => { hideClock = setting('hideClock', !hideClock); appearance(); };
     layout.onclick = () => { directory = setting('directory', !directory); filter(); };
     fold.onclick = () => {

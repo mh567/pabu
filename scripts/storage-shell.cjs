@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '284';
+const development = '290';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
@@ -57,13 +57,13 @@ function pin(root, version) {
     // v52 控制器只缓存新 HTML 时，按需恢复同版首页控件样式。
     const fallback = JSON.stringify(fs.readFileSync(file('home-controls.css'), 'utf8')).replaceAll('<', '\\u003c');
     html = html.replace(/const homeFallback = .*;$/m, () => 'const homeFallback = ' + fallback + ';');
-    for (const asset of ['styles.css', 'themes.css', 'home-controls.css']) {
+    for (const asset of ['styles.css', 'themes.css', 'home-controls.css', 'wallpaper.js']) {
         shell['/' + asset] = hash(fs.readFileSync(file(asset)));
     }
     const packed = require('node:zlib').gzipSync(JSON.stringify(sources), { level: 9 }).toString('base64');
     html = html.replace(/const packed = '[^']*';/, "const packed = '" + packed + "';");
     const v3 = {};
-    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','sky.webp','night.jpg','lake.jpg']) {
+    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','sky.webp']) {
         v3['/v3/' + name] = hash(fs.readFileSync(file('v3/' + name)));
     }
     shell['/'] = shell['/index.html'] = hash(html);

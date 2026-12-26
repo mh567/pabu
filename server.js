@@ -1815,6 +1815,9 @@ app.get('/p/:code', (req, res) => {
     <title>分享内容</title>
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/admin.css">
+    <script type="module">
+        import('/wallpaper.js').then(m=>m.watchWallpaper()).catch(()=>{})
+    </script>
     <script defer data-share src="/app.js"></script>
     <script src="/navigation-schema.js"></script>
     <script src="/share-code.js"></script>

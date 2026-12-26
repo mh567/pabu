@@ -261,10 +261,9 @@
 
 /* 壁纸仅应用于首页。编辑器、后台预览和浮窗保留独立的文本色。 */
 :root[data-theme-style=liquid][data-pabu-scene] {
-    --scene: url(/wallpapers/night.webp);
+    --scene: url(/v3/sky.webp);
     --mist: #edf6ff1c;
     --edge: 1px solid #ffffff42;
-    &[data-pabu-scene=lake] { --scene: url(/wallpapers/lake.webp); }
     & body { background: #101c32; isolation: isolate; }
     & body::before {
         content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;

@@ -170,7 +170,6 @@ dialog.guard33[open]{display:block}
  --compact:0;--bar:#12213a;--slot:82px;
  padding-top:env(safe-area-inset-top);
 }
-.screen[data-look=classic] .rail{--bar:#334358}
 .screen .rail::before,.screen .rail::after{
  content:"";position:absolute;left:-100vw;right:-100vw;pointer-events:none;
  opacity:var(--compact);z-index:-1;
@@ -305,29 +304,16 @@ dialog.guard33[open]{display:block}
  background-size:var(--v3-layer-size);
  background-position:var(--v3-position);
 }
-.screen .walls{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:12px}
-.screen .walls button{height:76px;display:grid;place-items:end center;padding:8px;border:1px solid #ffffff40}
-.screen .walls span{color:white;background:#0c1e38cc;border-radius:16px;padding:3px 10px;font-size:13px}
-.screen[data-light]{color:#172f48}
-.screen[data-light] :is(footer,.directory small){color:inherit;text-shadow:none}
-.screen[data-light] footer button:is(:hover,:focus-visible){color:#103c65;text-decoration:underline;text-underline-offset:4px}
-.screen[data-light] footer button:focus-visible{outline-color:#103c65}
-.screen[data-light] .editing .allCats{background:#314963;color:#fff}
-.screen[data-light] .editing .allCats:is(:hover,:focus-visible){background:#17324e}
-.screen[data-light] .clock{text-shadow:none}
-.screen[data-light] :is(nav,.query,.shortcuts){color:white;background:#314963;border-radius:32px}
-.screen[data-light] .directory>div{border-color:#233b551f}
-.screen[data-light] :is(.catHead,.directory .site):hover{background:#18395812}
-.screen[data-light] .directory .site{color:#172f48}
-.screen[data-light] .pencil,.screen[data-light] .directory .dropTarget{color:white}
-
+.screen .wallSetting{display:grid;gap:10px}
+.screen .wallSample{height:116px;display:grid;place-items:end center;padding:10px;border-radius:var(--control)}
+.screen .wallSample span{color:white;background:#0c1e38d9;border-radius:16px;padding:3px 10px;font-size:13px}
+.screen dialog .wallSetting .actions{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.screen dialog .wallSetting .actions>*{flex:1 0 128px;margin:0;min-height:var(--pabu-target);border-radius:var(--control)}
+.screen .wallSetting small{line-height:1.6;color:var(--sub)}
 /* 单层静态高光，卡片之间留缝，无逐项模糊或合成层。 */
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section{
  --face:#0d203bbd;--edge:#ffffff36;--ink:#fff;--gleam:#ffffff24;
  row-gap:8px;
-}
-.screen[data-light]:where(.textOnly,:has(>main.editing)) main>section{
- --face:#ffffff96;--edge:#44617c30;--ink:#142f48;--gleam:#ffffffd9;
 }
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{
  margin-inline:4px;padding:12px 4px;min-height:46px;border-radius:17px;
@@ -395,7 +381,7 @@ dialog.guard33[open]{display:block}
     .screen main > section > .site > .logo > .bookmark-icon-fallback { border: 1px solid CanvasText; }
 }
 
-/* 晨山上方为亮天空，书签位于深色山体。自选深景用更高的不透明度。 */
+/* 晨山上方为亮天空，书签位于深色山体。自定义壁纸按分区取色。 */
 .screen[data-look=liquid]{
  --silver:#16202e;
  --ice:linear-gradient(#ffffff29,#ffffff0a 35%,#ffffff03 87%,#ffffff29);
@@ -403,16 +389,15 @@ dialog.guard33[open]{display:block}
  --mark:37px;--pitch:124px;--caption:15.5px;
  font-family:"Helvetica Neue","PingFang SC",var(--pabu-font-ui);
 }
-.screen[data-look=liquid]:is([data-light],[data-wall=sky]){
+.screen[data-look=liquid][data-wall=sky]{
  --search-alpha:.38;--tab-alpha:.31;--share-alpha:.36;
 }
-.screen[data-look=liquid][data-wall=sky] .clock,
-.screen[data-look=liquid][data-light] header:not(:has(.editActions)){color:var(--silver);text-shadow:none}
+.screen[data-look=liquid][data-wall=sky] .clock{color:var(--silver);text-shadow:none}
 .screen[data-look=liquid] header{padding:max(31px,env(safe-area-inset-top)) 3.75vw 0}
 .screen[data-look=liquid] .brand{font-size:24px;font-weight:600;letter-spacing:-.8px;gap:10px}
 .screen[data-look=liquid] .brand svg{width:24px}
 .screen[data-look=liquid] nav:not(.editActions){gap:5px;background:none;color:inherit}
-.screen[data-look=liquid]:not([data-light]) :is(.brand,header .tool svg){
+.screen[data-look=liquid] :is(.brand,header .tool svg){
  filter:drop-shadow(0 1px 2.5px #07132452) drop-shadow(0 .5px .65px #07132442)
 }
 .screen[data-look=liquid] header .tool{width:var(--pabu-target);height:var(--pabu-target)}
@@ -482,10 +467,9 @@ dialog.guard33[open]{display:block}
  width:100%;height:100%;background:none;box-shadow:none;color:inherit;
  filter:drop-shadow(0 1px 2.6px #07132459);
 }
-.screen[data-look=liquid]:not([data-light]) main>section .site .logo img[data-dark-mark]{
+.screen[data-look=liquid] main>section .site .logo img[data-dark-mark]{
  filter:brightness(0) invert(1) drop-shadow(0 1px 2.6px #07132459)
 }
-.screen[data-light]:not(.textOnly) main:not(.editing)>section>.site{text-shadow:none}
 .screen[data-look=liquid] main:not(.editing)>section>.site:hover .label{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:680px){
  .screen[data-look=liquid]{--mark:31px;--pitch:90px;--caption:13.3px}
@@ -558,3 +542,47 @@ dialog.guard33[open]{display:block}
 @media(max-height:400px){
  .screen[data-look=liquid][data-wall=sky] .clock{color:white;text-shadow:0 1px 4px #071324}
 }
+
+/* Keep each set of controls legible on its own part of the photograph. */
+.screen[data-wall=custom]{
+ --silver:var(--wall-dark);
+ --ice:linear-gradient(hsl(var(--tone) 95% / .56),hsl(var(--tone) 84% / .38));
+ --top-ink:white;--bottom-ink:white;
+ --accent:var(--wall-focus);--sub:var(--pabu-glass-sub);
+ --wash32:var(--wall-field);--line32:var(--pabu-glass-rim);
+ --highlight:var(--wall-hover);
+ color:var(--bottom-ink);
+}
+.screen[data-bright-top]{--top-ink:var(--wall-dark)}
+.screen[data-bright-bottom]{--bottom-ink:var(--wall-dark)}
+.screen[data-wall=custom] :is(.clock,header .tool,.brand){color:var(--top-ink);text-shadow:none}
+.screen[data-wall=custom][data-bright-top] :is(.brand,header .tool svg){filter:none}
+.screen[data-wall=custom] :is(footer,footer small,footer button,.catHead,.directory .site){color:var(--bottom-ink);text-shadow:none;opacity:1}
+.screen[data-wall=custom][data-bright-bottom] main:not(.editing)>section>.site{text-shadow:none}
+.screen[data-wall=custom][data-bright-bottom] main:not(.editing)>section .site .logo img[data-dark-mark]{filter:none}
+.screen[data-wall=custom] main.editing>section,
+.screen[data-wall=custom].textOnly main>section{--face:hsl(var(--tone) 15% / .88);--ink:white}
+.screen[data-wall=custom][data-bright-bottom] main.editing>section,
+.screen[data-wall=custom][data-bright-bottom].textOnly main>section{
+ --face:hsl(var(--tone) 98% / .84);--ink:var(--wall-dark);--edge:hsl(var(--tone) 20% / .25)
+}
+.screen[data-wall=custom] main.editing>section>.site{padding-top:26px}
+.screen[data-wall=custom] main.editing>section .pencil{align-items:start;background:none;top:3px}
+.screen[data-wall=custom] main.editing>section .pencil svg{width:21px;height:21px;padding:3px}
+.screen[data-wall=custom] .rail{--bar:hsl(var(--tone) 16%)}
+.screen[data-wall=custom] :is(.editTabs,.editOption,.catHead){background:hsl(var(--tone) 14% / .88);color:white}
+.screen[data-wall=custom] dialog{color-scheme:var(--wall-scheme);--ink32:var(--pabu-glass-ink);--panel32:var(--pabu-glass-panel)}
+.screen[data-wall=custom] dialog :is(.importFile,.rows button[aria-pressed=true],.syncChoices button,.plain){
+ color:var(--ink32);border-color:var(--line32);background:var(--wash32)
+}
+.screen[data-wall=custom] dialog .primary,
+.screen[data-wall=custom] .editOption.save{background:var(--wall-action);color:var(--wall-field-ink,var(--wall-dark))}
+.screen[data-wall=custom] .tick input[type=checkbox]{background:hsl(var(--tone) 48%)}
+.screen[data-wall=custom] .tick input[type=checkbox]:checked{background:var(--wall-action)}
+.screen[data-wall=custom] .tick input:checked:before{background:var(--wall-field-ink,var(--wall-dark))}
+.screen[data-wall=custom] :focus-visible{outline-color:var(--accent);--tw-ring-color:var(--accent)}
+.screen[data-wall=custom] header :focus-visible{outline-color:var(--top-ink)}
+.screen[data-wall=custom] :is(.query:focus-within,.category [role=radio]:focus-visible){outline-color:var(--wall-dark)}
+.screen[data-wall=custom] .find [data-state=open]{background:hsl(var(--tone) 17%)}
+.screen[data-wall=custom] .engineList{background:var(--panel32);color:var(--ink32)}
+:host-context([data-wall-light]) .screen dialog :is([role=alert],.recovery33 p){color:#912138}

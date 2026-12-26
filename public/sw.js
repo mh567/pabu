@@ -1,27 +1,26 @@
-const CACHE = 'pabu-v284';
+const CACHE = 'pabu-v290';
 const ADMIN_STYLE = 'sha384-bUjDUEq+R73xwBwkFbmqczB3ldBkzk8lR0AVrbQWOLHG/E3kYcLrX9BDs6RN6lg9';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=284": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
-    "/core/share-code.js?v=284": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=284": "sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM",
-    "/core/app.js?v=284": "sha384-mNk4bvfr0zc6voAWbnjfXNynKKws+TFxErEjQfEAig6IsFRCquAdH3uSZG0k6x7R",
-    "/styles.css": "sha384-MV+hU8rv31ta1KkYIQwB7bG+jeVelxtSGC0AuPeNeMXoWfl7cbpw4zwBUAQgR13N",
-    "/themes.css": "sha384-KscjUCae7p0B8ZO79i6nQriuhjNmFu6FquYiwbgByazqYuOIdJiTXU+shLv9hui7",
+    "/core/navigation-schema.js?v=290": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
+    "/core/share-code.js?v=290": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=290": "sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM",
+    "/core/app.js?v=290": "sha384-KNw6H7W7v60rV3785JL2UBO8KxYPGWA7K08VjyDWtUmF7f9jsmk7QzyqaFSLedTe",
+    "/styles.css": "sha384-rKvSVAYdBnmMIR7jm3Bo/VfYBWGgUBSxtBK+eTiHzVIjAFTqXwx4YPJlK0LGXXMU",
+    "/themes.css": "sha384-BCoIai45THOMJKOVEW129QDV4URFqyqqfxyGxRYOpzRz0eAsQpKD4aU2dqDmJrTJ",
     "/home-controls.css": "sha384-djZCb+FqUGDzGY1M6fERmALWTi4LDPfC5ItYVCDlGcaQwC26UUsj22o1+ZzzdLwk",
-    "/index.html": "sha384-CnpRoFYyq2GrhgjO3JjUkej48d122SdEN3zJXiwOJ5aEpjOiTGxRtW00isUSflZ6",
-    "/": "sha384-CnpRoFYyq2GrhgjO3JjUkej48d122SdEN3zJXiwOJ5aEpjOiTGxRtW00isUSflZ6"
+    "/wallpaper.js": "sha384-NX88zLhLuFZHu+fDf0YRbhF1YJK+9RQYzX5hEkZLmLPyX/LYNppLZYy8eNLPhzT2",
+    "/index.html": "sha384-Rn+5iTlQDWszAsiWWutAS1krEXwcX3xIj2yXGWBN2ojXPMl5nfmfi64J0FWIdEIl",
+    "/": "sha384-Rn+5iTlQDWszAsiWWutAS1krEXwcX3xIj2yXGWBN2ojXPMl5nfmfi64J0FWIdEIl"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-CUOll/jV4wa97ZqF06Sl3zi1ZaKDHmrPWGL+Zpl+h0mBOKu6o0zDKtTxO9gCT/DT",
-    "/v3/home.js": "sha384-362w5KP7+28yFn/rIvAOwVnPLZYOjGWX/GS6Jch+6vyUoPiGh1txaHfnX42v4gpG",
-    "/v3/home.css": "sha384-WoChK7jMdr+yJQCpFMEUV83lfCJ75nR3Vkb4OgREVxjnGvLEb0mov5P/ikp7o2H9",
-    "/v3/share.css": "sha384-K7nfE+wOzxWOTs2AaSc6C2jOJOY87bdgc82hnH4aQOY3Qq1IIN1GppOrIF/X+Zfz",
-    "/v3/ui.css": "sha384-OF/iM/z1d0AWYKi+E9rBpOTZR3TVpUstvxsD4fSH3YA3HlZORawDH6Wky8FtX6mN",
-    "/v3/surfaces.css": "sha384-ivLXrIWmtaEJQeGPYmhl6xm6tsbv3NNsATO25hCBOp0Rqlu8aW7/2MKtHAFX9UI7",
-    "/v3/sky.webp": "sha384-9OnuPvSvIM7ZIlUO5d4d2qKkPvP6/R+mZl2jSXo+lXun/+vtv9BJ3nU+mgXPTACN",
-    "/v3/night.jpg": "sha384-MsZlB5Obz46j3ojW02q4uqEm8wUDkeiKqpSYaM3i2bsdSofyhPzPDTn2ftnZrrJU",
-    "/v3/lake.jpg": "sha384-6uEtM4/gHuK4OUkpbn41SWvUXsT/wZrtYHs4+mfbYoBmxACuXT94uTZFm7SXkr1h"
+    "/v3/home.js": "sha384-l4umw5l3MQmPIahu6AYG8vs9OO2LAX/LZQqEtJ6/X+mfTRyPiiLpCMepEFjmZyxR",
+    "/v3/home.css": "sha384-uUv7sPoxH/IxuHtO2LqxqO+THj8pnGRS1GFxlsQ85DAPr8xs++sm3gP4bAj1vtCq",
+    "/v3/share.css": "sha384-b7oilDMiDar9cOwTSAIOxu2pWu0ZS2Ny2vdmWs7Fb/U9H1gwUkJLh+rHwjQkVRuS",
+    "/v3/ui.css": "sha384-Oa6uLfeKVHxBzj/2oEaVjqfrlavHAtYzbn5TNHHhsRGo5iSo3pWqBDATIiPpyTNh",
+    "/v3/surfaces.css": "sha384-C9s2EgcL0W6jJ3GoFc+MDo/qNDuwOAl5NrMQSau+G/coPLkWwieXZPXqVJ/7mT8+",
+    "/v3/sky.webp": "sha384-9OnuPvSvIM7ZIlUO5d4d2qKkPvP6/R+mZl2jSXo+lXun/+vtv9BJ3nU+mgXPTACN"
 };
 // 新版静态资源仅在访问新版时预热，管理、接口和取件响应均不入缓存。
 let warming;
@@ -44,10 +43,10 @@ const ASSETS = [
     '/fonts/inter-tight-latin-variable.woff2',
     '/favicon.svg', '/icon.svg', '/manifest.json'
 ];
-// 非首屏模块及壁纸仅在首次使用时缓存。
+// 非首屏模块仅在首次使用时缓存。
 const ASSET_PATHS = new Set([
     ...ASSETS, '/admin.css', '/bookmark-backup.js', '/admin.js', '/bookmark-icons.js', '/rtc-transfer.js', '/lib/qrcode.js',
-    '/liquid-glass.js', '/wallpapers/night.webp', '/wallpapers/lake.webp'
+    '/liquid-glass.js'
 ]);
 const IMMUTABLE_PATHS = new Set([
     '/fonts/inter-tight-latin-variable.woff2', '/lib/qrcode.js', '/favicon.svg', '/icon.svg'
@@ -137,6 +136,7 @@ async function inspectHistory(name) {
     const paths = ['/', '/index.html', '/styles.css', '/themes.css', legacy ? '/admin.css' : '/home-controls.css',
         ...['navigation-schema', 'share-code', 'local-navigation', 'app'].map(file =>
             (Number.parseInt(version, 10) >= 66 ? '/core/' : '/') + file + '.js' + (legacy ? '' : '?v=' + version))];
+    if (Number.parseInt(version, 10) >= 290) paths.push('/wallpaper.js');
     const match = request => caches.match(request, { cacheName: name });
     const assets = await Promise.all(paths.map(path => match(new Request(new URL(path, self.location.origin)))));
     const result = { entry: !!assets[0], complete: false };

@@ -15,7 +15,7 @@ node scripts/test-matrix.cjs
 
 | 业务 | 编号 | 关联回归入口 |
 | --- | --- | --- |
-| 首页搜索、分类、书签、引擎、外观和离线 | 001 至 034 | tests/home-components.test.js、tests/themes.test.js、tests/browser/v3-home.cjs |
+| 首页搜索、分类、书签、引擎、外观和离线 | 001 至 034 | tests/home-components.test.js、tests/themes.test.js、tests/browser/v3-home.cjs、tests/browser/wallpaper.cjs、tests/browser/wallpaper-upgrade.cjs |
 | 保存、备份、恢复 | 035 至 047 | tests/storage-version.test.js、tests/browser/local-navigation.cjs |
 | 空间连接、同步和冲突 | 048 至 067 | tests/sync-http.test.js、tests/sync-client.test.js、tests/browser/sync-space.cjs |
 | 快捷分享、直连、中转和领取 | 068 至 087 | tests/transfer-http.test.js、tests/browser/run-transfer.sh |
@@ -42,6 +42,10 @@ node scripts/test-matrix.cjs
 | CACHE-001 | 依开发流程准备历史、当前、只读、兼容和恢复副本。在线预热两版首页，离线重开，模拟资源损坏并恢复 | 可用首页壳保留，损坏清单不接管，只读阶段不写入。恢复后导航与草稿按原归属可用，离线不误报管理、分享或同步成功 |
 | PERF-001 | 1440×900，普通主题纯文字 10 组共 2000 条，冷暖各一次，滚动并聚焦末项。快速切换分类和开关弹窗各 10 次 | 对照 tests/browser/group-layout.cjs 核对预留高度与实际高度，末项可见、焦点稳定，无重复提交、残留遮罩或旧结果回写。记录冷暖耗时和异常 |
 | UI-SHARED-001 | 两版首页、后台、独立和内嵌收发、取件错误与成功态，分别检查适用主题、长文本和空态 | 按 DESIGN.md 对照计算样式、触控、焦点和对比度。检查新版 Shadow DOM 继承、内嵌返回和独立返回。不得出现未解析变量、意外裁切或不可达操作 |
+
+### 032 个人壁纸
+
+旧偏好进入 V3，上传静态图片，覆盖 5 MiB 上下界、损坏、动画、超尺寸、存储失败和双标签冲突。删除后重载，跨版本离线首访旧版。单槽逐字节保留，刷新、删除和多标签一致。检查浅深和混合照片、管理弹窗、分享及领取，站点预览不读取个人图片。
 
 ## 断点专项
 
