@@ -20,7 +20,7 @@
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
 
-v0.10.8 候选缓存为 272，恢复演练预留 273，274 至 276 用于合成切换测试。此前候选已用 260 至 264、266 至 270。v0.10.7 发布缓存为 254，恢复演练预留 255，256 至 258 用于合成切换测试。v0.10.6 发布缓存为 248，恢复演练预留 249。此前首页开发缓存为 242，恢复演练预留 243。此前开发缓存 236、230 和 224，分别预留 237、231 和 225。226 至 228、232 至 234、238 至 240、244 至 246、250 至 252 用于合成切换测试。
+晨山首页开发缓存为 278，恢复预留 279，280 至 282 用于合成切换。v0.10.8 候选缓存为 272，恢复演练预留 273，274 至 276 用于合成切换测试。此前候选已用 260 至 264、266 至 270。v0.10.7 发布缓存为 254，恢复演练预留 255，256 至 258 用于合成切换测试。v0.10.6 发布缓存为 248，恢复演练预留 249。此前首页开发缓存为 242，恢复演练预留 243。此前开发缓存 236、230 和 224，分别预留 237、231 和 225。226 至 228、232 至 234、238 至 240、244 至 246、250 至 252 用于合成切换测试。
 
 首页混版验收在下述授权隔离环境中运行 `node --test tests/browser/v3-upgrade.cjs`。需能读取本地 17fc1fa 的 Git 对象。从候选归档运行时将 PABU_GIT_ROOT 指向包含该对象的项目工作树，将 PABU_EVIDENCE 指向本次专用的空截图目录。测试核对实际入口、执行核心与首页模块摘要，延迟交付已取回的回环响应以验证真实超时。混版故障要分别注入首帧和挂载后的更新，核对实际可见书签及网格写入次数，另测隐藏、编辑、宿主替换和主动清理。
 
@@ -32,9 +32,9 @@ v0.10.8 候选缓存为 272，恢复演练预留 273，274 至 276 用于合成�
 
 ```sh
 mkdir tmp/pabu-shell
-node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 272
-node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 272
-node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 273
+node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 278
+node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 278
+node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 279
 ```
 
 脚本在父目录创建 .pabu-v 开头的独占登记文件，已登记或构建中断的代号均需更换。跨构建机或跨目录仍需核对实际发布台账。归档每套目录外的 SHA-256 文件清单，逐项校验并确认兼容包与正常包的 app.js 和 local-navigation.js 一致。仅打包公开静态目录。保留历史只读包与本地数据库，禁止恢复旧写入器或强制刷新已有页面。演练覆盖离线中断、两级回退及恢复。真实工作线程切换和旧标签写入仍需授权隔离页验证。

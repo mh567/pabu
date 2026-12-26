@@ -58,7 +58,7 @@ async function checkWallpaperEdge(page,home) {
             return Array.from(ctx.getImageData(0,0,18,200).data);
         },png.toString('base64'));
     };
-    for(const [id,label] of [['night','山夜'],['lake','湖光'],['milk','乳白'],['night','山夜']]){
+    for(const [id,label] of [['sky','晨山'],['night','山夜'],['lake','湖光'],['milk','乳白'],['night','山夜']]){
         if(await home.locator('.screen').getAttribute('data-wall')!==id){
             await home.locator('[aria-label="偏好设置"]').click();
             const dialog=home.locator('dialog');
@@ -70,7 +70,7 @@ async function checkWallpaperEdge(page,home) {
         }
         if(id!=='milk')await page.evaluate(async id=>{
             const img=new Image();
-            img.src='/v3/'+id+'.jpg';
+            img.src='/v3/'+id+(id==='sky'?'.webp':'.jpg');
             await img.decode();
         },id);
         assert.equal(await home.locator('.screen').getAttribute('data-wall'),id);

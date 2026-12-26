@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '272';
+const development = '278';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
@@ -63,7 +63,7 @@ function pin(root, version) {
     const packed = require('node:zlib').gzipSync(JSON.stringify(sources), { level: 9 }).toString('base64');
     html = html.replace(/const packed = '[^']*';/, "const packed = '" + packed + "';");
     const v3 = {};
-    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','night.jpg','lake.jpg']) {
+    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','sky.webp','night.jpg','lake.jpg']) {
         v3['/v3/' + name] = hash(fs.readFileSync(file('v3/' + name)));
     }
     shell['/'] = shell['/index.html'] = hash(html);

@@ -15,9 +15,19 @@ info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
 close:'M6 6l12 12M6 18 18 6',book:'M6 3h12v18l-6-4-6 4Z',web:'M3 12h18M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3Q4 12 12 21Q20 12 12 3',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',plus:'M12 4v16M4 12h16',check:'m4 13 5 5L20 6'
 }
 function Icon({id}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyph[id]}/></svg>}
-function Clock({compact=false}){const [now,time]=useState(new Date());useEffect(()=>{let id=setInterval(()=>time(new Date()),15000);return()=>clearInterval(id)},[])
-if(compact)return <time>{now.toTimeString().slice(0,5)}</time>
-return <div className="clock"><time>{now.toTimeString().slice(0,5)}</time><p>{now.getMonth()+1}月{now.getDate()}日　星期{'日一二三四五六'[now.getDay()]}</p></div>}
+function Clock({compact=false,liquid=false,preview=false}){
+    const [now,time]=useState(new Date())
+    useEffect(()=>{
+        if(preview)return
+        const id=setInterval(()=>time(new Date()),15000)
+        return()=>clearInterval(id)
+    },[preview])
+    const digits=<time>{now.toTimeString().slice(0,5)}</time>
+    if(compact)return digits
+    return <div className="clock">{digits}
+        <p>{now.getMonth()+1}月{now.getDate()}日{liquid?' · ':'　'}星期{'日一二三四五六'[now.getDay()]}</p>
+    </div>
+}
 import {GlassButton} from '../components/liquid-glass/glass-button'
 import {GlassTabs} from '../components/liquid-glass/glass-tabs'
 import {GlassSearch} from '../components/liquid-glass/glass-search'
@@ -31,6 +41,30 @@ function setting(key, fallback) {
 // 图标请求、私网判定、失败回退和缓存仍由现有加载器负责。
 const release=document.querySelector('meta[name="pabu-version"]')?.content
 
+// 只取已加载的本地 Blob。透明深色单色标识在深背景上使用白色剪影。
+function measureMark({currentTarget:image}) {
+    delete image.dataset.darkMark
+    if (!image.src.startsWith('blob:')) return
+    const canvas=document.createElement('canvas')
+    canvas.width=canvas.height=16
+    const ctx=canvas.getContext('2d')
+    if (!ctx) return
+    try {
+        ctx.drawImage(image,0,0,16,16)
+        const pixels=ctx.getImageData(0,0,16,16).data
+        let solid=0, clear=0
+        for(let i=0;i<pixels.length;i+=4){
+            const r=pixels[i],g=pixels[i+1],b=pixels[i+2],a=pixels[i+3]
+            if(a<32)clear++
+            if(a<160)continue
+            const high=Math.max(r,g,b)
+            if(high>92||high-Math.min(r,g,b)>24)return
+            solid++
+        }
+        if(solid && clear>=8)image.dataset.darkMark=''
+    } catch { /* 无法读取像素时保持原图 */ }
+}
+
 function Logo({app, site}) {
     const host = useRef(null)
     useEffect(() => {
@@ -38,6 +72,7 @@ function Logo({app, site}) {
         const bookmark = app.createBookmark(site, 0, 0)
         const image = bookmark.querySelector('img')
         if (!image) return
+        image.addEventListener('load',measureMark)
         element.replaceChildren(image, image.nextElementSibling)
         app.ensureBookmarkIcons().then(() => {
             if (!image.isConnected) return
@@ -53,11 +88,19 @@ function Logo({app, site}) {
             app.cancelBookmarkIcon?.(image)
             const url = app.bookmarkIconObjectUrls?.get(image)
             if (url) URL.revokeObjectURL(url)
+            image.removeEventListener('load',measureMark)
             image.onload = image.onerror = null
             element.replaceChildren()
         }
     }, [site.url, site.iconUrl, site.title, app.bookmarkIconCacheEpoch, site.refresh])
     return <span ref={host} className="logo bookmark"/>
+}
+
+function Brand({liquid}) {
+    if(!liquid)return <div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
+    return <div className="brand"><svg viewBox="0 0 24 26" fill="none" aria-hidden="true">
+        <path d="M2 23V10C2 -1 21 -1 21 10C21 20 7 21 7 13C7 9 10 8 13 8" stroke="currentColor" strokeWidth="3.85" strokeLinecap="round"/>
+    </svg>Pabu</div>
 }
 
 function Home({app,root,revision,onReady}) {
@@ -81,7 +124,7 @@ function Home({app,root,revision,onReady}) {
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
         followTheme:setting('followTheme',false),
-        dir:setting('dir',false),wall:resolveWall(setting('wall',null),setting('night',true)),
+        dir:setting('dir',false),wall:resolveWall(setting('wall',null),setting('night',null)),
         clock:setting('clock',document.documentElement.dataset.showClock !== 'false')
     }))
     function change(key,value) {
@@ -151,14 +194,16 @@ function Home({app,root,revision,onReady}) {
     useLayoutEffect(()=>{
         const html=document.documentElement
         html.dataset.v3Look=look==='classic'?config.theme:look
+        html.dataset.v3Wall=wallId
         html.style.setProperty('--v3-scene',wall.background)
         if(wall.ratio)html.style.setProperty('--v3-ratio',String(wall.ratio))
         return ()=>{
             delete html.dataset.v3Look
+            delete html.dataset.v3Wall
             html.style.removeProperty('--v3-scene')
             html.style.removeProperty('--v3-ratio')
         }
-    },[look,config.theme,wall])
+    },[look,config.theme,wall,wallId])
     async function withEditDraft(apply,preview=false){
         // 同一面板的预览按选择顺序生效，编辑入口只响应最后一次点击。
         const panelRequest=editRequest.current
@@ -669,7 +714,7 @@ function Home({app,root,revision,onReady}) {
     ]
     return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look={look} data-mode={config.theme}
         data-wall={wallId} data-light={look==='liquid'&&wall.light?'true':undefined}>
- <header><div className="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 27V11C6 1 26 1 26 12S12 24 12 17c0-3 3-6 6-6" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round"/></svg>Pabu</div>
+ <header><Brand liquid={look==='liquid'}/>
         {editing?<nav className="editActions" aria-label="编辑选项">
             <button className="editOption" onClick={()=>setDraftDir(!directory)}>{directory?'切换网格':'切换目录'}</button>
             <button className="editOption" onClick={()=>app.cancelEditSession()}>取消</button>
@@ -680,12 +725,13 @@ function Home({app,root,revision,onReady}) {
             </button>
             {app.canEditHome()&&<button className="tool" title="编辑导航" aria-label="编辑导航" onClick={()=>edit()}><Icon id="edit"/></button>}
             <button className="tool" title="偏好设置" aria-label="偏好设置" onClick={()=>show('偏好设置')}><Icon id="settings"/></button>
-            <GlassButton size="md" icon={<Icon id="share"/>} className="text-white" onClick={()=>openShare('text')}>分享与取件</GlassButton>
+            {look==='liquid'?<button className="shareAction" onClick={()=>openShare('text')}>分享与取件<Icon id="share"/></button>:
+            <GlassButton size="md" icon={<Icon id="share"/>} className="text-white" onClick={()=>openShare('text')}>分享与取件</GlassButton>}
         </nav>}
     </header>
     <main className={editing?'editing':''}>
         <div className="homeIntro" hidden={editing}>
-        {prefs.clock&&<Clock/>}
+        {prefs.clock&&<Clock liquid={look==='liquid'}/>}
         {hint&&<div className="shortcuts">
             <button onMouseDown={e=>e.preventDefault()} onClick={()=>openShare(hint)}>{hint==='pickup'?'识别为取件信息 · 打开取件':hint==='file'?'选择文件分享':'编写加密文本'}</button>
             <button onClick={()=>{suggest('');input.current.querySelector('input').focus()}}>忽略 · Esc</button>
@@ -733,7 +779,7 @@ function Home({app,root,revision,onReady}) {
                     </div>
                 })}
             </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
-                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className="bg-slate-950/45! text-white" foregroundLabels highlightClassName="categoryPill"/>}
+                value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} className={look==='liquid'?'':'bg-slate-950/45! text-white'} foregroundLabels highlightClassName="categoryPill"/>}
         </div>{editing&&addCategory}</div>}
         {directory?<div className="directory">{categories.map(c=>{
             const links=grouped.get(c.id)??[]
@@ -974,11 +1020,7 @@ function Home({app,root,revision,onReady}) {
     </div>
 }
 
-export async function mount(app, signal) {
-    const host=document.createElement('div')
-    host.id='v3Home'
-    host.className='dark'
-    const root=host.attachShadow({mode:'open'})
+async function attachStyles(root,signal){
     const styles=await Promise.all(['ui','surfaces'].map(async name=>{
         const response=await fetch('/v3/'+name+'.css',{signal})
         if(!response.ok)throw Error('样式读取失败')
@@ -988,6 +1030,68 @@ export async function mount(app, signal) {
     style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:var(--pabu-text-label)/1.45 var(--pabu-font-ui);-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
     root.append(style)
     style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
+}
+
+// 后台只取一次静态快照。沙箱不运行脚本，也不读取个人偏好或加载草稿网址。
+export async function mountSitePreview(grid,config){
+    const doc=grid.ownerDocument
+    const host=doc.createElement('div')
+    host.className='staticPreview'
+    const root=host.attachShadow({mode:'open'})
+    await attachStyles(root,undefined)
+    if(!grid.isConnected||!doc.defaultView?.frameElement?.isConnected)return
+    const engine=config.searchEngines.find(item=>item.id===config.searchEngine)??config.searchEngines[0]
+    const links=window.NavigationSchema.allBookmarks(config)
+    const staging=document.createElement('div')
+    const renderer=createRoot(staging)
+    try{
+        flushSync(()=>renderer.render(
+            <div className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall="sky">
+                <header inert><Brand liquid/><nav>
+                    {['sync','edit','settings'].map(id=><span key={id} className="tool"><Icon id={id}/></span>)}
+                    <span className="shareAction">分享与取件<Icon id="share"/></span>
+                </nav></header>
+                <main>
+                    <div className="homeIntro">
+                        <Clock liquid preview/>
+                        <div className="query" inert>
+                            <button className="engine"><span>{engine?.name}</span><Icon id="right"/></button>
+                            <div className="previewHint"><Icon id="search"/>搜索书签或网页</div>
+                        </div>
+                    </div>
+                    <div className="rail"><div className="category">
+                        <div role="radiogroup" aria-label="书签分类">
+                            {['全部',...config.categories.map(c=>c.name)].map((name,i)=>
+                                <button key={i} role="radio" disabled aria-checked={!i}>
+                                    {!i&&<span className="categoryPill"/>}<span title={name}>{name}</span>
+                                </button>)}
+                        </div>
+                    </div></div>
+                    <section aria-label="我的书签">{links.map(b=>
+                        <a key={b.id} className="site" href={b.url} title={b.title+' · '+b.url} target="_blank" rel="noopener noreferrer">
+                            {config.showBookmarkIcons&&<span className="logo"><span className="bookmark-icon-fallback">{Array.from(b.title.trim())[0]?.toUpperCase()}</span></span>}
+                            <span className="label">{b.title}</span>
+                        </a>)}</section>
+                    {config.categories.filter(c=>!c.bookmarks.length).map(c=><p key={c.id} className="empty">{c.name} · 空分类</p>)}
+                    {!config.categories.length&&<p className="empty">暂无书签</p>}
+                </main>
+            </div>
+        ))
+        root.append(doc.importNode(staging.firstElementChild,true))
+    }finally{renderer.unmount()}
+    const html=doc.documentElement
+    html.style.setProperty('--v3-scene',walls.sky.background)
+    html.style.setProperty('--v3-ratio',String(walls.sky.ratio))
+    Object.assign(html.dataset,{edition:'v3',v3Look:'liquid',v3Wall:'sky'})
+    doc.body.replaceChildren(host)
+}
+
+export async function mount(app, signal) {
+    const host=document.createElement('div')
+    host.id='v3Home'
+    host.className='dark'
+    const root=host.attachShadow({mode:'open'})
+    await attachStyles(root,signal)
     const node=document.createElement('div')
     root.append(node)
     signal.throwIfAborted()

@@ -303,7 +303,7 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid]{
  background:var(--v3-scene);background-attachment:fixed;
  background-size:var(--v3-layer-size);
- background-position:left center,calc(0px - var(--v3-crop)) center;
+ background-position:var(--v3-position);
 }
 .screen .walls{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:12px}
 .screen .walls button{height:76px;display:grid;place-items:end center;padding:8px;border:1px solid #ffffff40}
@@ -322,37 +322,37 @@ dialog.guard33[open]{display:block}
 .screen[data-light] .pencil,.screen[data-light] .directory .dropTarget{color:white}
 
 /* 单层静态高光，卡片之间留缝，无逐项模糊或合成层。 */
-.screen[data-look=liquid] main>section{
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section{
  --face:#0d203bbd;--edge:#ffffff36;--ink:#fff;--gleam:#ffffff24;
  row-gap:8px;
 }
-.screen[data-light] main>section{
+.screen[data-light]:where(.textOnly,:has(>main.editing)) main>section{
  --face:#ffffff96;--edge:#44617c30;--ink:#142f48;--gleam:#ffffffd9;
 }
-.screen[data-look=liquid] main>section>.site{
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{
  margin-inline:4px;padding:12px 4px;min-height:46px;border-radius:17px;
  color:var(--ink);text-shadow:none;border:1px solid var(--edge);
  background-color:var(--face);
  background-image:linear-gradient(145deg,var(--gleam),transparent 52%,#a3d9ff12);
  box-shadow:inset 0 1px 0 #ffffff52,inset 0 -1px 0 #ffffff14,0 3px 8px #061c3612;
 }
-.screen[data-look=liquid] main>section.subset>.site{width:calc(16.666% - 8px)}
-.screen[data-look=liquid] main>section>.site small{color:inherit}
-.screen[data-look=liquid] main>section>.site:is(:hover,:focus-visible){border-color:#93c9ff;background:#233f5b;color:white}
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section.subset>.site{width:calc(16.666% - 8px)}
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site small{color:inherit}
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site:is(:hover,:focus-visible){border-color:#93c9ff;background:#233f5b;color:white}
 .screen[data-look=liquid] main.editing>section>.site.dropTarget{background:#28537d;color:white}
 @media(max-width:680px){
- .screen[data-look=liquid] main>section.subset>.site{width:calc(25% - 8px)}
- .screen[data-look=liquid] main>section>.site{padding-inline:1px;border-radius:14px}
- .screen[data-look=liquid] main>section>.site .logo{max-width:95%}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section.subset>.site{width:calc(25% - 8px)}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{padding-inline:1px;border-radius:14px}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site .logo{max-width:95%}
 }
 @media(max-width:560px){
  .screen.textOnly[data-look=liquid] main>section.subset>.site{width:calc(33.333% - 8px)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
- .screen[data-look=liquid] main>section>.site{background:#152b44;color:white;box-shadow:none}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{background:#152b44;color:white;box-shadow:none}
 }
 @media(forced-colors:active){
- .screen[data-look=liquid] main>section>.site{border:1px solid LinkText}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{border:1px solid LinkText}
 }
 @media(prefers-reduced-motion:reduce){
  .screen .site,.screen .site .logo,.screen .query,.screen .compactSearch{animation:none;transition:none}
@@ -393,4 +393,166 @@ dialog.guard33[open]{display:block}
 @media (forced-colors: active) {
     .screen main > section > .site > .logo > img { filter: none; }
     .screen main > section > .site > .logo > .bookmark-icon-fallback { border: 1px solid CanvasText; }
+}
+
+/* 晨山上方为亮天空，书签位于深色山体。自选深景用更高的不透明度。 */
+.screen[data-look=liquid]{
+ --silver:#16202e;
+ --ice:linear-gradient(#ffffff29,#ffffff0a 35%,#ffffff03 87%,#ffffff29);
+ --search-alpha:.76;--tab-alpha:.76;--share-alpha:.76;
+ --mark:37px;--pitch:124px;--caption:15.5px;
+ font-family:"Helvetica Neue","PingFang SC",var(--pabu-font-ui);
+}
+.screen[data-look=liquid]:is([data-light],[data-wall=sky]){
+ --search-alpha:.38;--tab-alpha:.31;--share-alpha:.36;
+}
+.screen[data-look=liquid][data-wall=sky] .clock,
+.screen[data-look=liquid][data-light] header:not(:has(.editActions)){color:var(--silver);text-shadow:none}
+.screen[data-look=liquid] header{padding:max(31px,env(safe-area-inset-top)) 3.75vw 0}
+.screen[data-look=liquid] .brand{font-size:24px;font-weight:600;letter-spacing:-.8px;gap:10px}
+.screen[data-look=liquid] .brand svg{width:24px}
+.screen[data-look=liquid] nav:not(.editActions){gap:5px;background:none;color:inherit}
+.screen[data-look=liquid]:not([data-light]) :is(.brand,header .tool svg){
+ filter:drop-shadow(0 1px 2.5px #07132452) drop-shadow(0 .5px .65px #07132442)
+}
+.screen[data-look=liquid] header .tool{width:var(--pabu-target);height:var(--pabu-target)}
+.screen[data-look=liquid] header .tool svg{width:21px;height:21px;stroke-width:2.05}
+.screen[data-look=liquid] :is(.shareAction,.query,.category [role=radiogroup],.categoryPill){
+ background:var(--ice),rgb(255 255 255 / var(--alpha))!important;
+ color:var(--silver);border-radius:var(--pabu-radius-pill);box-shadow:none;
+}
+.screen[data-look=liquid] :is(.shareAction,.query,.category [role=radiogroup],.categoryPill)::before{
+ content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;padding:1px;
+ background:linear-gradient(178deg,white,#ffffff3d 47%,#ffffffc7);
+ mask:linear-gradient(white 0 0) content-box,linear-gradient(white 0 0);
+ mask-composite:exclude;
+}
+.screen[data-look=liquid] .shareAction{
+ --alpha:var(--share-alpha);position:relative;width:130px;height:42px;display:flex;align-items:center;
+ justify-content:center;gap:9px;font-size:var(--pabu-text-body);font-weight:500;
+}
+.shareAction svg{width:20px;height:20px}
+.screen[data-look=liquid] main{width:min(100% - 36px,804px)}
+.screen[data-look=liquid] main:not(.editing){margin-top:clamp(20px,5vh,45px)}
+.screen[data-look=liquid] .clock time{display:block;translate:-2px -5px;font-size:clamp(64px,12vh,108px);line-height:1;letter-spacing:-5px;font-weight:300;padding-right:5px}
+.screen[data-look=liquid] .clock p{translate:0 2px;margin-top:4px;font:500 17px/24px "Helvetica Neue","PingFang SC",var(--pabu-font-ui);letter-spacing:1px}
+.screen[data-look=liquid] .query{
+ --alpha:var(--search-alpha);max-width:648px;height:60px;gap:0;margin-top:clamp(18px,4.45vh,40px);
+}
+.screen[data-look=liquid] .query:focus-within{outline:2px solid #255780;outline-offset:2px}
+.screen[data-look=liquid] .query .engine{flex-basis:127px;position:relative;padding-inline:26px 12px;font-size:17px;font-weight:500}
+.screen[data-look=liquid] .engine::after{content:"";position:absolute;right:0;height:22px;width:1px;background:#78818e}
+.screen[data-look=liquid] .engine small{color:#313c4c}
+.screen[data-look=liquid] .query .engine:has(small){padding-inline:8px;font-size:var(--pabu-text-body)}
+.screen[data-look=liquid] .find [data-state=closed]{background:none;backdrop-filter:none}
+.screen[data-look=liquid] .find [data-state=closed]>canvas{visibility:hidden}
+.screen[data-look=liquid] .find [data-state=closed] input+span,
+.screen[data-look=liquid] .previewHint{color:#313c4c;font-weight:500}
+.screen[data-look=liquid] .find [data-state=open]{color:white;background:#22344e}
+.screen[data-look=liquid] .find [data-state=closed] svg{color:#465263;opacity:1;width:20px;height:20px}
+.screen[data-look=liquid] main:not(.editing) .rail{margin-top:clamp(18px,4.34vh,39px)}
+.screen[data-look=liquid] main:not(.editing) .category{padding:0;min-height:0}
+.screen[data-look=liquid] main:not(.editing) [role=radiogroup]{
+ --alpha:var(--tab-alpha);padding:2px 5px;gap:0;min-height:48px;
+}
+.screen[data-look=liquid] main:not(.editing) .rail.merging [role=radiogroup]{--tab-alpha:.78}
+.screen[data-look=liquid] main:not(.editing) .category [role=radio]{
+ color:var(--silver);font:500 var(--pabu-text-label)/1.4 "Helvetica Neue","PingFang SC",var(--pabu-font-ui);
+ min-width:70px;min-height:var(--pabu-target);padding:0 12px;text-shadow:none;
+}
+.screen[data-look=liquid] main:not(.editing) .category [aria-checked=true]{font-weight:600}
+.screen[data-look=liquid] .category [role=radio]:focus-visible{outline-color:#255780}
+.screen[data-look=liquid] .category canvas{filter:none}
+.screen[data-look=liquid] .category .categoryPill{
+ --alpha:.93;inset-block:2.5px;box-shadow:0 1px 4px #0713243b;
+}
+.screen[data-look=liquid]:not(.textOnly) main:not(.editing)>section{
+ display:flex;flex-wrap:wrap;justify-content:center;margin-top:clamp(20px,4.45vh,40px);row-gap:0;
+}
+.screen[data-look=liquid]:not(.textOnly) main:not(.editing)>section>.site{
+ flex:0 0 calc(100% / 6);height:var(--pitch);padding:calc(30px - var(--mark) / 2) 1px 0;
+ gap:10px;font-size:var(--caption);line-height:20px;letter-spacing:.08px;
+ color:inherit;text-shadow:0 1px 2.5px #071324d9;
+}
+.screen[data-look=liquid]:not(.textOnly) main:not(.editing)>section>.site .logo{width:var(--mark);height:var(--mark);grid-template:100% / 100%}
+.screen[data-look=liquid] main:not(.editing)>section .logo :is(img,.bookmark-icon-fallback){
+ width:100%;height:100%;background:none;box-shadow:none;color:inherit;
+ filter:drop-shadow(0 1px 2.6px #07132459);
+}
+.screen[data-look=liquid]:not([data-light]) main>section .site .logo img[data-dark-mark]{
+ filter:brightness(0) invert(1) drop-shadow(0 1px 2.6px #07132459)
+}
+.screen[data-light]:not(.textOnly) main:not(.editing)>section>.site{text-shadow:none}
+.screen[data-look=liquid] main:not(.editing)>section>.site:hover .label{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:680px){
+ .screen[data-look=liquid]{--mark:31px;--pitch:90px;--caption:13.3px}
+ .screen[data-look=liquid] header{padding:max(17px,env(safe-area-inset-top)) 17px 0}
+ .screen[data-look=liquid] .brand{font-size:0;gap:0}
+ .screen[data-look=liquid] nav:not(.editActions){gap:0}
+ .screen[data-look=liquid] header nav .shareAction:last-child{min-height:0;width:111px;height:39px;font-size:13px;gap:4px;margin-left:7px}
+ .screen[data-look=liquid] .shareAction::after{content:"";position:absolute;inset:-3px 0}
+ .screen[data-look=liquid] main{width:calc(100% - 34px)}
+ .screen[data-look=liquid] main:not(.editing){margin-top:clamp(16px,3.8vh,32px)}
+ .screen[data-look=liquid] .clock time{font-size:clamp(58px,9.25vh,78px);letter-spacing:-3px;translate:-2px -4px}
+ .screen[data-look=liquid] .clock p{font-size:var(--pabu-text-label);line-height:21px}
+ .screen[data-look=liquid] .query{height:52px;margin:clamp(16px,3.8vh,32px) 1px 0}
+ .screen[data-look=liquid] .query .engine{flex-basis:101px;padding-inline:18px 12px;font-size:var(--pabu-text-label)}
+ .screen[data-look=liquid] .engine span{font-size:inherit}
+ .screen[data-look=liquid] .engine svg{width:16px}
+ .screen[data-look=liquid] .query .engine:has(small){flex-basis:108px;font-size:12px;padding-inline:6px}
+ .screen[data-look=liquid] .find [data-state=closed] input+span{font-size:var(--pabu-text-body)}
+ .screen[data-look=liquid] main:not(.editing) .rail{margin-top:clamp(16px,3.8vh,32px)}
+ .screen[data-look=liquid] main:not(.editing) [role=radiogroup]{padding-block:.5px;min-height:45px}
+ .screen[data-look=liquid] main:not(.editing) .category [role=radio]{min-width:57px;font-size:var(--pabu-text-body)}
+ .screen[data-look=liquid] .category .categoryPill{inset-block:4px}
+ .screen[data-look=liquid]:not(.textOnly) main:not(.editing)>section{margin-top:clamp(14px,3.32vh,28px)}
+ .screen[data-look=liquid]:not(.textOnly) main:not(.editing)>section>.site{flex-basis:25%;gap:6px}
+}
+@media(max-width:355px){
+ .screen[data-look=liquid] header{padding-inline:6px}
+ .screen[data-look=liquid] .query{margin-inline:clamp(-10px,50% - 145px,0px)}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ .screen[data-look=liquid]{--search-alpha:1!important;--tab-alpha:1!important;--share-alpha:1!important}
+}
+@media(forced-colors:active){
+ .screen[data-look=liquid] main>section .site .logo img{filter:none!important}
+}
+
+/* 矮窗和滚动时分类可能落在深山上，增强浅色玻璃的衬底。 */
+@media(max-height:680px){
+ .screen[data-look=liquid][data-wall=sky]{--tab-alpha:.74;--search-alpha:.72}
+}
+/* 目录首行与隐藏时钟后的回退文字可能落在亮天际线上。 */
+.screen[data-look=liquid][data-wall=sky] .directory .catHead{
+ background:#142a44b8;color:white
+}
+.screen[data-look=liquid][data-wall=sky] .directory .catHead:hover{background:#142a44e6}
+.screen[data-look=liquid][data-wall=sky] .directory .catHead small{color:inherit}
+.screen[data-look=liquid][data-wall=sky] .directory .logo{background:none;box-shadow:none}
+.screen[data-look=liquid][data-wall=sky] .directory img[data-dark-mark]{filter:brightness(0) invert(1)}
+.screen[data-look=liquid][data-wall=sky] .directory .label,
+.screen[data-look=liquid][data-wall=sky] main:not(.editing):not(:has(.clock)) .site :is(.label,.bookmark-icon-fallback){
+ text-shadow:0 1px 2px #071324,0 0 4px #071324,0 0 1px #071324
+}
+.screen[data-look=liquid] main:not(.editing) .site:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+.screen[data-look=liquid] .shareAction:hover{--alpha:.88}
+:host(.staticPreview) .rail::before,:host(.staticPreview) .rail::after{display:none}
+:host(.staticPreview) .rail{position:relative}
+:host(.staticPreview) header{flex-wrap:wrap;gap:4px}
+:host(.staticPreview) nav{margin-left:auto}
+.screen .previewHint{display:flex;align-items:center;gap:8px;padding-left:16px;white-space:nowrap;overflow:hidden}
+.screen .previewHint svg{width:20px;flex:none}
+.screen .category [role=radiogroup]:not([data-glass-host]){display:flex;align-items:center;position:relative}
+.screen .category [role=radio]:disabled{position:relative;opacity:1}
+.screen .category [role=radio]:disabled span{position:relative}
+.screen .category [role=radio]:disabled .categoryPill{position:absolute;inset-inline:0}
+/* 后台 320px 窗口内的预览还要扣除外层表单边距。 */
+@media(max-width:355px){
+ :host(.staticPreview) .screen header{flex-wrap:nowrap}
+ :host(.staticPreview) .screen header .tool{width:34px}
+ :host(.staticPreview) .previewHint{font-size:var(--pabu-text-small);gap:4px;padding-left:6px}
+}
+@media(max-height:400px){
+ .screen[data-look=liquid][data-wall=sky] .clock{color:white;text-shadow:0 1px 4px #071324}
 }

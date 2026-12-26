@@ -25,6 +25,11 @@ test('新版首页先发现模块和两份阴影树样式',()=>{
 
 test('背景只接受内置值，保留旧夜景布尔偏好',async()=>{
     const {resolveWall,walls}=await import('../src/v3/presentation.mjs');
+    assert.equal(resolveWall(null,null),'sky');
+    assert.equal(resolveWall('night',null),'night');
+    assert.equal(resolveWall('lake',true),'lake');
+    assert.equal(resolveWall('sky',false),'sky');
+    assert.match(walls.sky.background,/sky\.webp/);
     assert.equal(resolveWall(null,false),'lake');
     assert.equal(resolveWall(undefined,true),'night');
     assert.equal(resolveWall('url(invalid)',false),'lake');
@@ -94,4 +99,32 @@ test('已挂载首页丢失时只观察直接子节点，按新配置恢复一�
     assert.equal(watchers.size,0);
     assert.equal(writes.length,1);
     assert.ok(writes[0][0].includes('挂载完成后更新'));
+});
+
+test('深色剪影只标记透明单色 Blob，换图或像素不可读时恢复原色',()=>{
+    const source=fs.readFileSync('src/v3/home.tsx','utf8');
+    const data=new Uint8ClampedArray(16*16*4);
+    const image={src:'blob:sample',dataset:{}};
+    const ctx={drawImage(){},getImageData:()=>({data})};
+    const document={createElement:()=>({getContext:()=>ctx})};
+    const measure=require('node:vm').runInNewContext(
+        '('+source.slice(source.indexOf('function measureMark('),source.indexOf('function Logo('))+')',{document});
+    function marked(){
+        measure({currentTarget:image});
+        return Object.hasOwn(image.dataset,'darkMark');
+    }
+    assert.equal(marked(),false);
+    data.set([22,22,20,255]);
+    assert.equal(marked(),true);
+    data.set([10,73,83,255]);
+    assert.equal(marked(),false);
+    data.fill(255);
+    for(let i=0;i<data.length;i+=4)data.set([20,20,20],i);
+    assert.equal(marked(),false);
+    data.fill(0,4);
+    assert.equal(marked(),true);
+    ctx.drawImage=()=>{throw Error('unreadable')};
+    assert.equal(marked(),false);
+    image.src='https://example.invalid/icon';
+    assert.equal(marked(),false);
 });

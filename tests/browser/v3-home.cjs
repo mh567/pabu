@@ -124,12 +124,12 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.locator('dialog .walls').waitFor();
     const scene=home.locator('.screen');
     const savedWall=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('pabu.v3.wall')));
-    for(const [label,id] of [['乳白','milk'],['暖纸','paper'],['墨蓝','ink']]){
+    for(const [label,id] of [['山夜','night'],['湖光','lake'],['乳白','milk'],['暖纸','paper'],['墨蓝','ink']]){
         await dialog.getByText(label,{exact:true}).click();
         assert.equal(await scene.getAttribute('data-wall'),id);
         assert.equal(await savedWall(),null);
         await dialog.getByText('还原背景').click();
-        assert.equal(await scene.getAttribute('data-wall'),'night');
+        assert.equal(await scene.getAttribute('data-wall'),'sky');
     }
     await dialog.getByText('乳白',{exact:true}).click();
     await dialog.getByText('保存背景').click();

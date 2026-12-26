@@ -74,6 +74,7 @@ public/v3/home.js
 public/v3/lake.jpg
 public/v3/manifest.json
 public/v3/night.jpg
+public/v3/sky.webp
 public/v3/share.css
 public/v3/surfaces.css
 public/v3/ui.css

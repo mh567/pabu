@@ -249,7 +249,7 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         });
         assert.deepEqual(sheets, path.startsWith('/classic/') ? [] : ['/v3/share.css']);
     }
-    for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','lake.jpg','night.jpg']){
+    for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','lake.jpg','sky.webp','night.jpg']){
         const res = await site.request('/v3/'+file);
         assert.equal(res.status,200,file);
         assert.ok((await res.arrayBuffer()).byteLength>0);
