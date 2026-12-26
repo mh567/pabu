@@ -2677,6 +2677,12 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
 :root[data-tinted] .help-content .help-close { color:var(--text); background:var(--wall-field); }
 
 /* home touch */
+/* 经典背板的触控入口高 44px，上下各留 8px，避免压住搜索框。 */
+@media (min-width: 1024px) and (pointer: coarse) {
+    :root[data-theme-style="classic"] .app > .backboard {
+        padding-top: calc(var(--pabu-target, 44px) + 2 * var(--pabu-space-2, 8px));
+    }
+}
 .ui-dialog-field select { width: 100%; min-height: 44px; padding-inline: 10px; }
 .grid.is-editing .category-action:disabled { opacity: .45; cursor: default; }
 .grid.is-editing .bookmark:focus-within .bookmark-del { display: inline-flex; }
@@ -2688,16 +2694,34 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
     .local-engine-actions .btn { min-width: 44px; min-height: 44px; }
 }
 
-.paste-result .paste-revoke {
-    min-height: 44px;
-    margin: 6px 0 0 8px;
-    padding: 0 14px;
-    font: inherit;
-    color: var(--text);
-    background: var(--bg-hover);
-    border: 1px solid currentColor;
-    border-radius: 12px;
+.paste-result .paste-close { width: var(--pabu-target); height: var(--pabu-target); padding: 0; }
+.paste-result .paste-label { padding-inline: 36px; }
+.paste-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--pabu-space-2);
+    margin-top: var(--pabu-space-2);
+}
+.paste-result .paste-actions button {
+    scroll-margin-block: var(--pabu-space-2);
+    min-height: var(--pabu-target);
+    padding: 0 var(--pabu-space-3);
+    font: 600 var(--pabu-text-body)/1.4 var(--pabu-font-ui);
+    color: white;
+    background: #175d9d;
+    border: 1px solid transparent;
+    border-radius: var(--pabu-radius-control);
     cursor: pointer;
+}
+.paste-result .paste-actions .paste-revoke { color: #982c40; background: #fff1f3; border-color: #d18b99; }
+.paste-result .paste-actions button:hover { filter: brightness(.94); }
+.paste-result .paste-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (pointer: coarse), (max-width: 600px) {
+    .local-navigation-tools :is(.local-engine-item input,.local-select-button,.local-select-menu [role=option],#localAddEngineBtn) {
+        min-height: var(--pabu-target);
+    }
+    .local-engine-item input { font-size: var(--pabu-text-input); }
 }
 .paste-result .paste-revoke:disabled { opacity: .6; cursor: wait; }
 .paste-revoke-status { padding: 12px 16px 4px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }

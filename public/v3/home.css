@@ -107,3 +107,18 @@
 :root[data-tinted] #syncDialog .sync-devices { background:var(--wall-field); border-color:var(--pabu-glass-rim); }
 :root[data-tinted] #syncDialog .ui-dialog .sync-note { color:var(--pabu-glass-sub); }
 :root[data-wall-light] #syncDialog .ui-dialog .sync-link { color:#912138; }
+
+:root[data-edition=v3] .help-content {
+    background:var(--pabu-glass-panel); color:var(--pabu-glass-ink); border:1px solid var(--pabu-glass-rim);
+    border-radius:var(--pabu-radius-panel); overflow:auto; max-height:calc(100dvh - 24px);
+    --text:var(--pabu-glass-ink); --text-secondary:var(--pabu-glass-sub); --text-muted:var(--pabu-glass-sub); --accent:#bbddff;
+}
+:root[data-edition=v3] :is(.help-content,.ui-dialog) :is(.btn,.help-close,.sync-dialog-close,.ui-dialog-choice) { min-height:var(--pabu-target); min-width:var(--pabu-target); }
+:root[data-edition=v3] :is(.help-content,.ui-dialog) :focus-visible { outline:2px solid #c5e7ff; outline-offset:2px; }
+:root[data-edition=v3] .ui-dialog-actions { display:flex; flex-wrap:wrap; gap:var(--pabu-space-2); }
+:root[data-edition=v3] .ui-dialog :is(.btn,.help-close,input:not([type=checkbox],[type=radio]),select) { border-radius:var(--pabu-radius-control); min-height:var(--pabu-field); background:#102644; color:var(--pabu-glass-ink); border:1px solid var(--pabu-glass-rim); }
+:root[data-edition=v3] .ui-dialog .btn-primary { background:#bce1ff; color:#10284a; font-weight:650; }
+:root[data-edition=v3] .ui-dialog .btn-danger,#syncDialog .ui-dialog .btn-danger { color:#812138; background:#ffe1e6; }
+:root[data-edition=v3] .ui-dialog :is(.sync-error,.ui-dialog-error) { color:#ffced4; }
+:root[data-edition=v3] .ui-dialog button:disabled { opacity:.6; cursor:not-allowed; }
+@media(prefers-reduced-transparency:reduce){:root[data-edition=v3] :is(.help-content,.ui-dialog-overlay .ui-dialog){background:#132542;backdrop-filter:none}}

@@ -89,6 +89,23 @@ function suite(app, b, name) {
         await p.click('.paste-code');
         assert.ok(await p.evaluate((c) => window.copyForTest === c, code));
         await shot(p, 'result');
+        const controls = await p.locator('.paste-result').evaluate(panel => {
+            const measure = selector => {
+                const el = panel.querySelector(selector), rect = el.getBoundingClientRect(), style = getComputedStyle(el);
+                return [rect.width, rect.height, style.fontSize, style.borderRadius, style.scrollMarginBlockStart, style.scrollMarginBlockEnd];
+            };
+            return {
+                receive: measure('.paste-receive'), revoke: measure('.paste-revoke'), close: measure('.paste-close'),
+                gap: getComputedStyle(panel.querySelector('.paste-actions')).gap
+            };
+        });
+        log('result controls', { name, ...controls });
+        for (const action of [controls.receive, controls.revoke]) {
+            assert.ok(action[0] >= 44 && action[1] === 44);
+            assert.deepEqual(action.slice(2), ['14px', '12px', '8px', '8px']);
+        }
+        assert.equal(controls.gap, '8px');
+        assert.ok(controls.close[0] >= 44 && controls.close[1] >= 44);
         return { code, link };
     }
     async function pickup(p, value, stand) {
@@ -313,12 +330,22 @@ function suite(app, b, name) {
                 return p.evaluateHandle((start) => {
                     const samples = [];
                     let last;
+                    // 仅保留数量，不记录地址、描述正文、取件码或确认码。
+                    function loopCount(description) {
+                        return description?.sdp.split('\r\n').filter(line =>
+                            line.startsWith('a=candidate:') && line.split(' ')[4] === '::1'
+                        ).length ?? null;
+                    }
                     function capture() {
                         const rtc = window.RtcTransfer;
                         const pc = rtc?.pc;
                         const send = document.querySelector('[data-action=send]');
                         const state = {
                             pairSeq: rtc?.pairSeq ?? null,
+                            signaling: pc?.signalingState ?? null,
+                            localLoop: loopCount(pc?.localDescription),
+                            remoteLoop: loopCount(pc?.remoteDescription),
+                            pending: rtc?.pendingCandidates?.length ?? null,
                             ice: pc?.iceConnectionState ?? null,
                             gathering: pc?.iceGatheringState ?? null,
                             connection: pc?.connectionState ?? null,
@@ -371,6 +398,20 @@ function suite(app, b, name) {
 
             await rejectJoin(a, code, 410);
             assert.equal(posts.length, 0);
+        } catch (error) {
+            // 首次核码前超时，两个页面仍在等待用户决定。仅取消本例未发送的房间。
+            const canCancel = await s.evaluate(expected => {
+                const rtc = window.RtcTransfer;
+                return rtc?.mode === 'send' && rtc.active && rtc.code === expected &&
+                    !rtc.started && !rtc.sentBytes && !rtc.pc && !rtc.fallbackActive &&
+                    document.querySelector('.rtc-body')?.textContent.includes('直连超时');
+            }, code).catch(() => false);
+            if (canCancel && !posts.length) {
+                await s.locator('.rtc-body [data-action=cancel]').click().catch(() =>
+                    log('cancel failed', { name })
+                );
+            }
+            throw error;
         } finally {
             // 失败时同样保存双方状态，采集不改变原等待时限和回收条件。
             await Promise.all(

@@ -593,6 +593,40 @@ test('账户改密入口校验三项，主动取消和服务端拒绝保留草�
     assert.equal(app.siteConfig,draft);
 });
 
+test('退出触发限流后复核登录状态，保留草稿并提示稍后重试',async()=>{
+    const {app,API}=adminFixture();
+    const draft=app.siteConfig;
+    let message;
+    app.showUiDialog=async()=>true;
+    app.showToast=text=>{message=text;};
+    API.post=async()=>{throw Object.assign(new Error(),{status:429});};
+    API.get=async()=>({authenticated:true});
+    await app.logoutAdmin();
+    assert.match(message,/过于频繁.*登录.*稍后重试/);
+    assert.equal(app.siteConfig,draft);
+    assert.equal(app.authenticated,true);
+    assert.equal(app.loggingOut,false);
+});
+
+test('退出全部遇到限流且本机仍登录时，保留其他设备的撤销范围',async()=>{
+    const {app,API}=adminFixture();
+    app.adminPreferences={saved:{canLogoutAll:true}};
+    const messages=[];
+    app.showUiDialog=async()=>true;
+    app.showToast=text=>messages.push(text);
+    API.post=async path=>{
+        assert.equal(path,'/api/admin/sessions/revoke-all');
+        throw Object.assign(new Error(),{status:429});
+    };
+    API.get=async()=>({authenticated:true});
+    await app.logoutAdmin(true);
+    assert.match(messages.at(-1),/过于频繁.*本机仍.*登录.*其他设备.*撤销.*未确认.*稍后重试/);
+    assert.equal(messages.length,1);
+    assert.equal(app.logoutAllPending,false);
+    assert.equal(app.authenticated,true);
+    assert.equal(app.loggingOut,false);
+});
+
 test('退出互斥，回执丢失核对会话后清空后台 DOM',async()=>{
     const {app,API,nodes,ctx}=adminFixture();
     app.showUiDialog=async()=>true;
@@ -776,7 +810,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=302'));
+        assert.ok(assets.includes('core/app.js?v=328'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);

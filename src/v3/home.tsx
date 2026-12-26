@@ -96,6 +96,46 @@ function Logo({app, site}) {
     return <span ref={host} className="logo bookmark"/>
 }
 
+function revealEditControl(box,button){
+    const viewport=box.getBoundingClientRect()
+    const group=button.closest('.editTab')?.getBoundingClientRect()
+    const rect=group && group.width<=box.clientWidth-8 ? group : button.getBoundingClientRect()
+    if(rect.left<viewport.left+4)box.scrollLeft+=rect.left-viewport.left-4
+    else if(rect.right>viewport.right-4)box.scrollLeft+=rect.right-viewport.right+4
+}
+
+function EditRailTools({children}){
+    const bar=useRef(null)
+    const [edges,setEdges]=useState(0)
+    useLayoutEffect(()=>{
+        const box=bar.current.previousElementSibling
+        const check=()=>setEdges((box.scrollLeft>1?1:0)|(box.scrollWidth-box.clientWidth-box.scrollLeft>1?2:0))
+        const observer=new ResizeObserver(check)
+        observer.observe(box)
+        observer.observe(box.firstElementChild)
+        box.addEventListener('scroll',check)
+        check()
+        return ()=>{observer.disconnect();box.removeEventListener('scroll',check)}
+    },[])
+    function scroll(dir){
+        const box=bar.current.previousElementSibling
+        const view=box.getBoundingClientRect()
+        const items=Array.from(box.querySelectorAll('button'))
+        const next=dir>0 ? items.find(b=>b.getBoundingClientRect().right>view.right+1)
+            : items.reverse().find(b=>b.getBoundingClientRect().left<view.left-1)
+        if(next)revealEditControl(box,next)
+        else box.scrollLeft=dir>0?box.scrollWidth:0
+    }
+    return <div className="editRailTools" ref={bar}>
+        {!!edges&&<>
+            <button aria-label="向左滚动分类" disabled={!(edges&1)} onClick={()=>scroll(-1)}><Icon id="left"/></button>
+            <small>左右滑动分类</small>
+            <button aria-label="向右滚动分类" disabled={!(edges&2)} onClick={()=>scroll(1)}><Icon id="right"/></button>
+        </>}
+        {children}
+    </div>
+}
+
 function Brand() {
     return <div className="brand"><svg viewBox="0 0 24 26" fill="none" aria-hidden="true">
         <path d="M2 23V10C2 -1 21 -1 21 10C21 20 7 21 7 13C7 9 10 8 13 8" stroke="currentColor" strokeWidth="3.85" strokeLinecap="round"/>
@@ -254,6 +294,12 @@ function Home({app,root,revision,onReady}) {
             })
         }
     },[root,custom,editing,directory,data,group,fold,match,prefs.clock])
+    const [compactHint,setCompactHint]=useState(()=>innerWidth<=400)
+    useEffect(()=>{
+        const update=()=>setCompactHint(innerWidth<=400)
+        window.addEventListener('resize',update)
+        return ()=>window.removeEventListener('resize',update)
+    },[])
     async function withEditDraft(apply){
         const panelRequest=editRequest.current
         const sequence=++panelRequest.sequence
@@ -655,9 +701,9 @@ function Home({app,root,revision,onReady}) {
  function place(){
  const r=trigger.getBoundingClientRect(), gap=8
  const above=r.top-gap-10,below=innerHeight-r.bottom-gap-10
- const up=below<Math.min(346,data.engines.length*40+100)&&above>below
+ const up=below<Math.min(346,data.engines.length*44+88)&&above>below
  d.style.maxHeight=Math.max(80,Math.min(346,up?above:below))+'px'
- d.style.width=r.width+'px'
+ d.style.width=Math.max(r.width,120)+'px'
  d.style.transformOrigin=up?'bottom left':'top left'
  d.style.left=Math.max(10,Math.min(r.left,innerWidth-d.offsetWidth-10))+'px'
  d.style.top=(up?r.top-gap-d.offsetHeight:r.bottom+gap)+'px'
@@ -718,7 +764,9 @@ function Home({app,root,revision,onReady}) {
                 else if(e.key==='Delete')open('删除分类')
             }
         }
-        const remove=<button className="removeCat" aria-label={'删除分类 '+c.name} onClick={()=>open('删除分类')}>×</button>
+        const remove=<>
+            <button className="renameCat" aria-label={'重命名分类 '+c.name} onClick={()=>open('编辑分类')}><Icon id="edit"/></button>
+            <button className="removeCat" aria-label={'删除分类 '+c.name} onClick={()=>open('删除分类')}>×</button></>
         return {props,remove,rename:()=>open('编辑分类')}
     }
     function addBookmark(id){
@@ -733,7 +781,7 @@ function Home({app,root,revision,onReady}) {
             {...sortable('bookmark',s.id)} onKeyDown={e=>orderKey(e,directory?grouped.get(s.category):list,s.id,'bookmark')}
             onClick={()=>{if(editable()){select(s.id);show('修改书签')}}}>
             {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span><small>{s.group}</small>
-            <span className="pencil"><Icon id="edit"/></span>
+            <span className="pencil"><Icon id="edit"/></span><span className="dragHandle" aria-hidden="true"/>
         </button>
         return <a key={s.id} className="site" href={s.url} target="_blank" rel="noopener noreferrer" title={s.name+' · '+s.url}>
             {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span>
@@ -783,7 +831,7 @@ function Home({app,root,revision,onReady}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch showDroplets={false} key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder="搜索书签或网页" backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch showDroplets={false} key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder={compactHint?'搜索':'搜索书签或网页'} backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -793,7 +841,9 @@ function Home({app,root,revision,onReady}) {
                 <Icon id="search"/>{prefs.clock&&<Clock compact/>}
             </button>
         </div>}
-        <div className="category" onKeyDownCapture={()=>{keyPosition.current=railSnapshot()}}
+        <div className="category" onFocusCapture={e=>{
+                if(editing && e.target.matches('button:focus-visible'))revealEditControl(e.currentTarget,e.target)
+            }} onKeyDownCapture={()=>{keyPosition.current=railSnapshot()}}
             onKeyDown={()=>{keyPosition.current=null}} onBlurCapture={e=>{
                 if(!e.currentTarget.contains(e.relatedTarget))keyPosition.current=null
             }}>
@@ -806,18 +856,19 @@ function Home({app,root,revision,onReady}) {
                 const next=tabs[(index+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length]
                 next.focus({preventScroll:true})
                 next.click()
+                revealEditControl(e.currentTarget.parentElement,next)
             }}>
                 <button role="radio" aria-checked={active===null} onClick={()=>switchGroup(null)}>全部</button>
                 {config.categories.map(c=>{
                     const {props,remove}=categoryActions(c)
                     return <div className="editTab" key={c.id}>
-                        <button role="radio" aria-checked={active===c.id} {...props} onClick={()=>switchGroup(c.id)}><span>{c.name}</span></button>
+                        <button role="radio" aria-checked={active===c.id} {...props} onClick={()=>switchGroup(c.id)}><span>{c.name}</span><span className="dragHandle" aria-hidden="true"/></button>
                         {remove}
                     </div>
                 })}
             </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} foregroundLabels highlightClassName="categoryPill"/>}
-        </div>{editing&&addCategory}</div>}
+        </div>{editing&&<EditRailTools>{addCategory}</EditRailTools>}</div>}
         {directory?<div className="directory">{categories.map(c=>{
             const links=grouped.get(c.id)??[]
             if(match&&!links.length)return null
@@ -830,7 +881,7 @@ function Home({app,root,revision,onReady}) {
                             if(!editing)collapse(open?[...fold,c.id]:fold.filter(id=>id!==c.id))
                             else if(!e.detail)actions.rename()
                         }}>
-                        {c.name}　<small>{links.length}</small>{!editing&&<span>{open?'−':'＋'}</span>}
+                        {editing&&<span className="dragHandle" aria-hidden="true"/>}{c.name}　<small>{links.length}</small>{!editing&&<span>{open?'−':'＋'}</span>}
                     </button>{actions?.remove}
                 </div>
                 {open&&<section>{links.map(tile)}{editing&&addBookmark(c.id)}</section>}
@@ -838,13 +889,14 @@ function Home({app,root,revision,onReady}) {
         })}{editing&&addCategory}</div>:<section className={active?'subset':''} aria-label="我的书签">
             {list.map(tile)}{editing&&config.categories.length>0&&addBookmark(active??config.categories[0].id)}
         </section>}
-        {!list.length&&!editing&&<p className="empty">{match?'没有匹配的书签':'暂无书签，编辑时可以添加'}</p>}
+        {!list.length&&!editing&&<p className="empty">{match?'没有匹配的书签':app.canEditHome()?'暂无书签，编辑时可以添加':'暂无书签'}</p>}
     </main>
     {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
     <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onKeyDown={e=>{
             // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
             if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
             e.stopPropagation()
+            if(e.target.closest('select') && (!CSS.supports('selector(select:open)') || e.target.closest('select').matches(':open')))return
             if(e.repeat)e.preventDefault()
             else cancelPanel(e)
         }} onClickCapture={e=>{
@@ -897,7 +949,7 @@ function Home({app,root,revision,onReady}) {
                     select(null)
                     show('')
                 }}>确认移除</button>
-                <button type="button" data-removal onClick={()=>confirmRemoval(false)}>取消</button>
+                <button type="button" className="plain" data-removal onClick={()=>confirmRemoval(false)}>取消</button>
             </div>:<button className="danger" type="button" data-removal onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
         </form>}
         {panel==='多端同步'&&<div className="stack">
@@ -911,7 +963,7 @@ function Home({app,root,revision,onReady}) {
             <p>请设置新口令并重复输入。检查通过后，按站点要求填写邀请码，再确认上传本机导航。</p>
             <small>口令遗失无法找回。如果口令已被使用，返回并换一条新口令。</small>
             <button className="primary" onClick={connect}>设置并检查口令</button>
-            <button onClick={()=>show('多端同步')}>返回</button>
+            <button className="plain" onClick={()=>show('多端同步')}>返回</button>
         </div>}
         {panel==='保存与恢复'&&editing&&<div className="stack">
             <button className="plain" onClick={()=>app.exportLocalNavigation()}>导出当前草稿</button>
@@ -920,14 +972,14 @@ function Home({app,root,revision,onReady}) {
             {!byId('localAdoptBtn').hidden&&<button className="danger" onClick={()=>{dismiss();byId('localAdoptBtn').click()}}>采用其他标签页版本</button>}
             <button className="plain" onClick={()=>show('导航备份')}>导航备份与恢复</button>
             <button className="primary" onClick={save}>重试保存</button>
-            <button onClick={dismiss}>返回编辑</button>
+            <button className="plain" onClick={dismiss}>返回编辑</button>
         </div>}
         {panel==='管理引擎'&&!editing&&<div className="stack">
             <div className="rows engineSummary">{config.searchEngines.map(e=><p key={e.id}>
                 <b>{e.name}</b>{e.id===config.searchEngine?' · 默认':''}<small>{e.url}</small>
             </p>)}</div>
             <button className="primary" onClick={()=>edit('localEnginesDetails')}>编辑搜索引擎</button>
-            <button onClick={()=>show('偏好设置')}>返回设置</button>
+            <button className="plain" onClick={()=>show('偏好设置')}>返回设置</button>
         </div>}
         {panel==='管理引擎'&&editing&&<div className="stack">
             <div className="rows">{config.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
@@ -935,17 +987,18 @@ function Home({app,root,revision,onReady}) {
                 <button disabled={!i} aria-label={'上移 '+e.name} onClick={()=>moveEngine(i,-1)}>↑</button>
                 <button disabled={i===config.searchEngines.length-1} aria-label={'下移 '+e.name} onClick={()=>moveEngine(i,1)}>↓</button>
             </div>)}</div>
-            <button data-return-key="add-engine" disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
-            <div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
+            <button className="plain" data-return-key="add-engine" disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
+            <div className="actions"><button className="plain" onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
         </div>}
         {editing&&['添加引擎','编辑引擎'].includes(panel)&&<form className="stack" onSubmit={changeEngine}>
             <label>引擎名称<input name="name" required maxLength={200} defaultValue={selected?.name||''}/></label>
             <label>搜索地址<input name="url" required defaultValue={selected?selected.url+'{q}':''} placeholder="https://duckduckgo.com/?q={q}"/></label>
             <small>使用 HTTP 或 HTTPS 地址，末尾可用 {'{q}'} 标记关键词。</small>
+            {engineId===config.searchEngine&&<small>请先将其他引擎设为默认，再删除此引擎。</small>}
             <label className="tick">设为默认引擎<input name="defaultOn" type="checkbox" role="switch" defaultChecked={engineId===config.searchEngine} disabled={engineId===config.searchEngine}/></label>
             {issue&&<p role="alert">{issue}</p>}
             <button type="submit" className="primary">应用到草稿</button>
-            <div className="actions"><button type="button" onClick={()=>leaveForm('管理引擎')}>返回</button>
+            <div className="actions"><button type="button" className="plain" onClick={()=>leaveForm('管理引擎')}>返回</button>
                 {selected&&<button type="button" className="danger" data-return-key="delete-engine" disabled={engineId===config.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
         </form>}
         {panel==='删除引擎'&&editing&&selected&&<div className="stack">
@@ -953,7 +1006,7 @@ function Home({app,root,revision,onReady}) {
             <button className="danger" onClick={()=>{
                 if(engineId!==config.searchEngine)config.searchEngines=config.searchEngines.filter(e=>e!==selected)
                 show('管理引擎')
-            }}>确认删除</button><button onClick={()=>show('编辑引擎')}>取消</button>
+            }}>确认删除</button><button className="plain" onClick={()=>show('编辑引擎')}>取消</button>
         </div>}
         {panel==='导航备份'&&<div className="stack">
             <small>文件上限 1 MiB。导入前可预览，确认覆盖后保留本机恢复点。</small>
@@ -962,23 +1015,25 @@ function Home({app,root,revision,onReady}) {
                 e.target.value=''
                 if(source&&app.canEditHome()){dismiss();app.importLocalNavigation(source)}
             }}/>
-            <button className="choose" onClick={()=>chooseFile('.json,.html,.htm')}>＋ 选择 JSON、恢复包或 HTML 文件</button>
+            <button className="choose plain" onClick={()=>chooseFile('.json,.html,.htm')}>＋ 选择 JSON、恢复包或 HTML 文件</button>
             <div className="rows">{[
                 ['导出 JSON','分类、链接、搜索引擎和主题偏好','localExportBtn'],
                 ['导出 HTML','用于迁移到浏览器，仅保留分类与链接','localHtmlBtn'],
                 ['恢复 JSON','校验配置格式后预览覆盖范围','.json'],
-                ['恢复站点默认导航','以当前站点默认配置替换本机导航','localResetBtn'],
                 ['合并 HTML','去重、跳过无效链接并追加','.html,.htm'],
+                ['恢复站点默认导航','以当前站点默认配置替换本机导航','localResetBtn'],
                 ...(app.localPrevious?[['撤销上一操作','预览最近一次保存前的导航','localUndoBtn']]:[]),
                 ...(app.localCheckpoint?[['导出恢复点',app.checkpointLabel(app.localCheckpoint),'localCheckpointExport'],
                     ['恢复此版本','预览恢复点中的导航','localCheckpointRestore']]:[])
-            ].map(([label,sub,id])=><button key={id} onClick={()=>{
+            ].map(([label,sub,id])=><div className="backupItem" key={id}>
+                {id==='localExportBtn'&&<h3>导出</h3>}{id==='.json'&&<h3>导入</h3>}{id==='localResetBtn'&&<h3>恢复与撤销</h3>}
+                <button onClick={()=>{
                 if(!app.canEditHome())return
                 if(id.startsWith('.'))return chooseFile(id)
                 dismiss()
                 byId(id).click()
-            }}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>
-            <button onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
+            }}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button></div>)}</div>
+            <button className="plain" onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
         </div>}
         {panel==='删除分类'&&editing&&category&&<div className="stack">
             <p>删除「{category.name}」及其中的 {category.bookmarks.length} 个书签？保存后将从所有视图移除，已连接的设备也会同步此修改。</p>
@@ -996,7 +1051,7 @@ function Home({app,root,revision,onReady}) {
                 {issue&&<p role="alert">{issue}</p>}
                 <button type="submit" className="primary">应用到草稿</button>
             </form>
-            <button onClick={()=>leaveForm()}>取消</button>
+            <button className="plain" onClick={()=>leaveForm()}>取消</button>
         </div>}
         {panel==='切换引擎'&&<>
  <div className="engineList" onKeyDown={e=>{
@@ -1016,7 +1071,7 @@ function Home({app,root,revision,onReady}) {
             <label className="tick">分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
             {app.canEditHome()&&<label className="tick">显示网站图标<input type="checkbox" role="switch" checked={config.showBookmarkIcons}
                 disabled={iconBusy||!!pendingSave||app.localSettingsSaving} onChange={e=>toggleIcons(e.target.checked)}/></label>}
-            {app.canEditHome()&&config.showBookmarkIcons&&<button disabled={iconBusy||!!pendingSave} onClick={async()=>{
+            {app.canEditHome()&&config.showBookmarkIcons&&<button className="plain" disabled={iconBusy||!!pendingSave} onClick={async()=>{
                 try{
                     await app.ensureBookmarkIcons()
                     await app.clearBookmarkIconCache()
@@ -1045,8 +1100,8 @@ function Home({app,root,revision,onReady}) {
                 {wallError&&<p role="alert">{wallError}</p>}
             </div>
             <label className="tick">显示时钟与日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
-            {editing?<div className="actions"><button onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
-                <div className="actions"><button onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
+            {editing?<div className="actions"><button className="plain" onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
+                <div className="actions"><button className="plain" onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
         </div>}
         </article>
     </dialog>

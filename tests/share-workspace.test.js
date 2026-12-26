@@ -58,6 +58,9 @@ test('B07 跨页签结果保留，继续取件和关闭均确认，保留返回�
     app.confirmAction=async message=>{asked++;assert.match(message,/不可再领/);return false;};
     await app.openShareWorkspace('file');
     await app.clearShareReceipt(true);
+    assert.equal(panels[1].hidden,false);
+    assert.equal(panels[0].hidden,true);
+    await app.openShareWorkspace('receive');
     assert.equal(panels[0].hidden,false);
     await app.clearShareReceipt(false);
     assert.equal(asked,2);
@@ -386,9 +389,10 @@ test('PAB30 中转结果使用文件链接生成二维码，接收入口预填�
     const window={},nodes={},copies=[];
     let qr,receive;
     const find=k=>nodes[k]??={focus(){},closest(){},value:''};
-    const result={querySelector:find,append:node=>receive=node};
+    const actions={append:node=>receive=node};
+    const result={querySelector:find,append:node=>assert.equal(node,actions)};
     const document={readyState:'loading',addEventListener(){},querySelector:()=>null,
-        createElement:k=>k==='template'?{content:{firstChild:result}}:{}};
+        createElement:k=>k==='template'?{content:{firstChild:result}}:k==='div'?actions:{}};
     vm.runInNewContext(read('app.js').replace('    let app;', '    window.App=App; let app;'),
         {window,document,ShareCode,URL,location:{origin},navigator:{clipboard:{writeText:v=>copies.push(v)}},
             qrcode:()=>({addData:v=>qr=v,make(){},createDataURL:()=>'data:image/gif;base64,AA=='})});
@@ -403,6 +407,8 @@ test('PAB30 中转结果使用文件链接生成二维码，接收入口预填�
     assert.deepEqual(copies,['lake-317']);
     assert.equal(qr,origin+'/f/lake-317');
     assert.match(find('.paste-qr img').src,/^data:image/);
+    assert.equal(actions.className,'paste-actions');
+    assert.equal(receive.className,'paste-receive');
     await receive.onclick();
     assert.equal(find('form input').value,'lake-317');
     assert.equal(output.firstChild,null);
@@ -1026,11 +1032,14 @@ test('文件 PIN 错误解除 inert 后交还焦点，再次验证可进入下�
     });
     await tick();
     const input=p.get('#pinInput');
+    let selected=0;
+    input.select=()=>selected++;
     input.focus=()=>{if(!p.get('#pinForm').inert)p.window.focused=input;};
     p.window.focused=null;
     await p.submit();
     assert.equal(p.get('#pinError').hidden,false);
     assert.equal(p.window.focused,input);
+    assert.equal(selected,1);
     await p.submit();
     assert.equal(p.get('#pinError').hidden,true);
     assert.equal(p.window.focused,p.get('#downloadBtn'));
@@ -1060,4 +1069,23 @@ test('取件忙碌时重复关闭只确认一次，取消后原副本与焦点�
     assert.equal(asks,2);
     assert.equal(restored,2);
     assert.equal(node('[data-output]').firstChild,frame);
+});
+
+test('收发原生选择器先收起选项，重复和输入法 Escape 不退出',()=>{
+    for (const supported of [true,false]) {
+        const {app}=standaloneShare({CSS:{supports:()=>supported}});
+        let open=true,closed=0;
+        app.clearShareReceipt=()=>closed++;
+        const select={matches:()=>open};
+        const key={key:'Escape',target:{closest:()=>select},preventDefault(){},stopPropagation(){}};
+        app.workspace.onkeydown(key);
+        open=false;
+        app.workspace.onkeydown({...key,repeat:true});
+        app.workspace.onkeydown({...key,isComposing:true});
+        assert.equal(closed,0);
+        app.workspace.onkeydown(key);
+        assert.equal(closed,Number(supported));
+        app.workspace.onkeydown({...key,target:{}});
+        assert.equal(closed,Number(supported)+1);
+    }
 });

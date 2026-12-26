@@ -387,6 +387,13 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     await settings(page, { data: true }); await page.locator('#localResetBtn').click(); await submit(page); await saved(page);
     assert.equal(await page.locator('#grid h2').first().textContent(), 'New site navigation');
     await settings(page, { engines: true });
+    const fields = await page.locator('.local-engine-item input, #localCurrentEngineButton, #localAddEngineBtn').evaluateAll(nodes =>
+        nodes.map(el => [el.id || el.dataset.field, el.getBoundingClientRect().height]));
+    console.log('经典引擎管理', fields);
+    assert.ok(fields.length >= 4);
+    if (await page.evaluate(() => matchMedia('(pointer:coarse), (max-width:600px)').matches)) {
+        assert.ok(fields.every(([,height]) => height >= 44));
+    }
     await page.screenshot({ path: path.join(evidence, 'settings.png'), fullPage: true });
 });
 
@@ -508,8 +515,16 @@ test('browser: settings drawer keeps drafts, themed selects support keyboard and
     await button.click();
     await page.waitForFunction(() => !document.querySelector('#localCurrentEngineMenu').matches(':popover-open'));
     await button.click();
+    const menu = page.locator('#localCurrentEngineMenu');
+    await menu.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.querySelector('#localCurrentEngineButton').getAttribute('aria-expanded') === 'true');
+    assert.equal(await button.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
+    // 原生 popover 收起后异步派发 toggle，等无障碍状态同步后再核对焦点。
+    await menu.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('#localCurrentEngineButton').getAttribute('aria-expanded') === 'false');
     assert.equal(await button.getAttribute('aria-expanded'), 'false');
+    assert.ok(await button.evaluate(el => document.activeElement === el));
     assert.equal(await page.locator('.ui-dialog').count(), 0);
     assert.equal(await page.locator('#localNavigationTools').isVisible(), true);
     await button.click();

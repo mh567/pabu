@@ -10,7 +10,8 @@ const {chromium}=require('../helpers/browser-host.cjs');
 
 for(const [cache,base] of [
     [272,'8e87a179f9ee6adb3591a8a670e968d605e31415'],
-    [284,'d7c664695fc8763572c65d172a74e2204e111775']
+    [284,'d7c664695fc8763572c65d172a74e2204e111775'],
+    [302,'88a3507c6180ea974ade93f13a87b8429ebc8c5b']
 ])test('从真实 '+cache+' 壳升级后，首次离线打开旧版首页沿用本机颜色',async t=>{
     const browser=await chromium.launch();
     t.after(()=>browser.close());
@@ -37,8 +38,12 @@ for(const [cache,base] of [
     }
     await verify('/',old);
     await home.locator('.screen').waitFor();
-    await page.waitForFunction(async key=>navigator.serviceWorker.controller&&
-        !!await caches.match('/v3/home.js',{cacheName:key}),'pabu-v'+cache);
+    // 旧工作线程首次 claim 可能与预热并行，先确认它已激活并稳定控制当前页。
+    await page.waitForFunction(async key=>{
+        const reg=await navigator.serviceWorker.getRegistration();
+        return reg?.active?.state==='activated' && navigator.serviceWorker.controller===reg.active &&
+            !reg.installing && !reg.waiting && !!await caches.match('/v3/home.js',{cacheName:key});
+    },'pabu-v'+cache);
     await ctx.checkIdle();
     fs.renameSync(source,source+'-baseline');
     fs.renameSync(candidate,source);
@@ -53,8 +58,14 @@ for(const [cache,base] of [
             registration.update().catch(reject);
         });
     });
+    await page.waitForFunction(async key=>{
+        const reg=await navigator.serviceWorker.getRegistration();
+        if(reg?.active?.state!=='activated'||navigator.serviceWorker.controller!==reg.active)return false;
+        const manifest=await caches.match('/.pabu-shell-integrity',{cacheName:key});
+        return manifest && (await manifest.json()).cache===key;
+    },version);
     // The old document stays mounted while the new worker takes over.
-    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),'0.10.8');
+    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),cache===302?'0.10.9':'0.10.8');
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').waitFor();
     await page.keyboard.press('Escape');
@@ -66,6 +77,8 @@ for(const [cache,base] of [
     await ctx.checkIdle();
     assert.ok(await verify('/',next));
     await home.locator('[aria-label="偏好设置"]').click();
+    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),
+        JSON.parse(fs.readFileSync('version.json','utf8')).version);
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
     await home.locator('dialog input[type=file]').setInputFiles('public/v3/sky.webp');
     await home.locator('[data-wall=custom]').waitFor();

@@ -43,8 +43,17 @@
 .v3-share .share-desk > nav [aria-pressed=true] { background:#dceeff35; }
 .v3-share [data-panel=text], .v3-share label { display:grid; gap:var(--pabu-space-3); min-width:0; }
 .v3-share label { gap:6px; font-weight:500; }
-.v3-share .protection { display:grid; grid-template-columns:1fr 1fr; gap:var(--pabu-space-5); align-items:end; }
-.v3-share .protection label:last-child { display:flex; align-items:center; justify-content:space-between; min-height:var(--pabu-field); }
+.v3-share .protection {
+    display:grid; gap:var(--pabu-space-2); border:1px solid var(--pabu-glass-rim);
+    padding:var(--pabu-space-3); border-radius:var(--pabu-radius-control); background:#06193338;
+}
+.v3-share .protection label {
+    display:flex; align-items:center; justify-content:space-between; min-height:var(--pabu-target);
+}
+.v3-share .protection label:last-child {
+    border-top:1px solid var(--pabu-glass-rim); padding-top:var(--pabu-space-2); cursor:pointer;
+}
+.v3-share .share-desk .protection label select { width:min(65%,12em); min-height:var(--pabu-target); cursor:pointer; }
 .v3-share .share-desk label :is(textarea,select,input) {
     width:100%; min-width:0; min-height:var(--pabu-field); margin:0; padding:10px 12px;
     border-radius:var(--pabu-radius-control); border:1px solid var(--pabu-glass-rim); background:#0a193551; color:var(--pabu-glass-ink); font:inherit;
@@ -71,5 +80,64 @@
     .share-shell.v3-share.standalone > header button,
     .v3-share .share-desk > nav button { min-height:var(--pabu-target); }
     .v3-share .share-desk :is(textarea,select,input:not([type=checkbox])) { font-size:var(--pabu-text-input); }
-    .v3-share .share-desk .protection { gap:10px; grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+}
+
+@supports (appearance:base-select) {
+    .v3-share select,.v3-share select::picker(select) { appearance:base-select; }
+    .v3-share select { display:flex; align-items:center; justify-content:space-between; }
+    .v3-share select::picker(select) {
+        width:min(max(anchor-size(width),120px),calc(100vw - 24px)); margin-block:var(--pabu-space-1); padding:var(--pabu-space-1); background:var(--pabu-glass-panel);
+        color:var(--pabu-glass-ink); border:1px solid var(--pabu-glass-rim); border-radius:var(--pabu-radius-control);
+        max-height:50dvh; overflow:auto; backdrop-filter:blur(24px);
+    }
+    .v3-share select option { display:flex; align-items:center; justify-content:space-between; min-height:var(--pabu-target); padding-inline:var(--pabu-space-3); border-radius:8px; }
+    .v3-share select option::checkmark { order:1; }
+    .v3-share select option:is(:checked,:hover,:focus-visible) { background:#ffffff24; }
+    .v3-share select option:focus-visible { outline:2px solid #addaff; outline-offset:-2px; }
+}
+
+.v3-share .share-desk nav [aria-pressed=true] { box-shadow:inset 0 -3px #b7dcff; font-weight:650; }
+.v3-share .share-desk label textarea { margin-bottom:0; }
+.v3-share .share-desk :is(button,input,select,textarea) { box-sizing:border-box; }
+.v3-share .share-desk :is(button,.paste-code) { min-height:var(--pabu-target); min-width:var(--pabu-target); }
+.v3-share .share-desk :is(input,select,textarea):focus-visible { outline:2px solid #b8e3ff; outline-offset:2px; }
+.v3-share .share-desk .paste-result { color:var(--pabu-glass-ink); background:#132542; border-radius:var(--pabu-radius-panel); }
+.v3-share .paste-result :is(.paste-label,.paste-expiry,.paste-url,.paste-file-info,.paste-secret-note,.paste-pin-info) { color:var(--pabu-glass-sub); overflow-wrap:anywhere; }
+.v3-share .paste-result .paste-code { color:#cae7ff; user-select:text; }
+.v3-share .share-desk :is(button[disabled],[aria-busy=true]) { opacity:.65; cursor:wait; }
+.v3-share .share-desk button:enabled:active { filter:brightness(.85); }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) {
+    box-sizing:border-box; max-height:calc(100dvh - 24px); overflow:auto; overflow-wrap:anywhere;
+    background:var(--pabu-glass-panel); color:var(--pabu-glass-ink); border:1px solid var(--pabu-glass-rim);
+    border-radius:var(--pabu-radius-panel); padding:var(--pabu-space-5); color-scheme:dark;
+    --text:var(--pabu-glass-ink); --text-secondary:var(--pabu-glass-sub); --text-muted:var(--pabu-glass-sub); --accent:#b9e0ff;
+}
+body:has(.v3-share) :is(.rtc-actions,.ui-dialog-actions) { display:flex; flex-wrap:wrap; gap:var(--pabu-space-2); }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.btn,.ui-dialog-choice,input:not([type=checkbox],[type=radio])) { min-height:var(--pabu-target); }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn { color:white; background:#ffffff18; border:1px solid var(--pabu-glass-rim); border-radius:var(--pabu-radius-control); }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary { color:#10284a; background:#bce1ff; font-weight:650; }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-danger { color:#812138; background:#ffe1e6; }
+body:has(.v3-share) :is(.rtc-hint,.rtc-stats,.rtc-file,.ui-dialog-hint) { color:var(--pabu-glass-sub); }
+body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error) { color:#ffced4; }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px solid #b8e3ff; outline-offset:2px; }
+@media (max-width:360px) { .v3-share .share-desk form { flex-wrap:wrap; } .v3-share .share-desk form input { min-width:8em; } }
+@media (prefers-reduced-transparency:reduce) { body:has(.v3-share) :is(.rtc-dialog,.ui-dialog,.share-desk) { background:#132542; backdrop-filter:none; } }
+@media (forced-colors:active) { .v3-share .share-desk label [data-protect]{appearance:auto} .v3-share [data-protect]::before{display:none} }
+
+.v3-share .share-desk .paste-revoke { color:#812138; background:#ffe1e6; border-color:#ffc3cb; }
+.v3-share .share-desk .paste-revoke-status { margin-top:var(--pabu-space-2); color:var(--pabu-glass-sub); overflow-wrap:anywhere; }
+.v3-share .share-desk .paste-url { user-select:text; }
+.v3-share .share-desk button:disabled:not([aria-busy=true]) { cursor:not-allowed; }
+@media (prefers-reduced-motion:reduce) { body:has(.v3-share) :is(.btn,button,.rtc-progress span) { transition:none; animation:none; } }
+
+.v3-share .share-desk :is(input,textarea)::placeholder { color:#b8c7db; opacity:1; }
+.v3-share .share-desk [data-pin] { scroll-margin-bottom:calc(64px + env(safe-area-inset-bottom)); }
+@media (max-height:640px) {
+    .share-shell.v3-share { padding-block:max(var(--pabu-space-3),env(safe-area-inset-top)) max(var(--pabu-space-3),env(safe-area-inset-bottom)); }
+    .v3-share:not(.standalone) .share-desk { max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+    .v3-share .share-desk > nav { margin-block:var(--pabu-space-1) var(--pabu-space-2); }
+    .v3-share [data-panel=text], .v3-share .protection { gap:var(--pabu-space-1); }
+    .v3-share .protection { padding-block:var(--pabu-space-1); }
+    .v3-share .protection label:last-child { padding-top:0; }
+    .v3-share .share-desk label textarea { height:72px; min-height:var(--pabu-target); }
 }

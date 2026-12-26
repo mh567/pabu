@@ -89,18 +89,18 @@ body.inside .wrap .card{padding:0 3px 4px;margin:0;backdrop-filter:none}
 .wrap footer{display:none}
 .wrap input::file-selector-button{background:#ffffff1c;border:none;border-radius:8px;padding:6px 9px;color:white;margin-right:10px}
 @supports (appearance:base-select){
- body select,body select::picker(select){appearance:base-select}
- body select{align-items:center;justify-content:space-between;gap:10px;overflow:hidden;white-space:nowrap}
- body select::picker-icon{color:currentColor;opacity:.72;font-size:var(--pabu-text-small)}
- body select::picker(select){box-sizing:border-box;margin-block:5px;width:max-content;min-width:min(172px,88vw);max-width:min(244px,90vw);max-height:min(320px,56dvh);background:var(--panel32);backdrop-filter:var(--glass-filter);border:1px solid var(--rim);border-radius:18px;padding:6px;box-shadow:var(--lift);color:var(--ink32);font:14px/1.4 var(--font32);scrollbar-width:thin;overscroll-behavior:contain}
- body select option{border-radius:var(--pabu-radius-control);min-height:40px;padding:8px 12px;display:flex;align-items:center;gap:10px;justify-content:space-between;white-space:normal;overflow-wrap:anywhere}
- body select option::checkmark{order:1;color:var(--accent)}
- body select option:is(:checked,:hover,:focus-visible){background:var(--highlight);color:var(--ink32)}
+ .screen select,.screen select::picker(select){appearance:base-select}
+ .screen select{align-items:center;justify-content:space-between;gap:10px;overflow:hidden;white-space:nowrap}
+ .screen select::picker-icon{color:currentColor;opacity:.72;font-size:var(--pabu-text-small)}
+ .screen select::picker(select){box-sizing:border-box;margin-block:5px;width:max-content;min-width:min(120px,calc(100vw - 24px));width:min(max(anchor-size(width),120px),calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(320px,56dvh);background:var(--panel32);backdrop-filter:var(--glass-filter);border:1px solid var(--rim);border-radius:18px;padding:6px;box-shadow:var(--lift);color:var(--ink32);font:14px/1.4 var(--font32);scrollbar-width:thin;overscroll-behavior:contain}
+ .screen select option{border-radius:var(--pabu-radius-control);min-height:var(--pabu-target);padding:8px 12px;display:flex;align-items:center;gap:10px;justify-content:space-between;white-space:normal;overflow-wrap:anywhere}
+ .screen select option::checkmark{order:1;color:var(--accent)}
+ .screen select option:is(:checked,:hover,:focus-visible){background:var(--highlight);color:var(--ink32)}
 }
 @media(max-width:560px){
  .screen dialog:not(.picker) article,.pa-admin dialog.pa-shade>section,body:not(.inside) .wrap .card{padding:var(--pabu-space-4)}
  .screen dialog:not(.picker) .title button{width:36px;height:36px}
- .screen dialog :is(.plain,.primary,.danger,.softLink),.wrap :is(.primary,.secondary),.pa-admin .pa-shade footer button,body select option{min-height:var(--pabu-target)}
+ .screen dialog :is(.plain,.primary,.danger,.softLink),.wrap :is(.primary,.secondary),.pa-admin .pa-shade footer button,.screen select option{min-height:var(--pabu-target)}
  .screen dialog .rows button{padding:10px 8px}
 }
 @supports not (backdrop-filter:blur(1px)){:root{--panel32:#172a44}.pa-admin{--panel32:#f0f7ff}}
@@ -273,13 +273,13 @@ dialog.guard33[open]{display:block}
 .screen .editTabs{display:flex;align-items:center;gap:var(--pabu-space-1);border-radius:28px;padding:var(--pabu-space-1);color:white}
 .screen .editTab,.screen .groupTitle{display:flex;position:relative;align-items:center}
 .screen .editTabs [role=radio]{max-width:16em;overflow:hidden;text-overflow:ellipsis;padding:10px 16px;border-radius:var(--pabu-radius-panel);min-height:var(--pabu-target)}
-.screen .editTab [role=radio]{padding-right:32px}
+.screen .editTab [role=radio]{display:flex;align-items:center;padding-inline:10px;min-width:0}
 .screen .editTabs [aria-checked=true]{background:var(--pabu-glass-rim)}
 .screen .removeCat{flex:none;width:40px;height:40px;display:grid;place-items:center;font-size:var(--pabu-text-title);z-index:1}
 .screen .editTab [role=radio] span{display:block;overflow:hidden;text-overflow:ellipsis}
-.screen .editTab .removeCat{position:absolute;top:-5px;right:-3px;width:32px;height:32px;border-radius:50%;background:#344960;color:#fff}
+
 .screen .removeCat:hover,.screen .removeCat:focus-visible{background:#9a3547;color:white;border-radius:50%}
-.screen .editing [data-sort-id]{cursor:grab;user-select:none;-webkit-touch-callout:none;touch-action:none}
+.screen .editing [data-sort-id]{cursor:grab;user-select:none;-webkit-touch-callout:none;touch-action:auto}
 .screen .editing .site{position:relative;border-radius:14px;min-height:52px;padding:6px;isolation:isolate}
 .screen .pencil{position:absolute;inset:0;display:grid;place-items:center;background:#12203938;border-radius:inherit;pointer-events:none}
 .screen .pencil svg{width:30px;height:30px;padding:6px;background:#08173096;border-radius:50%;color:white}
@@ -292,7 +292,7 @@ dialog.guard33[open]{display:block}
 .screen .editing .moving{opacity:.55;cursor:grabbing}
 .screen .editing .dropTarget{outline:3px solid #77c9ff;outline-offset:-3px;background:#5995d755}
 @media (prefers-reduced-motion:no-preference){
- .screen .editTab:not(:hover):not(:focus-within) [role=radio] span{animation:tab-wiggle .48s ease-in-out infinite alternate}
+ .screen .editTab:not(:hover):not(:focus-within) [role=radio] span{animation:tab-wiggle .48s ease-in-out 2 alternate}
  .screen .editTab:nth-child(even) [role=radio] span{animation-delay:-.36s}
 }
 @keyframes tab-wiggle{from{rotate:-.7deg}to{rotate:.7deg}}
@@ -380,6 +380,69 @@ dialog.guard33[open]{display:block}
     .screen main > section > .site > .logo > img { filter: none; }
     .screen main > section > .site > .logo > .bookmark-icon-fallback { border: 1px solid CanvasText; }
 }
+
+.screen dialog .stack :is(.actions button,.plain,.tick){min-height:var(--pabu-target)}
+.screen dialog .tick{cursor:pointer}
+.screen dialog select option:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+:host(.staticPreview) .screen .previewHint{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:var(--pabu-space-3)}
+:host(.staticPreview){container-type:inline-size}
+:host(.staticPreview) .shareAction{flex:none;white-space:nowrap;padding:8px 12px;background:var(--highlight);border:1px solid var(--rim);border-radius:var(--pabu-radius-pill);display:flex;align-items:center;gap:6px}
+:host(.staticPreview) .shareAction svg{width:20px;height:20px;flex:none}
+@container (max-width:310px){
+ :host(.staticPreview) .shareAction span{display:none}
+ :host(.staticPreview) .shareAction{padding:10px}
+}
+:host(.staticPreview) .category [role=radiogroup]{display:flex;border-radius:var(--pabu-radius-pill);padding:4px}
+:host(.staticPreview) .category button{opacity:1;cursor:default;padding:8px 14px;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:host(.staticPreview) .category [aria-checked=true]{background:var(--highlight);border-radius:var(--pabu-radius-pill)}
+
+.screen dialog .backupItem h3{font-size:var(--pabu-text-label);margin:var(--pabu-space-3) 0 var(--pabu-space-1)}
+.screen dialog .backupItem button{width:100%}
+.screen dialog .plain{border-color:#ffffff70;background:#ffffff14}
+.screen dialog .stack [role=alert]{color:#ffd2d9}
+.screen :is(button,a,[role=radio]):focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.screen button:disabled{opacity:.58;cursor:not-allowed}
+.screen button:enabled:active{filter:brightness(.86)}
+.screen .picker article button,.screen .title button,.screen .renameCat,.screen .removeCat,.screen dialog .actions button{min-height:var(--pabu-target);min-width:var(--pabu-target)}
+.screen :is(.renameCat,.removeCat){display:inline-grid;place-items:center;border-radius:var(--pabu-radius-pill);flex:none}
+.screen .renameCat svg{width:18px;height:18px}
+.screen .editTab{background:#ffffff12;border-radius:var(--pabu-radius-pill)}
+.screen .editTab .removeCat{color:#ffd2d9}
+.screen .editing .dragHandle,.screen .editing .editTab [role=radio] .dragHandle{display:none}
+.screen .query .engine span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen .query .engine span small{display:block;line-height:1.2}
+.screen .query .find{min-width:0;flex:1}
+@media(max-width:400px){
+ .screen .query .find .pl-4{padding-left:6px;gap:4px}
+ .screen .query .find .pl-4>svg:first-child{display:none}
+ .screen .picker .engineOptions button{flex-direction:column;gap:4px}
+}
+@media(any-pointer:coarse),(pointer:coarse),(max-width:600px){
+ .screen :is(header button,footer button,.engine,.allCats,.compactSearch,.catHead,.shortcuts button,.category [role=radio],dialog button){min-height:var(--pabu-target);min-width:var(--pabu-target)}
+ .screen header .tool{width:var(--pabu-target);height:var(--pabu-target)}
+ .screen .editing [data-sort-id] .dragHandle,.screen .editing .editTab [role=radio] .dragHandle{display:inline-grid;place-items:center;flex:none;width:var(--pabu-target);height:var(--pabu-target);touch-action:none;cursor:grab;font-size:20px}
+ .screen .editing .site .pencil{display:none}
+ .screen .editing .directory .site{padding-right:0}
+ .screen .editing .directory .dragHandle{margin-left:auto}
+ .screen .editing .groupTitle .catHead{min-width:0;overflow-wrap:anywhere}
+}
+@media(hover:hover){.screen dialog :is(.plain,.rows button,.title button):enabled:hover,.screen .renameCat:hover{background:var(--highlight)}}
+@media(prefers-reduced-motion:reduce){.screen :is(button,dialog,.categoryPill,.query,.site,.editTab span){transition:none!important;animation:none!important}}
+@media(prefers-reduced-transparency:reduce){.screen:not([data-look=classic]) dialog{--panel32:#132542;backdrop-filter:none}}
+@media(forced-colors:active){.screen :is(button,[role=switch]){border:1px solid ButtonText}.screen :is([aria-pressed=true],[aria-checked=true],:checked){outline:2px solid Highlight}}
+
+.screen .editing .rail{flex-direction:column;width:100%;border-radius:var(--pabu-radius-panel);gap:var(--pabu-space-1)}
+.screen .editing .rail .category{width:100%;max-width:100%;box-sizing:border-box;scroll-padding-inline:4px;border-radius:var(--pabu-radius-control)}
+@media(forced-colors:active){.screen .editing .rail .category{scrollbar-width:auto}}
+.screen .editing .editTabs{width:max-content;flex:none}
+.screen .editing .editTab{flex:none}
+.screen .editing .editTab [role=radio]{max-width:min(16em,calc(100vw - 164px));padding-block:0}
+.screen .dragHandle::before{content:'⠿'}
+.screen .editing .editRailTools{display:flex;align-items:center;justify-content:center;gap:var(--pabu-space-2);width:100%;padding-inline:4px;box-sizing:border-box;color:white}
+.screen .editing .editRailTools button{width:var(--pabu-target);height:var(--pabu-target);border-radius:var(--pabu-radius-pill);display:grid;place-items:center;background:#10213a;border:1px solid var(--rim)}
+.screen .editing .editRailTools .allCats{margin-left:auto;background:#c6e6ff;color:#102d4c}
+.screen .editing .editRailTools small{font-size:var(--pabu-text-small);color:inherit}
+@media(max-height:480px){.screen .editing .rail{position:relative}}
 
 /* 晨山上方为亮天空，书签位于深色山体。自定义壁纸按分区取色。 */
 .screen[data-look=liquid]{

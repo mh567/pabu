@@ -43,7 +43,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.locator('.picker .engineList').waitFor();
     const picker=await home.locator('.picker').boundingBox();
     const engine=await home.locator('.engine').boundingBox();
-    assert.ok(Math.abs(picker.width-engine.width)<1&&Math.abs(picker.x-engine.x)<1);
+    assert.ok(Math.abs(picker.width-Math.max(engine.width,120))<1&&Math.abs(picker.x-engine.x)<1);
     assert.equal(await home.locator('.picker').getByText('管理搜索引擎').count(),0);
     await page.keyboard.press('End');
     assert.ok(await home.locator('.engineList button:last-child').evaluate(el=>el.getRootNode().activeElement===el));
@@ -306,7 +306,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
         const reverse=reverseTarget!==undefined;
         const sampling=await track.evaluateHandle((el,reverse)=>{
             const frames=[], animations=[];
-            let id,turned=false;
+            let id,turned=false,visibleBeforeReverse=false;
             function sample(time){
                 const top=el.getBoundingClientRect().top;
                 const [animation]=el.getAnimations();
@@ -319,25 +319,27 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
                 if(reverse&&!turned&&timing?.localTime>=40){
                     turned=true;
                     const cancel=Array.from(el.getRootNode().querySelectorAll('.editActions button')).find(b=>b.textContent==='取消');
-                    setTimeout(()=>cancel.click(),0);
+                    visibleBeforeReverse=!!cancel?.getClientRects().length;
+                    if(visibleBeforeReverse)setTimeout(()=>cancel.click(),0);
                 }
                 id=requestAnimationFrame(sample);
             }
             sample(document.timeline.currentTime);
             return ()=>{
                 cancelAnimationFrame(id);
-                return {frames,states:animations.map(a=>a.playState)};
+                return {frames,visibleBeforeReverse,states:animations.map(a=>a.playState)};
             };
         },reverse);
         if(entering)await home.locator('[aria-label="编辑导航"]').click();
         else await home.locator('.editActions').getByText('取消',{exact:true}).click();
-        await home.locator('.editActions').waitFor({state:entering?'visible':'detached'});
-        if(reverse)await home.locator('.editActions').waitFor({state:'detached'});
+        // 快速反向时，驱动端轮询可能错过仅持续 40ms 的编辑栏。在点击取消的同一帧核对可见性。
+        await home.locator('.editActions').waitFor({state:entering&&!reverse?'visible':'detached'});
         await track.evaluate(async el=>{
             await Promise.all(el.getAnimations().map(a=>a.finished));
             await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         });
-        const {frames,states}=await sampling.evaluate(stop=>stop());
+        const {frames,states,visibleBeforeReverse}=await sampling.evaluate(stop=>stop());
+        if(reverse)assert.ok(visibleBeforeReverse);
         await sampling.dispose();
         const start=frames[0].top,end=frames.at(-1).top;
         if(reverse)assert.ok(Math.abs(end-start)<1);
@@ -402,7 +404,7 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
             const {x,y,width,height}=await el.boundingBox();
             return {x:x+width/2,y:y+height/2};
         };
-        const a=await center(from),b=await center(to);
+        const a=await center(touch?from.locator('.dragHandle'):from),b=await center(to);
         if(touch){
             const cdp=await context.newCDPSession(page);
             try{
@@ -498,12 +500,15 @@ test('分类触控快速纵滑、横滑与长按排序分离',async t=>{
     await tabs.first().waitFor();
     const cdp=await context.newCDPSession(page);
     const swipe=async(dx,dy,hold=false)=>{
-        const {x,y,width,height}=await tabs.nth(1).boundingBox();
+        const part=tabs.nth(1).locator(hold?'.dragHandle':'span:first-child');
+        const {x,y,width,height}=await part.boundingBox();
         const a={x:x+width/2,y:y+height/2};
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
         try{
             if(hold)await page.waitForTimeout(270);
             await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:a.x+dx,y:a.y+dy}]});
+            // 快速移动后在终点停稳再抬手，避免惯性滚动干扰下一次手势。
+            if(!hold)await page.waitForTimeout(150);
         }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
         await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
     };
@@ -519,9 +524,30 @@ test('分类触控快速纵滑、横滑与长按排序分离',async t=>{
         assert.deepEqual(await tabs.allTextContents(),before);
         assert.equal(await rail.locator('[aria-checked=true]').innerText(),'全部');
         await rail.evaluate(el=>el.scrollLeft=0);
-        await swipe((await tabs.first().boundingBox()).x-(await tabs.nth(1).boundingBox()).x,0,true);
+        const first=await tabs.first().boundingBox(),handle=await tabs.nth(1).locator('.dragHandle').boundingBox();
+        await swipe(first.x+first.width/2-handle.x-handle.width/2,0,true);
         assert.deepEqual(await tabs.allTextContents(),[before[1],before[0],...before.slice(2)]);
         assert.equal(await home.locator('dialog[open]').count(),0);
+        await tabs.first().locator('span:first-child').tap();
+        assert.equal(await tabs.first().getAttribute('aria-checked'),'true');
+        const tile=home.locator('button.site').first();
+        const handleBox=await tile.locator('.dragHandle').boundingBox();
+        const point={x:handleBox.x+handleBox.width/2,y:handleBox.y+handleBox.height/2};
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+        try{
+            await page.waitForTimeout(270);
+            for(const dx of [-24,0])await cdp.send('Input.dispatchTouchEvent',{
+                type:'touchMove',touchPoints:[{x:point.x+dx,y:point.y}]
+            });
+        }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+        assert.equal(await home.locator('dialog[open]').count(),0);
+        assert.equal(await tile.getAttribute('data-dragged'),'true');
+        for(let i=0;i<2;i++){
+            await tile.locator('.label').tap();
+            await home.locator('dialog[open][aria-label="修改书签"]').waitFor();
+            await page.keyboard.press('Escape');
+            await home.locator('dialog[open]').waitFor({state:'hidden'});
+        }
     }finally{
         await cdp.detach();
         const changed=await page.evaluate(()=>app.localSettingsChanged());

@@ -15,6 +15,15 @@
         }
         return true;
     }
+    // 原生选择器自行处理 Escape。不要 preventDefault，否则展开的选项无法收起。
+    function nestedEscape(event) {
+        if (event.defaultPrevented || event.isComposing || event.repeat) return true;
+        const select = event.target?.closest?.('select');
+        if (!select) return false;
+        if (!globalThis.CSS?.supports?.('selector(select:open)')) return true;
+        return select.matches(':open');
+    }
+
     const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
     const html = (str) => { const t = document.createElement('template'); t.innerHTML = str.trim(); return t.content.firstChild; };
     const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
@@ -2365,6 +2374,7 @@
                     return;
                 }
                 if (event.key === 'Escape') {
+                    if (nestedEscape(event)) return;
                     event.preventDefault();
                     event.stopPropagation();
                     return dismiss();
@@ -5442,7 +5452,7 @@
                     }
                 });
                 document.addEventListener('keydown', event => {
-                    if (event.key === 'Escape' && !event.defaultPrevented && !$('#modal').hidden && !$('.ui-dialog-overlay')) $('#cancelBtn').click();
+                    if (event.key === 'Escape' && !nestedEscape(event) && !$('#modal').hidden && !$('.ui-dialog-overlay')) $('#cancelBtn').click();
                 });
                 $('#modalBackdrop').onclick = () => $('#cancelBtn').click();
                 $('#cancelBtn').onclick = async () => {
@@ -5539,7 +5549,7 @@
             $('#layoutBtn').onclick = () => this.toggleEditLayout();
             this.syncFooterEntries();
             document.addEventListener('keydown', event => {
-                if (event.key !== 'Escape' || !this.editLayout || $('#v3Home')?.shadowRoot?.querySelector('dialog[open]') || $('.ui-dialog-overlay')) return;
+                if (event.key !== 'Escape' || nestedEscape(event) || !this.editLayout || $('#v3Home')?.shadowRoot?.querySelector('dialog[open]') || $('.ui-dialog-overlay')) return;
                 event.preventDefault(); this.cancelEditSession();
             });
             window.addEventListener('resize', () => this.closeLocalSelects());
@@ -5630,7 +5640,7 @@
                     input.select();
                     return;
                 }
-                if (event.key !== 'Escape' || event.defaultPrevented) return;
+                if (event.key !== 'Escape' || nestedEscape(event)) return;
                 if (!dropdown.hidden) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); engineBtn.focus(); }
                 else if (!$('#modal').hidden) {
                     this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = this.v3 ? '/' : '/classic/'; });
@@ -7029,11 +7039,15 @@
                     if (draft) warnings.push('未发送的文本也会清除。');
                     if (!await this.confirmAction(warnings.join(''), close ? '关闭收发窗口？' : '清除本次取件？', true, '确认清除')) {
                         if (this.workspace !== root || view !== output.firstChild) return;
-                        if (target?.isConnected && target !== document.body && !target.disabled && target.getClientRects().length) {
+                        if (target?.isConnected && target !== document.body && target !== view?.contentDocument?.body &&
+                            !target.disabled && !target.closest?.('[inert]') && target.getClientRects().length) {
                             target.focus({ preventScroll: true });
                             return;
                         }
-                        return this.openShareWorkspace(leavingReceipt ? 'receive' : 'text');
+                        // 确认期间子页可能已经从处理中切换到结果页，保留当前页签。
+                        const active = root.querySelector('[data-tab][aria-pressed="true"]');
+                        active?.focus({ preventScroll: true });
+                        return;
                     }
                 } finally { this.clearingReceipt = false; }
                 if (this.workspace !== root || view !== output.firstChild) return;
@@ -7122,10 +7136,14 @@
                     if (!value) return find('textarea').focus();
                     const button = event.currentTarget;
                     button.disabled = true;
+                    button.setAttribute('aria-busy', 'true');
                     try {
                         if (this.v3) await this.sendProtectedText(root, value);
                         else await this.showPasteOptions(value);
-                    } finally { button.disabled = false; }
+                    } finally {
+                        button.disabled = false;
+                        button.setAttribute('aria-busy', 'false');
+                    }
                 };
                 const file = find('input[type=file]');
                 find('[data-file]').onclick = () => file.click();
@@ -7144,7 +7162,7 @@
                 find('[data-close]').onclick = () => this.clearShareReceipt(true);
                 find('[data-next]').onclick = () => this.clearShareReceipt(false);
                 root.onkeydown = event => {
-                    if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+                    if (event.key === 'Escape' && !nestedEscape(event)) {
                         event.preventDefault();
                         event.stopPropagation();
                         this.clearShareReceipt(true);
@@ -7467,6 +7485,7 @@
             };
 
             const receive = document.createElement('button');
+            receive.className = 'paste-receive';
             receive.textContent = '打开取件入口';
             receive.type = 'button';
             receive.onclick = async () => {
@@ -7477,7 +7496,10 @@
                 if (!input.value.trim()) input.value = code;
                 input.focus();
             };
-            result.append(receive);
+            const actions = document.createElement('div');
+            actions.className = 'paste-actions';
+            actions.append(receive);
+            result.append(actions);
             if (typeof revokeToken === 'string' && /^[A-Za-z0-9_-]{43}$/.test(revokeToken)) {
                 const path = meta.kind === 'file' ? '/api/file/' + encodeURIComponent(code)
                     : '/api' + new URL(url).pathname;
@@ -7507,7 +7529,8 @@
             status.className = 'paste-revoke-status';
             status.setAttribute('role', 'status');
             status.textContent = '仅本页可撤销。关闭结果或刷新后将失去撤销权限。';
-            result.append(revoke, status);
+            result.querySelector('.paste-actions').append(revoke);
+            result.append(status);
             const forget = () => {
                 token = null;
                 revoke.remove();
@@ -7887,6 +7910,7 @@
             overlay.onclick = event => { if (event.target === overlay || event.target.closest('.help-close')) close(); };
             overlay.onkeydown = event => {
                 if (event.key === 'Escape') {
+                    if (nestedEscape(event)) return;
                     event.preventDefault();
                     event.stopPropagation();
                     close();
@@ -8115,6 +8139,7 @@
                 });
                 dialog.addEventListener('keydown', event => {
                     if (event.key === 'Escape') {
+                        if (nestedEscape(event)) return;
                         event.preventDefault();
                         event.stopPropagation();
                         close(null);
@@ -8196,7 +8221,7 @@
             };
             if (back) back.onclick = closeReceipt;
             window.addEventListener('keydown', event => {
-                if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) closeReceipt(event);
+                if (event.key === 'Escape' && !nestedEscape(event)) closeReceipt(event);
             });
             if (typeof ResizeObserver === 'function') {
                 const frame = window.frameElement;

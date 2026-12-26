@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v302');
+            assert.equal((await res.json()).cache,'pabu-v328');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -953,7 +953,7 @@ test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
     assert.match(prefs,/分类目录/);
     assert.doesNotMatch(homeSource,/返回旧版首页|设置网站图标/);
     assert.doesNotMatch(homeSource.split('className="engineOptions"')[1].split('</>')[0],/管理搜索引擎/);
-    assert.match(homeSource,/d.style.width=r.width/);
+    assert.match(homeSource,/d\.style\.width=Math\.max\(r\.width,120\)/);
     assert.match(homeSource,/showDroplets=\{false\}/);
 });
 
@@ -1219,6 +1219,43 @@ for(const action of ['同组新增','异组新增','过期','删除','改址'])t
     assert.equal(app.iconUpdates?.get(item),valid?1:undefined);
     if(valid)assert.equal(draft.categories[0].bookmarks[0],item);
 });
+
+test('编辑分类焦点优先展示完整组，组过宽时保住焦点按钮',()=>{
+    const reveal=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('function revealEditControl('),homeSource.indexOf('function EditRailTools('))+')');
+    const box={clientWidth:208,scrollLeft:80,getBoundingClientRect:()=>({left:16,right:224})};
+    const target={getBoundingClientRect:()=>({left:229,right:273}),closest:()=>({getBoundingClientRect:()=>({left:89,right:273,width:184})})};
+    reveal(box,target);
+    assert.equal(box.scrollLeft,133);
+    target.closest=()=>({getBoundingClientRect:()=>({left:-14,right:301,width:315})});
+    target.getBoundingClientRect=()=>({left:2,right:46});
+    reveal(box,target);
+    assert.equal(box.scrollLeft,115);
+});
+
+test('触摸仅手柄捕获指针，鼠标和键盘排序独立',async()=>{
+    const {sortProps}=await import('../src/v3/editor.mjs');
+    const drag={current:null},props=sortProps({},drag,'category','c1',()=>{});
+    const event={pointerType:'touch',isPrimary:true,button:0,pointerId:1,timeStamp:0,
+        currentTarget:{dataset:{dragged:'true'},removeAttribute(name){
+            if(name==='data-dragged')delete this.dataset.dragged;
+        },setPointerCapture(){}},target:{closest:()=>null}};
+    let blocked=false;
+    const click={...event,detail:1,preventDefault(){blocked=true;},stopPropagation(){}};
+    props.onClickCapture(click);
+    assert.equal(blocked,true);
+    blocked=false;
+    props.onPointerDown(event);
+    props.onClickCapture(click);
+    assert.equal(blocked,false);
+    assert.equal(drag.current,null);
+    event.target.closest=sel=>sel==='.dragHandle';
+    props.onPointerDown(event);
+    assert.equal(drag.current.pointer,1);
+    drag.current=null;
+    props.onPointerDown({...event,pointerType:'mouse',target:{}});
+    assert.equal(drag.current.pointer,1);
+});
+
 
 test('首帧等待期间仅构建预览，旧组件移除宿主后按最新配置恢复基础网格一次',async()=>{
     const {writes}=await require('./helpers/home-start.cjs')(async(app,signal,env)=>{

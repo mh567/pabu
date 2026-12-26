@@ -93,7 +93,7 @@
                         await this.notice(message, title, loginSignal);
                         if (this.adminPage && loginCurrent()) return this.openAdmin();
                     };
-                    const values = await this.showUiDialog({ loginSignal, title: this.v3 ? '管理后台登录' : '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
+                    const values = await this.showUiDialog({ loginSignal, confirmText: this.v3 ? '登录' : '确定', cancelText: this.v3 && this.adminPage ? '返回首页' : '取消', title: this.v3 ? '管理后台登录' : '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
                     if (!loginCurrent()) return;
                     if (!values?.values[0]) { if (this.adminPage) location.href = this.v3 ? '/' : '/classic/'; return; }
                     const unconfirmed = () => retryLogin('登录结果未确认，请检查网络后重新输入密码。', '登录未完成');
@@ -632,11 +632,12 @@
                 const header = html('<header class="site-list-title"><div><h2>首页默认导航</h2></div><small id="siteRevision"></small></header>');
                 discard.previousElementSibling.replaceWith(header);
                 header.firstChild.append(hint);
-                const preview = html('<details class="site-preview"><summary>展开真实首页预览</summary></details>');
+                const preview = html('<details class="site-preview"><summary>展开访客首页预览</summary></details>');
                 discard.before(preview);
                 preview.ontoggle = () => {
-                    preview.firstChild.textContent = preview.open ? '收起访客预览' : '展开真实首页预览';
+                    preview.firstChild.textContent = preview.open ? '收起访客预览' : '展开访客首页预览';
                     preview.querySelector('iframe')?.remove();
+                    preview.querySelector('.previewStatus')?.remove();
                     if (preview.open) this.mountSitePreview(preview, this.siteCandidate('site'));
                 };
                 const groups = html('<details class="catTools"><summary>管理站点分类</summary><div></div></details>');
@@ -796,18 +797,39 @@
                         sheet.href = href;
                         preview.head.append(sheet);
                     }
+                    const status = html('<p class="previewStatus" role="status">正在加载访客预览</p>');
+                    details.append(status);
+                    const fallback = () => {
+                        if (!frame.isConnected) return;
+                        status.textContent = '新版预览加载失败，当前为简化预览。';
+                        const retry = document.createElement('button');
+                        retry.type = 'button';
+                        retry.className = 'btn';
+                        retry.textContent = '重新加载';
+                        retry.onclick = () => {
+                            frame.remove();
+                            status.remove();
+                            this.mountSitePreview(details, candidate);
+                        };
+                        status.append(retry);
+                    };
                     preview.querySelector('.search-input').id = 'searchInput';
                     frame.addEventListener('load', async () => {
                         const grid = frame.contentDocument?.querySelector('#grid');
-                        if (!grid) return;
+                        if (!grid) return fallback();
                         try {
                             const home = await import('/v3/home.js');
                             if (!grid.isConnected || !frame.isConnected) return;
-                            if (home.mountSitePreview) return await home.mountSitePreview(grid, candidate);
+                            if (home.mountSitePreview) {
+                                await home.mountSitePreview(grid, candidate);
+                                status.textContent = '访客预览，仅展示当前候选，预览不会发布。';
+                                return;
+                            }
                             // 已打开的旧版本仍可能返回没有静态预览入口的首页包。
                             const glass = await import('/liquid-glass.js');
                             if (grid.isConnected && frame.isConnected) glass.mountPreviewDirectory(grid);
-                        } catch { this.showToast('玻璃组件加载失败，预览使用分类目录', 'error'); }
+                            fallback();
+                        } catch { fallback(); }
                     }, { once: true });
                 }
                 frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
@@ -1117,11 +1139,13 @@
                 $('#logoutBtn').onclick = () => this.logoutAdmin();
             }
 
-            setLogoutUnknown(unknown) {
+            setLogoutUnknown(unknown, rateLimited = false) {
                 this.logoutUnknown = unknown;
                 if (!unknown && this.logoutAllPending) {
                     this.logoutAllPending = false;
-                    this.showToast('全部会话撤销结果未确认，本机仍处于登录状态，请重试。', 'error');
+                    this.showToast(rateLimited
+                        ? '请求过于频繁，本机仍已登录，其他设备的会话撤销结果未确认，请稍后重试。'
+                        : '全部会话撤销结果未确认，本机仍处于登录状态，请重试。', 'error');
                 }
                 this.updateConfigStatus();
                 const body = $('#modalBody');
@@ -1159,13 +1183,14 @@
                             return;
                         }
                         if (!result.success) throw new Error();
-                    } catch {
+                    } catch (error) {
                         if (epoch !== this.privateEpoch) return;
                         const session = await API.get('/api/session', {signal: AbortSignal.timeout(20000)}).catch(() => null);
                         if (epoch !== this.privateEpoch) return;
                         if (session?.authenticated !== false) {
-                            this.setLogoutUnknown(session?.authenticated !== true);
+                            this.setLogoutUnknown(session?.authenticated !== true, error?.status === 429);
                             if (this.logoutUnknown) this.showToast(all ? '全部会话撤销结果未确认，联网后核对本机登录状态' : '退出结果待确认，联网后自动核对', 'error');
+                            else if (!all && error?.status === 429) this.showToast('请求过于频繁，当前仍已登录，请稍后重试退出', 'error');
                             else if (!all) this.showToast('仍处于登录状态，请重试退出', 'error');
                             return;
                         }

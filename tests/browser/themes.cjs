@@ -75,7 +75,7 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
 });
 
 test('browser: classic entry uses classic and the top dropdown persists explicit choices', async t => {
-    const { page } = await fixture(t);
+    const { page, browser } = await fixture(t);
     await appearance(page, 'classic', 'auto');
     const trigger = page.locator('#homeThemeSwitcherTrigger');
     const menu = page.locator('#homeThemeSwitcherMenu');
@@ -111,6 +111,31 @@ test('browser: classic entry uses classic and the top dropdown persists explicit
     await page.locator('#localCancelBtn').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     assert.equal(await trigger.isEnabled(), true);
+    const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce'
+    });
+    const tablet = await context.newPage();
+    await tablet.goto(page.url());
+    await appearance(tablet, 'classic', 'auto');
+    const button = tablet.locator('#homeThemeSwitcherTrigger');
+    for (const width of [1023,1024,1025,1440]) {
+        await tablet.setViewportSize({ width, height: 900 });
+        await button.waitFor();
+        // 等断点重排和背板过渡结束，在同一帧取两个边界。
+        await tablet.waitForFunction(w => innerWidth === w, width);
+        const metrics = await button.evaluate(async el => {
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            await Promise.all(el.closest('.backboard').getAnimations().map(a => a.finished));
+            const rect = el.getBoundingClientRect();
+            return { height: rect.height, bottom: rect.bottom, search: document.querySelector('#searchForm').getBoundingClientRect().top };
+        });
+        console.log('触控主题入口', width, metrics);
+        assert.ok(metrics.height >= 44 && metrics.bottom <= metrics.search, '触控主题入口与搜索框 ' + width);
+    }
+    await button.tap();
+    await tablet.locator('#homeThemeSwitcherMenu').waitFor();
+    await tablet.keyboard.press('Escape');
+    await tablet.locator('#homeThemeSwitcherMenu').waitFor({state:'hidden'});
 });
 
 test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', async t => {

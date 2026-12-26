@@ -73,10 +73,16 @@ const widths = [320, 335, 355, 356, 360, 560, 561, 768, 769, 980, 1280, 1440];
 
 async function resizeHome(page, width) {
     await page.setViewportSize({ width, height: 900 });
-    // 视口已改变时，首页的 ResizeObserver 可能仍在等待下一帧更新滚动条占位。
+    // 等待滚动条占位和输入框内边距过渡都结束，再比较两个引擎的静态宽度。
     await page.waitForFunction(expected => {
         const host = document.querySelector('#v3Home');
-        return innerWidth === expected && host?.style.maxWidth === document.documentElement.clientWidth + 'px';
+        const query = host?.shadowRoot?.querySelector('.query');
+        if (innerWidth !== expected || !query) return false;
+        const gutter = innerWidth - document.documentElement.clientWidth;
+        if (host.style.maxWidth !== (innerWidth - gutter) + 'px') return false;
+        return !query.getAnimations({ subtree: true }).some(animation =>
+            animation.effect?.getComputedTiming().endTime < Infinity &&
+            (animation.pending || animation.playState === 'running'));
     }, width, { timeout: 3000 });
 }
 
@@ -137,8 +143,6 @@ test('browser: PAB11 临时引擎名称与输入空间', async t => {
     for (const id of ['duck', 'long']) {
         if (!await page.isVisible('#v3Home .picker')) await page.click('#v3Home .engine');
         await page.locator('#v3Home .engineList button').nth(id==='duck'?1:2).click();
-        // 切换引擎会聚焦输入框，等搜索框回弹结束再比较静态宽度。
-        await page.locator('#v3Home .query').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
         for (const width of widths) {
             await resizeHome(page, width);
             samples.push(await page.evaluate(() => {

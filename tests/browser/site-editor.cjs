@@ -93,6 +93,17 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.locator('.pa-title h1').innerText(),'站点导航');
     await page.locator('[data-site-view="canvas"]').click();
     assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'canvas');
+    for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const cards = await page.locator('#siteGrid a.bookmark[data-bm]').evaluateAll(items => items.map(item => {
+            const card = item.getBoundingClientRect();
+            const title = item.querySelector('.bookmark-title').getBoundingClientRect();
+            const remove = item.querySelector('.bookmark-del').getBoundingClientRect();
+            return title.width > 0 && title.right <= remove.left + 1 && remove.right <= card.right + 1 &&
+                remove.top >= card.top - 1 && remove.bottom <= card.bottom + 1 && remove.width >= 44 && remove.height >= 44;
+        }));
+        assert.ok(cards.length && cards.every(Boolean), width + 'px 画布的删除按钮应完整显示且不覆盖书签名');
+    }
     await page.locator('#siteThemeSwitcherTrigger').click();
     await page.locator('#siteThemeSwitcher [data-site-theme="classic"]').click();
     assert.equal(await page.locator('html').getAttribute('data-theme-style'),'liquid','站点草稿不改变新版后台的主题');

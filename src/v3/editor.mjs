@@ -43,6 +43,7 @@ export function sortProps(root, drag, kind, id, move) {
             if (!event.isPrimary || event.button !== 0 || drag.current) return
             const source = event.currentTarget
             source.removeAttribute('data-dragged')
+            if (event.pointerType === 'touch' && event.target && !event.target.closest?.('.dragHandle')) return
             source.setPointerCapture(event.pointerId)
             drag.current = {source,pointer:event.pointerId,x:event.clientX,y:event.clientY,
                 holdUntil:event.pointerType==='touch'?event.timeStamp+220:0}

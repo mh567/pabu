@@ -210,8 +210,8 @@
 
         <div id="pinPanel" hidden>
             <div class="title">此文件需要验证 PIN</div>
-            <form class="pin-form" id="pinForm">
-                <input type="password" class="pin-input" id="pinInput" maxlength="4" pattern="\d{4}"
+            <form class="pin-form" id="pinForm" novalidate>
+                <input type="password" class="pin-input" id="pinInput" aria-describedby="pinError" maxlength="4" pattern="\d{4}"
                        placeholder="••••" autocomplete="off" inputmode="numeric" aria-label="4 位 PIN 码">
                 <button type="submit" class="btn">验证</button>
             </form>
@@ -515,6 +515,12 @@
                 }
             }
 
+            function retryPin() {
+                const input = $('#pinInput');
+                input.focus();
+                input.select?.();
+            }
+
             $('#pinForm').addEventListener('submit', async event => {
                 event.preventDefault();
                 if (receipt.busy || receipt.discarded || accessInfo) return;
@@ -522,6 +528,7 @@
                 if (!/^\d{4}$/.test(pinValue)) {
                     $('#pinError').hidden = false;
                     $('#pinError').textContent = 'PIN 必须是 4 位数字';
+                    retryPin();
                     return;
                 }
                 receipt.busy = true;
@@ -530,7 +537,7 @@
                     receipt.busy = false;
                     if (!receipt.discarded) {
                         $('#pinForm').inert = false;
-                        if (!$('#pinPanel').hidden && !$('#pinError').hidden) $('#pinInput').focus();
+                        if (!$('#pinPanel').hidden && !$('#pinError').hidden) retryPin();
                     }
                 }
             });
