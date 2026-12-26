@@ -28,7 +28,8 @@ async function pixels(page,locator,name){
         if(process.env.PABU_EVIDENCE)fs.writeFileSync(path.join(process.env.PABU_EVIDENCE,name+'-bg.png'),background);
     }
     finally{await locator.evaluate((el,style)=>style===null?el.removeAttribute('style'):el.setAttribute('style',style),original);}
-    const ratio=await page.evaluate(async({images,box})=>{
+    const ink=await locator.evaluate(el=>getComputedStyle(el).color.match(/[\d.]+/g).map(Number));
+    const ratio=await page.evaluate(async({images,box,ink})=>{
         const [fg,bg]=await Promise.all(images.map(async image=>{
             const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))]));
             const canvas=document.createElement('canvas');
@@ -41,14 +42,19 @@ async function pixels(page,locator,name){
         const linear=x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4;
         const Y=(a,i)=>.2126*linear(a[i]/255)+.7152*linear(a[i+1]/255)+.0722*linear(a[i+2]/255);
         const ratios=[];
+        // Check the declared ink against every background pixel under the glyphs.
+        // Keep the original rendered core check to catch opacity and blending.
+        const solid=Y(ink,0);
+        let minimum=Infinity;
         for(let i=0;i<fg.length;i+=4){
             const a=Y(fg,i),b=Y(bg,i);
+            if(a!==b)minimum=Math.min(minimum,(Math.max(solid,b)+.05)/(Math.min(solid,b)+.05));
             if(a!==b)ratios.push((Math.max(a,b)+.05)/(Math.min(a,b)+.05));
         }
         // Exclude antialiased fringes and isolated outliers.
         ratios.sort((a,b)=>b-a);
-        return ratios[Math.floor(ratios.length*.01)]||1;
-    },{images:[shot,background].map(b=>b.toString('base64')),box});
+        return Math.min(minimum,ratios[Math.floor(ratios.length*.01)]||1);
+    },{images:[shot,background].map(b=>b.toString('base64')),box,ink});
     console.log(name,ratio);
     return ratio;
 }
@@ -229,4 +235,63 @@ for(const fallback of [false,true])test('白色壁纸真实 PIN 取件和已连�
         await page.waitForFunction(text=>window.copied===text,text);
     }
     assert.ok(ratios.every(x=>x>=4.5),JSON.stringify(ratios));
+});
+
+test('白色壁纸下引擎选项与目录标题',async t=>{
+    const {site,page,home,upload}=await setup(t,1440,900);
+    await page.goto(site.base+'/');
+    await upload('white');
+    await home.locator('[data-bright-bottom]').waitFor();
+    const ratios=[];
+    const check=async(locator,name)=>ratios.push(await pixels(page,locator,name));
+    await home.locator('.screen .engine').click();
+    const selected=home.locator('.engineList button[aria-pressed=true]');
+    const other=home.locator('.engineList button[aria-pressed=false]').first();
+    await check(selected,'selected');
+    assert.equal(await selected.locator('svg').count(),1);
+    await check(other,'unselected');
+    await other.hover();
+    assert.ok(await other.evaluate(b=>b.matches(':hover')));
+    await check(other,'hover');
+    await page.mouse.move(0,0);
+    await selected.focus();
+    await page.keyboard.press('ArrowDown');
+    await check(home.locator('.engineList button:focus-visible'),'focused');
+    await page.keyboard.press('Escape');
+    await home.locator('[aria-label="偏好设置"]').click();
+    await home.locator('dialog label').filter({hasText:'分类目录'}).click();
+    await page.keyboard.press('Escape');
+    const title=home.locator('.catHead').first();
+    await title.scrollIntoViewIfNeeded();
+    await check(title,'heading');
+    await check(title.locator('small'),'count');
+    await check(title.locator('span'),'collapse');
+    await title.click();
+    await check(title.locator('span'),'expand');
+    assert.ok(ratios.every(r=>r>=4.5),JSON.stringify(ratios));
+});
+
+test('缺少 randomUUID 的 HTTP 页面新增引擎后重载',async t=>{
+    const {site,page,home}=await setup(t,390,844);
+    await page.addInitScript(()=>{
+        Object.defineProperty(crypto,'randomUUID',{value:undefined});
+        Object.defineProperty(crypto,'subtle',{value:undefined});
+    });
+    await page.goto(site.base+'/');
+    const dialog=home.locator('dialog');
+    const click=name=>dialog.getByRole('button',{name}).click();
+    await home.locator('[aria-label="偏好设置"]').click();
+    await click(/^搜索引擎/);
+    await click('编辑搜索引擎');
+    await click('添加引擎');
+    await dialog.locator('[name=name]').fill('局域搜索');
+    await dialog.locator('[name=url]').fill(site.base+'/search?q={q}');
+    await click('应用到草稿');
+    await dialog.getByText('局域搜索',{exact:true}).waitFor();
+    await dialog.locator('.actions .primary').click();
+    await home.locator('[aria-label="编辑导航"]').waitFor();
+    await page.reload();
+    await home.locator('.screen .engine').click();
+    await home.locator('.engineList').getByText('局域搜索',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
 });

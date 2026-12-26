@@ -47,9 +47,8 @@ async function open(t,oldCore,oldHome,mode,wall){
         const name=new URL(r.url()).pathname;
         if([entry,'/v3/home.js'].includes(name))loaded.push(r.body().then(hash));
     });
-    await page.addInitScript(({mode,wall})=>{
+    await page.addInitScript(({mode})=>{
         if(mode==='short')localStorage.setItem('pabu.v3.dir','true');
-        if(wall)localStorage.setItem('pabu.v3.wall',JSON.stringify(wall));
         const controllers=new WeakMap();
         if(mode==='abort'){
             const Native=window.AbortController;
@@ -90,7 +89,7 @@ async function open(t,oldCore,oldHome,mode,wall){
             }
             return result;
         };
-    },{mode,wall});
+    },{mode});
     await page.goto(site.base+entry,{waitUntil:'domcontentloaded'});
     if(mode.startsWith('changed')||mode==='timeout'){
         await page.waitForFunction(()=>window.waiting);
@@ -111,6 +110,26 @@ async function open(t,oldCore,oldHome,mode,wall){
     const executed=await page.locator('script[data-source="core/app.js?v='+version+'"]').textContent();
     assert.equal(hash(executed),hash(asset(oldCore,'core/app.js')));
     console.log('入口、执行核心及组件',version,hash(html),hash(executed),hash(bundle));
+    if(wall){
+        const data=await page.evaluate(color=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=canvas.height=640;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle=color;
+            ctx.fillRect(0,0,640,640);
+            return canvas.toDataURL().split(',')[1];
+        },wall);
+        const home=page.locator('#v3Home');
+        await home.locator('[aria-label="偏好设置"]').click();
+        await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
+        await home.locator('dialog input[type=file]').setInputFiles({
+            name:wall+'.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')
+        });
+        await home.locator('[data-wall=custom][data-bright-top][data-bright-bottom]').waitFor();
+        await page.keyboard.press('Escape');
+        await home.locator('dialog').waitFor({state:'hidden'});
+        await settle(page);
+    }
     return page;
 }
 
@@ -221,7 +240,7 @@ async function contrast(page,button,name){
     return sample.ratio;
 }
 
-for(const wall of ['milk','paper'])test('浅色按钮 '+wall,async t=>{
+for(const wall of ['white','ivory'])test('浅色按钮 '+wall,async t=>{
     const page=await open(t,false,false,'ok',wall);
     const home=page.locator('#v3Home'),add=home.locator('.allCats'),footer=home.locator('footer button');
     const ratios=[];
@@ -253,7 +272,7 @@ for(const wall of ['milk','paper'])test('浅色按钮 '+wall,async t=>{
     assert.ok(ratios.every(ratio=>ratio>=4.5),JSON.stringify(ratios));
 });
 
-for(const wall of ['milk','paper'])test('浅色短目录 '+wall,async t=>{
+for(const wall of ['white','ivory'])test('浅色短目录 '+wall,async t=>{
     const page=await open(t,false,false,'short',wall);
     const home=page.locator('#v3Home');
     await home.locator('[aria-label="编辑导航"]').click();

@@ -457,7 +457,8 @@ function Home({app,root,revision,onReady}) {
         if(!name||config.searchEngines.some(e=>e!==selected&&e.name.toLowerCase()===name.toLowerCase())){
             setIssue('引擎名称为空或重复');return
         }
-        const id=selected?.id||crypto.randomUUID()
+        // Local engine IDs must also work with older cores on plain LAN HTTP.
+        const id=selected?.id ?? crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
         const item={name,url,id}
         const list=selected?config.searchEngines.map(e=>e===selected?item:e):[...config.searchEngines,item]
         const next={...app.localNavigationCandidate(),searchEngines:list,searchEngine:form.has('defaultOn')?id:config.searchEngine}

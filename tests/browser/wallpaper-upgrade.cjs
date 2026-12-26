@@ -8,11 +8,13 @@ const {createHash}=require('node:crypto');
 const {installation}=require('../helpers/installation');
 const {chromium}=require('../helpers/browser-host.cjs');
 
-test('从真实 284 壳升级后，首次离线打开旧版首页沿用本机颜色',async t=>{
+for(const [cache,base] of [
+    [272,'8e87a179f9ee6adb3591a8a670e968d605e31415'],
+    [284,'d7c664695fc8763572c65d172a74e2204e111775']
+])test('从真实 '+cache+' 壳升级后，首次离线打开旧版首页沿用本机颜色',async t=>{
     const browser=await chromium.launch();
     t.after(()=>browser.close());
     const site=await installation(t);
-    const base='d7c664695fc8763572c65d172a74e2204e111775';
     const source=path.join(site.dir,'public'),candidate=source+'-candidate';
     fs.renameSync(source,candidate);
     const archive=execFileSync('git',['archive',base,'public'],{
@@ -35,8 +37,8 @@ test('从真实 284 壳升级后，首次离线打开旧版首页沿用本机颜
     }
     await verify('/',old);
     await home.locator('.screen').waitFor();
-    await page.waitForFunction(async()=>navigator.serviceWorker.controller&&
-        !!await caches.match('/v3/home.js',{cacheName:'pabu-v284'}));
+    await page.waitForFunction(async key=>navigator.serviceWorker.controller&&
+        !!await caches.match('/v3/home.js',{cacheName:key}),'pabu-v'+cache);
     await ctx.checkIdle();
     fs.renameSync(source,source+'-baseline');
     fs.renameSync(candidate,source);
@@ -51,6 +53,17 @@ test('从真实 284 壳升级后，首次离线打开旧版首页沿用本机颜
             registration.update().catch(reject);
         });
     });
+    // The old document stays mounted while the new worker takes over.
+    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),'0.10.8');
+    await home.locator('[aria-label="偏好设置"]').click();
+    await home.locator('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    const lazy=await page.evaluate(async()=>{
+        await import('/bookmark-backup.js');
+        return !!window.BookmarkBackup;
+    });
+    assert.ok(lazy);
+    await ctx.checkIdle();
     assert.ok(await verify('/',next));
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
@@ -71,6 +84,6 @@ test('从真实 284 壳升级后，首次离线打开旧版首页沿用本机颜
         assert.ok(await verify('/classic/',next));
         await page.locator('html[data-tinted] #grid a.bookmark').first().waitFor();
         assert.equal(await page.evaluate(()=>document.documentElement.style.getPropertyValue('--wall-hue')),hue);
-        if(process.env.PABU_EVIDENCE)await page.screenshot({path:path.join(process.env.PABU_EVIDENCE,'offline-classic.png')});
+        if(process.env.PABU_EVIDENCE)await page.screenshot({path:path.join(process.env.PABU_EVIDENCE,cache+'-offline-classic.png')});
     }finally{await ctx.setOffline(false);}
 });
