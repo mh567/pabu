@@ -71,6 +71,15 @@ for (const theme of ['classic', 'prism']) {
 
 const widths = [320, 360, 560, 561, 768, 769, 980, 1280, 1440];
 
+async function resizeHome(page, width) {
+    await page.setViewportSize({ width, height: 900 });
+    // 视口已改变时，首页的 ResizeObserver 可能仍在等待下一帧更新滚动条占位。
+    await page.waitForFunction(expected => {
+        const host = document.querySelector('#v3Home');
+        return innerWidth === expected && host?.style.maxWidth === document.documentElement.clientWidth + 'px';
+    }, width, { timeout: 3000 });
+}
+
 async function liquidPage(t) {
     const site = await installation(t);
     const config = navigation('liquid');
@@ -96,7 +105,7 @@ test('browser: PAB10 分类与结果间距', async t => {
     await page.fill('#v3Home .find input', 'red');
     const samples = [];
     for (const width of widths) {
-        await page.setViewportSize({ width, height: 900 });
+        await resizeHome(page, width);
         samples.push(await page.evaluate(() => {
             const root=document.querySelector('#v3Home').shadowRoot;
             const box = s => root.querySelector(s).getBoundingClientRect();
@@ -131,7 +140,7 @@ test('browser: PAB11 临时引擎名称与输入空间', async t => {
         // 切换引擎会聚焦输入框，等搜索框回弹结束再比较静态宽度。
         await page.locator('#v3Home .query').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
         for (const width of widths) {
-            await page.setViewportSize({ width, height: 900 });
+            await resizeHome(page, width);
             samples.push(await page.evaluate(() => {
                 const root=document.querySelector('#v3Home').shadowRoot;
                 const name = root.querySelector('.engine span');
