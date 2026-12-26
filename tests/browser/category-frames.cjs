@@ -130,6 +130,10 @@ test('分类原型、基线与候选双端采样',async t=>{
                         return route.abort();
                     return route.fulfill({path:path.join(prototype,file==='night.jpg'?wall+'.jpg':file)});
                 }
+                // 旧组件在首帧前返回，必须配套使用当时的启动代码。
+                if(build==='before'&&url.pathname==='/v3/')
+                    return route.fulfill({body:execFileSync('git',['show','626c278:public/index.html']),
+                        contentType:'text/html; charset=utf-8'});
                 if(build==='before'&&['/v3/home.js','/v3/surfaces.css'].includes(url.pathname))
                     return route.fulfill({body:execFileSync('git',['show','626c278:public'+url.pathname]),
                         contentType:url.pathname.endsWith('js')?'application/javascript':'text/css'});
@@ -138,7 +142,7 @@ test('分类原型、基线与候选双端采样',async t=>{
             await ctx.addInitScript(value=>location.protocol==='http:'&&localStorage.setItem('pabu.v3.night',JSON.stringify(value)),wall==='night');
             const page=await ctx.newPage();
             page.setDefaultTimeout(5000);
-            await page.goto(site.base+(build==='prototype'?'/home.html#site='+encodeURIComponent(JSON.stringify(data)):'/'));
+            await page.goto(site.base+(build==='prototype'?'/home.html#site='+encodeURIComponent(JSON.stringify(data)):build==='before'?'/v3/':'/'));
             const radios=page.locator('.category [role=radio]');
             await radios.first().waitFor();
             assert.deepEqual(await radios.allTextContents(),['全部',...data.cats]);

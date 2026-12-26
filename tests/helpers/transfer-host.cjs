@@ -138,9 +138,18 @@ async function contextFor(browser, opts, site, name, record = log) {
             return remote.call(this, { type: x.type, sdp });
         };
         window.onlyLocalPair = async () => {
-            const report = await window.RtcTransfer.pc.getStats();
-            const t = [...report.values()].find((x) => x.type === 'transport' && x.selectedCandidatePairId),
-                pair = report.get(t?.selectedCandidatePairId);
+            // 核码框出现时，Chrome 可能还没将选中候选对标为 succeeded。
+            const pc = window.RtcTransfer.pc;
+            const deadline = performance.now() + 3000;
+            let report, pair;
+            for (;;) {
+                report = await pc.getStats();
+                if (pc !== window.RtcTransfer.pc) throw Error('直连会话已变化');
+                const transport = [...report.values()].find((x) => x.type === 'transport' && x.selectedCandidatePairId);
+                pair = report.get(transport?.selectedCandidatePairId);
+                if (pair?.state === 'succeeded' || pair?.state === 'failed' || performance.now() >= deadline) break;
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
             const labels = [pair?.localCandidateId, pair?.remoteCandidateId].map((id) => {
                 const c = report.get(id);
                 return [

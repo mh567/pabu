@@ -253,6 +253,10 @@ dialog.guard33[open]{display:block}
  .screen .picker .engineOptions i{width:30px}
  .screen header .editOption{padding-inline:8px;font-size:13px}
 }
+/* 320px 视口扣除滚动条后，借用两侧留白，给引擎和输入框共留 288px。 */
+@media(max-width:355px){
+ .screen .query{margin-inline:clamp(-10px, 50% - 144px, 0px)}
+}
 @keyframes query-rebound{
  0%{scale:1} 32%{scale:1.012 1.06} 65%{scale:.998 .985} 100%{scale:1}
 }

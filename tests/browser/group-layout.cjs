@@ -69,7 +69,7 @@ for (const theme of ['classic', 'prism']) {
     });
 }
 
-const widths = [320, 360, 560, 561, 768, 769, 980, 1280, 1440];
+const widths = [320, 335, 355, 356, 360, 560, 561, 768, 769, 980, 1280, 1440];
 
 async function resizeHome(page, width) {
     await page.setViewportSize({ width, height: 900 });
@@ -151,7 +151,7 @@ test('browser: PAB11 临时引擎名称与输入空间', async t => {
                     width: innerWidth, name: name.firstChild.textContent, title: button.title, aria: button.ariaLabel,
                     badge: name.querySelector('small')?.textContent, overflow: getComputedStyle(name).textOverflow,
                     clip: name.scrollWidth - name.clientWidth, input: input.width,
-                    fits: r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom &&
+                    fits: b.left >= 0 && input.right <= innerWidth && r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom &&
                         name.scrollHeight <= name.clientHeight && b.right <= input.left && document.documentElement.scrollWidth <= innerWidth
                 };
             }));

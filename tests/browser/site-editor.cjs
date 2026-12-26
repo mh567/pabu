@@ -85,7 +85,9 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.locator('#siteCanvas .search-caption').count(), 1, '画布包含搜索说明');
     assert.equal(await page.locator('#siteCanvas .site-footer').count(), 1, '画布包含页脚');
     assert.equal(await page.locator('#siteThemeSwitcher .home-theme-trigger').count(), 1, '画布包含主题快捷入口');
-    assert.equal(await page.locator('#siteThemeSwitcher [role="option"]').count(), 3, '菜单列出全部主题');
+    assert.deepEqual(await page.locator('#siteThemeSwitcher [role="option"]').evaluateAll(
+        options => options.map(option => option.dataset.siteTheme)
+    ), ['classic', 'liquid'], '菜单仅列出经典与液态玻璃');
 
     assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'list');
     assert.equal(await page.locator('.pa-title h1').innerText(),'站点导航');
