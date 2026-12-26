@@ -132,8 +132,8 @@
             };
         };
         // 四份脚本共享一份压缩正文。外部回退也必须整组校验，开始执行后不再切换来源。
-        const coreVersion = '290';
-        const coreBatch = [{"src":"core/navigation-schema.js?v=290","integrity":"sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs"},{"src":"core/share-code.js?v=290","integrity":"sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj"},{"src":"core/local-navigation.js?v=290","integrity":"sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM"},{"src":"core/app.js?v=290","integrity":"sha384-KNw6H7W7v60rV3785JL2UBO8KxYPGWA7K08VjyDWtUmF7f9jsmk7QzyqaFSLedTe"}];
+        const coreVersion = '296';
+        const coreBatch = [{"src":"core/navigation-schema.js?v=296","integrity":"sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs"},{"src":"core/share-code.js?v=296","integrity":"sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj"},{"src":"core/local-navigation.js?v=296","integrity":"sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM"},{"src":"core/app.js?v=296","integrity":"sha384-KNw6H7W7v60rV3785JL2UBO8KxYPGWA7K08VjyDWtUmF7f9jsmk7QzyqaFSLedTe"}];
         async function verifyCore(sources) {
             if (!Array.isArray(sources) || sources.length !== 4 || coreBatch.length !== 4) throw Error('入口缺件');
             await Promise.all(sources.map(async (code, i) => {

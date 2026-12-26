@@ -63,6 +63,10 @@ test('静态图限制与分区明暗',async()=>{
     assert.ok(warm.top>warm.bottom);
     assert.equal(warm.upper.light,true);
     assert.equal(warm.lower.light,false);
+    const split=palette(Uint8Array.from([255,0,255,255,0,0,255,255]));
+    assert.ok(Math.abs(split.top-.2848)<1e-6);
+    assert.equal(split.upper.light,true);
+    assert.equal(split.lower.light,false);
     assert.equal(warm.upper.opacity,0);
     assert.equal(warm.lower.opacity,0);
     assert.equal(palette(new Uint8Array(8).fill(255)).saturation,0);

@@ -117,7 +117,7 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
             }
             if (key.url === 'https://pabu.test/.pabu-shell-integrity') {
                 const manifest = await response.json();
-                assert.equal(manifest.cache,'pabu-v290');
+                assert.equal(manifest.cache,'pabu-v296');
                 assert.match(manifest.shell['/wallpaper.js'],/^sha384-/);
                 assert.equal(Object.hasOwn(manifest.shell,'/liquid-glass.js'),false);
                 return;

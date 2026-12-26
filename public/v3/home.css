@@ -103,3 +103,7 @@
 :root[data-tinted] #syncDialog .ui-dialog :is(input,.btn,.sync-dialog-close) { background:var(--wall-field); border-color:var(--pabu-glass-rim); }
 :root[data-tinted] #syncDialog .ui-dialog .btn-primary { background:var(--wall-action); color:var(--wall-field-ink,var(--wall-dark)); }
 :root[data-wall-light] #syncDialog .sync-error { color:#912138; }
+
+:root[data-tinted] #syncDialog .sync-devices { background:var(--wall-field); border-color:var(--pabu-glass-rim); }
+:root[data-tinted] #syncDialog .ui-dialog .sync-note { color:var(--pabu-glass-sub); }
+:root[data-wall-light] #syncDialog .ui-dialog .sync-link { color:#912138; }

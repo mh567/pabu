@@ -2631,6 +2631,18 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
     --accent:var(--wall-focus); --input-top:var(--wall-field); --input-bottom:var(--wall-field);
     color:var(--text); background:var(--pabu-glass-panel); color-scheme:var(--wall-scheme);
 }
+:root[data-tinted] .container {
+    --code-string:#a4edba; --code-number:#ffd195; --code-title:#b3ddff;
+    --code-attr:#ffd4ec; --code-type:#ded2ff; --code-deletion:#ffbcc9;
+    --focus:var(--wall-focus);
+}
+:root[data-wall-light] .container {
+    --code-string:#235d37; --code-number:#754317; --code-title:#164e78;
+    --code-attr:#7d2855; --code-type:#523b84; --code-deletion:#912138;
+}
+:root[data-wall-light] #completion .completion-mark { color:#164d33; }
+:root[data-tinted] .container .title,
+:root[data-tinted] .container .error .btn { color:var(--pabu-glass-ink); }
 :root[data-tinted] body:has(>.container) { background:var(--pabu-glass-panel); }
 :root[data-tinted] .container :is(.btn,.pin-input,.status,.notice) {
     background:var(--wall-field); color:var(--pabu-glass-ink); border-color:var(--pabu-glass-rim);

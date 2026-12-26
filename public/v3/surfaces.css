@@ -558,8 +558,17 @@ dialog.guard33[open]{display:block}
 .screen[data-wall=custom] :is(.clock,header .tool,.brand){color:var(--top-ink);text-shadow:none}
 .screen[data-wall=custom][data-bright-top] :is(.brand,header .tool svg){filter:none}
 .screen[data-wall=custom] :is(footer,footer small,footer button,.catHead,.directory .site){color:var(--bottom-ink);text-shadow:none;opacity:1}
-.screen[data-wall=custom][data-bright-bottom] main:not(.editing)>section>.site{text-shadow:none}
-.screen[data-wall=custom][data-bright-bottom] main:not(.editing)>section .site .logo img[data-dark-mark]{filter:none}
+.screen[data-wall=custom] .site :is(.label,.logo){text-shadow:none}
+.screen[data-wall=custom][data-look=liquid] [data-ink=dark]{color:var(--wall-dark);--halo:white}
+.screen[data-wall=custom][data-look=liquid] [data-ink=light]{color:white;--halo:#101010}
+.screen[data-wall=custom][data-look=liquid] [data-seam]{
+ text-shadow:1px 0 var(--halo),-1px 0 var(--halo),0 1px var(--halo),0 -1px var(--halo),0 0 2px var(--halo)
+}
+.screen[data-wall=custom][data-bright-bottom] main .site .logo:not([data-ink]) img[data-dark-mark],
+.screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none}
+.screen[data-wall=custom] .directory .logo[data-ink=light] img[data-dark-mark]{filter:brightness(0) invert(1)}
+.screen[data-wall=custom] .directory .logo{background:none;box-shadow:none}
+.screen[data-wall=custom] .directory .catHead small{color:inherit}
 .screen[data-wall=custom] main.editing>section,
 .screen[data-wall=custom].textOnly main>section{--face:hsl(var(--tone) 15% / .88);--ink:white}
 .screen[data-wall=custom][data-bright-bottom] main.editing>section,

@@ -137,7 +137,11 @@ function Home({app,root,revision,onReady}) {
         const service=watchWallpaper((record,url)=>{
             if(!record)return setCustom(null)
             const tint=zone=>'rgb('+(zone.light?'255 255 255':'0 0 0')+' / '+zone.opacity+')'
-            const shade='linear-gradient('+tint(record.upper)+' 42%,'+tint(record.lower)+' 56%)'
+            const {upper,lower}=record
+            // For matching ink keep at least the required opacity on each side.
+            // Opposite inks crossfade, with local halos inside the transition.
+            const middle=upper.light===lower.light ? tint(upper.opacity>lower.opacity?upper:lower)+' 50%,' : ''
+            const shade='linear-gradient('+tint(upper)+' 38%,'+middle+tint(lower)+' 62%)'
             setCustom({ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
                 upper:record.upper.light,lower:record.lower.light})
         },setWallError)
@@ -209,6 +213,47 @@ function Home({app,root,revision,onReady}) {
             html.style.removeProperty('--v3-ratio')
         }
     },[wall,wallId])
+    // The scene stays fixed while individual captions and marks scroll.
+    // Observe boundary crossings without measuring every tile on scroll.
+    useLayoutEffect(()=>{
+        if(!custom || custom.upper===custom.lower)return
+        const screen=root.querySelector('.screen')
+        const elements=screen.querySelectorAll([
+            '.clock time,.clock p,footer small,footer button,.empty',
+            '.directory .site :is(.label,.logo)',
+            '.screen:not(.textOnly) main:not(.editing)>section>.site :is(.label,.logo)'
+        ].join(','))
+        let observer,band
+        function track(){
+            observer?.disconnect()
+            band?.disconnect()
+            const middle=innerHeight/2
+            observer=new IntersectionObserver(entries=>{
+                for(const {target,boundingClientRect:box} of entries){
+                    const light=box.top+box.height/2<middle ? custom.upper : custom.lower
+                    target.dataset.ink=light?'dark':'light'
+                }
+            },{rootMargin:'100% 0px -'+middle+'px 0px',threshold:[0,.5,1]})
+            band=new IntersectionObserver(entries=>{
+                for(const {target,isIntersecting} of entries)target.toggleAttribute('data-seam',isIntersecting)
+            },{rootMargin:'-'+innerHeight*.38+'px 0px'})
+            elements.forEach(el=>{
+                observer.observe(el)
+                band.observe(el)
+            })
+        }
+        track()
+        window.addEventListener('resize',track)
+        return ()=>{
+            observer.disconnect()
+            band.disconnect()
+            window.removeEventListener('resize',track)
+            elements.forEach(el=>{
+                el.removeAttribute('data-ink')
+                el.removeAttribute('data-seam')
+            })
+        }
+    },[root,custom,editing,directory,data,group,fold,match,prefs.clock])
     async function withEditDraft(apply){
         const panelRequest=editRequest.current
         const sequence=++panelRequest.sequence

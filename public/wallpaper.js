@@ -56,12 +56,30 @@ function inspect(view) {
 
 // Use the dimmest or brightest sampled background to limit the scrim to
 // what this part of the photograph needs. Flat white and black stay intact.
+function linear(channel) {
+    return channel<=.04045 ? channel/12.92 : ((channel+.055)/1.055)**2.4
+}
+function luminance([r,g,b],scale=1,offset=0) {
+    return .2126*linear(r*scale+offset)+.7152*linear(g*scale+offset)+.0722*linear(b*scale+offset)
+}
 function zone(samples) {
-    const average=samples.reduce((a,b)=>a+b,0)/samples.length
-    const light=average>=.54
-    const low=Math.min(...samples), high=Math.max(...samples)
-    const opacity=light ? (.61-low)/(1-low || 1) : (high-.39)/(high || 1)
-    return {light,average,opacity:Math.max(0,opacity)}
+    const average=samples.reduce((sum,rgb)=>sum+luminance(rgb),0)/samples.length
+    const light=average>=.2
+    // CSS composites in sRGB. Check the resulting linear luminance against
+    // white or the darkest ink token (12% lightness, saturation <=32%).
+    let opacity=0
+    for (const rgb of samples) {
+        const readable=a=>light ? luminance(rgb,1-a,a)>=.29 : luminance(rgb,1-a)<=.15
+        if (readable(opacity)) continue
+        let high=1
+        while (high-opacity>.002) {
+            const mid=(opacity+high)/2
+            if (readable(mid)) high=mid
+            else opacity=mid
+        }
+        opacity=high
+    }
+    return {light,average,opacity}
 }
 
 export function palette(data) {
@@ -69,14 +87,14 @@ export function palette(data) {
     const values=[]
     for (let i=0;i<data.length;i+=4) {
         r+=data[i]; g+=data[i+1]; b+=data[i+2]
-        values.push((.2126*data[i]+.7152*data[i+1]+.0722*data[i+2])/255)
+        values.push([data[i]/255,data[i+1]/255,data[i+2]/255])
     }
     const count=values.length
     const upper=zone(values.slice(0,count/2)), lower=zone(values.slice(count/2))
     const spread=(Math.max(r,g,b)-Math.min(r,g,b))/count
     const hue=Math.round(360+Math.atan2(Math.sqrt(3)*(g-b),2*r-g-b)*180/Math.PI)%360
     return {hue,saturation:spread<6?0:Math.min(32,Math.round(12+spread/3)),
-        top:upper.average,bottom:lower.average,upper,lower}
+        linear:true,top:upper.average,bottom:lower.average,upper,lower}
 }
 
 function sample(image,aspect=image.width/image.height) {
@@ -169,7 +187,7 @@ export function watchWallpaper(render,report=()=>{}) {
         url=render && record ? URL.createObjectURL(record.blob) : null
         current=render ? record : record && {id:record.id}
         root.toggleAttribute('data-tinted',!!record)
-        root.toggleAttribute('data-wall-light',!!record && record.top+record.bottom>=1.08)
+        root.toggleAttribute('data-wall-light',!!record && record.top+record.bottom>=(record.linear ? .4 :1.08))
         root.style.setProperty('--wall-hue',record ? String(record.hue) : '')
         root.style.setProperty('--wall-sat',record ? record.saturation+'%' : '')
         render?.(record,url)

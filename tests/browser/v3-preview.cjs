@@ -19,6 +19,17 @@ test('液态预览最终快照使用导航草稿和已保存的站点行为，�
     }));
     await site.start();
     const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    let reads = 0;
+    await ctx.exposeFunction('previewWallpaperRead', () => { reads++; });
+    await ctx.addInitScript(() => {
+        if (window === window.top) return;
+        const open = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function(name, ...args) {
+            if (name === 'pabu-wallpaper') window.previewWallpaperRead();
+            return open.call(this, name, ...args);
+        };
+        window.observedOpen = IDBFactory.prototype.open;
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(10000);
     await page.goto(site.base + '/admin/');
@@ -48,6 +59,7 @@ test('液态预览最终快照使用导航草稿和已保存的站点行为，�
             const frame = page.frameLocator('.site-preview iframe');
             const screen = frame.locator('.staticPreview .screen[data-wall=sky]');
             await screen.waitFor();
+            assert.ok(await screen.evaluate(() => window.observedOpen === IDBFactory.prototype.open));
             assert.equal(await screen.evaluate(el => el.getRootNode() === document.querySelector('.staticPreview').shadowRoot), true);
             assert.equal(await frame.locator('#grid').count(), 0);
             assert.equal(await screen.locator('[role=radio]').last().textContent(), '仅草稿');
@@ -67,4 +79,5 @@ test('液态预览最终快照使用导航草稿和已保存的站点行为，�
         await page.locator('#siteDiscard:disabled').waitFor({ state: 'attached' });
     }
     await ctx.close();
+    assert.equal(reads, 0);
 });
