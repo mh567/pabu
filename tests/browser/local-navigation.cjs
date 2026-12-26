@@ -48,7 +48,7 @@ test('browser: visitor navigation changes persist through reload', async t => {
     t.after(() => browser.close());
     const context = await browser.newContext();
     const page = await context.newPage();
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#layoutBtn').waitFor({ state: 'visible', timeout: 3000 });
     await page.locator('#layoutBtn').click();
@@ -68,7 +68,7 @@ async function setup(t, options = {}) {
     const context = await browser.newContext(options);
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#homeThemeSwitcherTrigger').click();
     await page.locator('[data-home-theme="classic"]').click();
@@ -157,7 +157,7 @@ test('browser: competing tabs retain unfinished input and reject a stale write',
     const { page, context, app } = await setup(t);
     const other = await context.newPage();
     other.setDefaultTimeout(6000);
-    await other.goto(app.base);
+    await other.goto(app.base + '/classic/');
     await other.locator('#app').waitFor({ state: 'visible' });
     await settings(page, { engines: true });
     await engines(page, [{ id: 'mine', name: 'My unsaved engine', url: 'https://mine.example/?q=' }], 'mine');
@@ -218,7 +218,7 @@ test('browser: browser restart, offline revisit and service worker upgrade retai
     const launch = () => chromium.launchPersistentContext(profile, { headless: true, channel: 'chrome' });
     context = await launch();
     let page = await context.newPage(); page.setDefaultTimeout(8000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#layoutBtn').click();
     await page.getByRole('button', { name: '＋ 添加分类', exact: true }).click();
@@ -227,7 +227,7 @@ test('browser: browser restart, offline revisit and service worker upgrade retai
     await context.close(); context = await launch();
     page = await context.newPage(); page.setDefaultTimeout(8000);
     await context.setOffline(true);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.getByRole('heading', { name: 'Restart survives', exact: true }).waitFor();
     await context.setOffline(false);
     const sw = path.join(app.dir, 'public/sw.js');
@@ -288,7 +288,7 @@ test('browser: delayed administrator confirmation never replaces local navigatio
     await app.start();
     const browser = await chromium.launch(); t.after(() => browser.close());
     const context = await browser.newContext(); const page = await context.newPage(); page.setDefaultTimeout(8000);
-    await page.goto(app.base); await page.locator('#app').waitFor({ state: 'visible' });
+    await page.goto(app.base + '/classic/'); await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#layoutBtn').click();
     await page.getByRole('button', { name: '＋ 添加分类', exact: true }).click();
     await page.locator('.ui-dialog input').fill('Ordinary kept'); await submit(page); await saved(page);
@@ -355,11 +355,11 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     const browser = await chromium.launch(); t.after(() => browser.close());
     const context = await browser.newContext(); const page = await context.newPage(); page.setDefaultTimeout(8000);
     const requests = []; page.on('request', request => requests.push(new URL(request.url()).pathname));
-    await page.goto(app.base); await page.locator('#app').waitFor({ state: 'visible' });
+    await page.goto(app.base + '/classic/'); await page.locator('#app').waitFor({ state: 'visible' });
     const originalHeading = await page.locator('#grid h2').first().textContent();
     const following = await browser.newContext();
     const untouched = await following.newPage();
-    await untouched.goto(app.base);
+    await untouched.goto(app.base + '/classic/');
     await untouched.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#homeThemeSwitcherTrigger').click();
     await page.locator('[data-home-theme="classic"]').click();
@@ -378,7 +378,7 @@ test('browser and HTTP: saving new site navigation leaves existing local data un
     await untouched.getByRole('heading', { name: 'New site navigation', exact: true }).waitFor();
     await following.close();
     const freshContext = await browser.newContext(); const fresh = await freshContext.newPage();
-    await fresh.goto(app.base);
+    await fresh.goto(app.base + '/classic/');
     await fresh.getByRole('heading', { name: 'New site navigation', exact: true }).waitFor();
     await freshContext.close();
     await settings(page, { data: true }); await page.locator('#localResetBtn').click();
@@ -417,7 +417,7 @@ test('browser: stale writes are rejected even without BroadcastChannel', async t
     await context.addInitScript(() => { delete window.BroadcastChannel; });
     await page.reload(); await page.locator('#app').waitFor({ state: 'visible' });
     const other = await context.newPage(); other.setDefaultTimeout(8000);
-    await other.goto(app.base); await other.locator('#app').waitFor({ state: 'visible' });
+    await other.goto(app.base + '/classic/'); await other.locator('#app').waitFor({ state: 'visible' });
     await settings(page, { engines: true });
     await changeTheme(other); await saved(other);
     await page.getByLabel('引擎 1 名称', { exact: true }).fill('Stale candidate');
@@ -434,7 +434,7 @@ test('browser: failure to create the first local copy is explicit and does not c
     const context = await browser.newContext();
     await context.addInitScript(() => { window.restorePut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { throw new DOMException('initial quota exhausted', 'QuotaExceededError'); }; });
     const page = await context.newPage(); page.setDefaultTimeout(6000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     assert.match(await page.locator('#localNavigationStatus').textContent(), /未能保存到本机/);
     assert.notEqual(await page.locator('#localNavigationStatus').textContent(), '仅保存在本机');

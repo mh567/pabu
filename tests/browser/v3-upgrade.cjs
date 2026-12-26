@@ -25,6 +25,7 @@ async function open(t,oldCore,oldHome,mode,wall){
         id:'s'+i,title:'书签'+i,url:site.base+'/site/'+i
     }))}];
     const html=asset(oldCore,'index.html'),bundle=asset(oldHome,'v3/home.js');
+    const entry=oldCore?'/v3/':'/';
     const version=html.toString().match(/const coreVersion = '(\d+)'/)[1];
     if(oldCore)assert.equal(version,'218');
     const browser=await chromium.launch();
@@ -34,7 +35,7 @@ async function open(t,oldCore,oldHome,mode,wall){
         const url=new URL(route.request().url());
         if(url.origin!==site.base)return route.abort();
         if(url.pathname==='/api/config')return route.fulfill({json:config});
-        if(url.pathname==='/v3/')return route.fulfill({body:html,contentType:'text/html; charset=utf-8'});
+        if(url.pathname===entry)return route.fulfill({body:html,contentType:'text/html; charset=utf-8'});
         if(url.pathname==='/v3/home.js')return route.fulfill({body:bundle,contentType:'text/javascript; charset=utf-8'});
         if(oldCore&&/^\/core\/(navigation-schema|share-code|local-navigation|app)\.js$/.test(url.pathname))return route.fulfill({body:asset(true,url.pathname.slice(1)),contentType:'text/javascript'});
         return route.continue();
@@ -44,7 +45,7 @@ async function open(t,oldCore,oldHome,mode,wall){
     const loaded=[];
     page.on('response',r=>{
         const name=new URL(r.url()).pathname;
-        if(['/v3/','/v3/home.js'].includes(name))loaded.push(r.body().then(hash));
+        if([entry,'/v3/home.js'].includes(name))loaded.push(r.body().then(hash));
     });
     await page.addInitScript(({mode,wall})=>{
         if(mode==='short')localStorage.setItem('pabu.v3.dir','true');
@@ -90,7 +91,7 @@ async function open(t,oldCore,oldHome,mode,wall){
             return result;
         };
     },{mode,wall});
-    await page.goto(site.base+'/v3/',{waitUntil:'domcontentloaded'});
+    await page.goto(site.base+entry,{waitUntil:'domcontentloaded'});
     if(mode.startsWith('changed')||mode==='timeout'){
         await page.waitForFunction(()=>window.waiting);
         await page.evaluate(()=>{

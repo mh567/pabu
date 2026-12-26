@@ -49,7 +49,7 @@ const METHODS = [
     'syncTaskOwner', 'pendingNeedsReview', 'hasOrphanPending', 'quotaRefused', 'saveQuotaRefusal', 'syncQuotaBlocked', 'ensureSyncPending', 'acquireSyncClaim', 'releaseSyncClaim', 'uploadOnce', 'confirmSyncUpload',
     'handleSyncUploadFailure', 'handleSyncConflict', 'fetchSyncCloud', 'validateSyncCloud', 'reconcileAgedPending',
     'syncPullCheck', 'applyCloudConfig', 'watchPersonalPause', 'startSyncPolling', 'stopSyncPolling', 'stopSyncTimers', 'cancelSyncUploads',
-    'syncSettledStatus', 'syncPayloadKey', 'syncClaimHeldElsewhere', 'loadSyncState', 'bindSyncChannel',
+    'syncSettledStatus', 'syncPayloadKey', 'migratedSyncKey', 'syncClaimHeldElsewhere', 'loadSyncState', 'bindSyncChannel',
     'onSyncVisibilityChange', 'onSyncOnline', 'onSyncOffline', 'notifySyncPeers', 'resolveSyncConflict', 'clearSyncConnection',
     'writeSyncWithEpochRetry', 'refreshSyncRecord', 'stopSyncLocal', 'syncTerminalOf', 'canHandleSyncReadError', 'handleSyncTerminal', 'applySyncHalt', 'retrySyncAfterHalt',
     'canRunOrdinarySync', 'syncContextSnapshot', 'syncContextHeld', 'waitForSession',

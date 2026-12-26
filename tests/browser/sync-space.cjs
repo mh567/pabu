@@ -41,7 +41,7 @@ async function device(browser, app, tabs = 1) {
     for (let i = 0; i < tabs; i++) {
         const page = await context.newPage();
         page.setDefaultTimeout(8000);
-        await page.goto(app.base);
+        await page.goto(app.base + '/classic/');
         await page.locator('#app').waitFor({ state: 'visible' });
         pages.push(page);
     }
@@ -90,7 +90,7 @@ async function checkInterruptedReads(browser, site) {
     const context = await browser.newContext({serviceWorkers:'block'});
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    await page.goto(site.base+'/v3/');
+    await page.goto(site.base+'/');
     await page.waitForFunction(()=>window.app?.localStore && !app.syncRestoring && !app.localPending && !app.identityPending);
     const join = async () => page.evaluate(async pass=>{
         app.syncProof=await app.deriveSyncProof(pass);
@@ -160,7 +160,7 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     // 它一加载读到的就是同一条记录，也就是同一份设备凭据。
     const second = await context.newPage();
     second.setDefaultTimeout(8000);
-    await second.goto(app.base);
+    await second.goto(app.base + '/classic/');
     await second.locator('#app').waitFor({ state: 'visible' });
     await second.locator('#syncBtn').waitFor();
     await second.waitForFunction(() => !!window.app.syncConnection && !!window.app.syncPollTimer, null, { timeout: 8000 });
@@ -181,7 +181,7 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     },{times:1});
     const badge = third.locator('#v3Home .tool[data-state]');
     try {
-        await third.goto(app.base+'/v3/',{waitUntil:'domcontentloaded'});
+        await third.goto(app.base+'/',{waitUntil:'domcontentloaded'});
         await third.waitForFunction(()=>!!window.app?.syncChecking,null,{timeout:8000});
         await badge.waitFor();
         assert.notEqual(await badge.getAttribute('data-state'),'synced');

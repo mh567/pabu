@@ -1,7 +1,6 @@
 /* Pabu · shared by document pages and the v3 shadow host. See DESIGN.md. */
 :root {
     --pabu-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --pabu-font-prism: "Sylph Inter Tight", var(--pabu-font-ui);
     --pabu-text-small: 12px;
     --pabu-text-body: 14px;
     --pabu-text-label: 15px;
@@ -2138,7 +2137,7 @@ body { font-family: var(--pabu-font-ui); }
 .bookmarks { grid-template-columns: repeat(auto-fill,96px); gap: 8px; }
 /* 桌面常规正文每行 42px，行距 8px。编辑、预览、图标及液态目录沿用完整布局。 */
 @media screen and (min-width: 1024px) {
-    :root:is([data-theme-style="classic"],[data-theme-style="prism"]) #grid:not(.is-editing) .bookmarks.text-grid {
+    :root[data-theme-style="classic"] #grid:not(.is-editing) .bookmarks.text-grid {
         content-visibility: auto;
         contain-intrinsic-block-size: auto var(--text-grid-height);
         overflow-clip-margin: 12px;
@@ -2220,7 +2219,7 @@ body { font-family: var(--pabu-font-ui); }
 @media (max-width: 600px) { .app { padding: 25px 12px 48px; } .header { margin-bottom: 0; } .search-caption { flex-wrap: wrap; margin: 10px 0 22px; } .search-caption kbd { display: none; } .caption-action { min-height: 36px; padding: 6px 12px; font-size: 12px; } .bookmarks { grid-template-columns: repeat(auto-fill,96px); gap: 8px; }
 /* 桌面常规正文每行 42px，行距 8px。编辑、预览、图标及液态目录沿用完整布局。 */
 @media screen and (min-width: 1024px) {
-    :root:is([data-theme-style="classic"],[data-theme-style="prism"]) #grid:not(.is-editing) .bookmarks.text-grid {
+    :root[data-theme-style="classic"] #grid:not(.is-editing) .bookmarks.text-grid {
         content-visibility: auto;
         contain-intrinsic-block-size: auto var(--text-grid-height);
         overflow-clip-margin: 12px;
@@ -2499,7 +2498,7 @@ body { font-family: var(--pabu-font-ui); }
 .home-theme-toolbar { position: absolute; top: 8px; right: 30px; display: flex; justify-content: flex-end; margin: 0; }
 /* 当前主题 + 向下展开的菜单。经典主题的背板自带可见边框与顶边受光，
     入口若再画实体胶囊会像贴在上沿的浮块；这里用无底无边的轻量入口，
-    悬停与展开时才浮出底色。棱镜在 themes.css 里恢复玻璃胶囊。
+    悬停与展开时才浮出底色。
     菜单宽度由 JS 取触发按钮宽度，保持两者等宽。
     去除小箭头与对勾，样式与编辑状态设置选框保持一致。 */
 .home-theme-switcher { display: inline-flex; }

@@ -254,12 +254,22 @@
             });
         }
         /** 读同步连接记录。从未写过时返回 undefined。 */
-        async readSync() {
+        async readSync(migrateKey) {
             const db = await this.open();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction('navigation');
                 const request = tx.objectStore('navigation').get(SYNC_KEY);
-                tx.oncomplete = () => { try { resolve(checkSync(request.result)); } catch (e) { reject(e); } };
+                // 只在恢复同步基线时同事务读取原始导航。不能从已转换的经典主题反推旧主题。
+                const ordinary = migrateKey && tx.objectStore('navigation').get('ordinary');
+                tx.oncomplete = () => {
+                    try {
+                        const record = checkSync(request.result);
+                        if (record?.uploadedPayloadKey && ordinary?.result?.config) {
+                            record.uploadedPayloadKey = migrateKey(record.uploadedPayloadKey, ordinary.result.config);
+                        }
+                        resolve(record);
+                    } catch (e) { reject(e); }
+                };
                 tx.onabort = () => reject(tx.error || new Error('无法读取本地同步状态'));
             });
         }

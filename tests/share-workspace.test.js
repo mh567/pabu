@@ -30,7 +30,7 @@ test('PAB29 首页 Enter 进入嵌入取件，已忽略的相同码仍可搜索'
 });
 test('PAB31 独立收发和两类取件路由加载同一收发入口',async t=>{
     const site=await installation(t); await site.start();
-    for(const path of ['/share.html','/p/'+'a'.repeat(26),'/f/lake-317']){
+    for(const path of ['/share','/classic/share','/p/'+'a'.repeat(26),'/f/lake-317']){
         const res=await site.request(path);
         assert.equal(res.status,200);
         assert.match(await res.text(),/data-share src="\/app.js"/);
@@ -285,6 +285,14 @@ function standaloneShare(extra={}){
     vm.runInNewContext(read('app.js'),ctx,{filename:require.resolve('../public/app.js')});
     return {ctx,window,app:window.app,document,node,tabs,events};
 }
+
+test('独立收发按路径启动对应版本', () => {
+    for (const pathname of ['/share', '/share/', '/classic/share', '/classic/share/']) {
+        const {app} = standaloneShare({location:{origin, pathname}});
+        assert.equal(app.v3, !pathname.startsWith('/classic/'));
+        assert.equal(app.shareOnly, true);
+    }
+});
 
 test('独立收发实际启动，切换页签复用同一嵌入页，嵌入模式跟随正文高度',async()=>{
     const {ctx,window,app,document,node,tabs,events}=standaloneShare();
@@ -980,10 +988,25 @@ test('新版收发卡片在提交前校验有效期与 PIN，离开工作区不�
     assert.deepEqual(calls,[['内容','0123',60],['内容',null,60]]);
 });
 
-test('文本和文件直达仅从同源新版首页、收发页返回新版', async()=>{
+test('独立收发继续取件时清除取件地址并保留版本', async () => {
+    for (const pathname of ['/share', '/classic/share']) {
+        const urls = [];
+        const {app} = standaloneShare({location:{origin,pathname}, history:{
+            replaceState(_state, _title, url){urls.push(url);}
+        }});
+        desk(app);
+        app.confirmAction = async () => true;
+        await app.clearShareReceipt(false);
+        assert.deepEqual(urls, [pathname]);
+    }
+});
+
+test('文本和文件直达默认返回新版，同源旧版保留旧版', async()=>{
     for(const pathname of ['/p/example','/f/example']){
-        for(const [referrer,v3] of [[origin+'/v3/',true],[origin+'/v3/share/',true],['',false],
-            [origin+'/',false],[origin+'/v3/admin/',false],['https://outside.test/v3/',false]]){
+        for(const [referrer,v3] of [[origin+'/share/',true],['',true],
+            [origin+'/',true],[origin+'/classic/',false],[origin+'/classic/share',false],[origin+'/classic/share/',false],
+            ['https://outside.test/classic/share',true],
+            [origin+'/admin/',true],['https://outside.test/classic/',true]]){
             const {app,node}=standaloneShare({referrer,location:{origin,pathname}});
             assert.equal(app.v3,v3);
             let close;

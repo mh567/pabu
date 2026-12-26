@@ -347,10 +347,26 @@ test('干净后台接收远端后重绑系统设置，旧会话响应不能替�
     assert.equal(app.navigationRevision, 2);
 });
 
+for (const path of ['/admin', '/admin/', '/classic/admin', '/classic/admin/']) {
+    test('取消后台登录返回对应首页 '+path, async () => {
+        const {ctx} = fixture();
+        ctx.location.pathname = path;
+        ctx.document.documentElement = {dataset:{}, classList:{add(){}}};
+        ctx.document.createElement = () => ({});
+        ctx.document.head = {append(){}};
+        vm.runInContext(read('index.html').match(/<script>([\s\S]+?)<\/script>/)[1],ctx);
+        class Startup extends ctx.window.test.App { init() {} }
+        const app = new Startup();
+        app.showUiDialog = async () => null;
+        await app.openAdmin();
+        assert.equal(ctx.location.href, path.startsWith('/classic/') ? '/classic/' : '/');
+    });
+}
+
 test('管理页首屏和构造器跳过个人外观及临时引擎偏好', () => {
     const keys = [];
     const context = { window:{}, location:{pathname:'/admin'}, localStorage:{getItem:key => keys.push(key)},
-        document:{readyState:'loading', addEventListener(){}, querySelector(){}, documentElement:{dataset:{},classList:{add(){}}}},
+        document:{readyState:'loading', addEventListener(){}, querySelector(){}, createElement:()=>({}), head:{append(){}}, documentElement:{dataset:{},classList:{add(){}}}},
         fetch:async()=>({ok:true,json:()=>({})}), console, AbortController, crypto };
     vm.runInNewContext(read('index.html').match(/<script>([\s\S]+?)<\/script>/)[1],context);
     vm.runInNewContext(read('app.js').replace('    let app;', '    App.prototype.init = () => {}; new App(); let app;'),context);
@@ -586,7 +602,7 @@ test('退出互斥，回执丢失核对会话后清空后台 DOM',async()=>{
     await Promise.all([app.logoutAdmin(),app.logoutAdmin()]);
     assert.equal(count,1);
     assert.equal(nodes.get('#modalBody').empty,true);
-    assert.equal(ctx.location.href,'/');
+    assert.equal(ctx.location.href,'/classic/');
 });
 
 test('退出结果未知时保留草稿并锁定，重试确认有效或切换代次后保护新会话',async()=>{
@@ -714,8 +730,8 @@ test('导出 JSON 文件往返，恢复后仅发布导航，取回原稿仍有�
     assert.ok(app.sectionDirty('settings') && app.sectionDirty('site'));
 });
 
-test('三主题窄屏预览的每个空分类有独立名称，混合及全空均保留',()=>{
-    for(const themeStyle of ['classic','prism','liquid']) for(const mixed of [true,false]){
+test('双主题窄屏预览的每个空分类有独立名称，混合及全空均保留',()=>{
+    for(const themeStyle of ['classic','liquid']) for(const mixed of [true,false]){
         const {app}=fixture();
         const config={...base(),themeStyle};
         if(!mixed) config.categories=[];
@@ -753,14 +769,14 @@ test('液态预览与首页共用品牌和页脚布局，挂载全程限定在�
 test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页预取',async t=>{
     const server=await require('./helpers/installation').installation(t);
     await server.start();
-    for(const route of ['/admin/','/admin']){
+    for(const route of ['/admin/','/admin','/classic/admin','/classic/admin/']){
         const markup=await (await server.request(route)).text();
         const origin=new URL(route,server.base);
         const baseUrl=new URL(markup.match(/<base href="([^"]+)"/)?.[1]||'',origin);
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=254'));
+        assert.ok(assets.includes('core/app.js?v=260'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -768,7 +784,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         }
         const calls=[];
         vm.runInNewContext(markup.match(/<script>([\s\S]+?)<\/script>/)[1],{
-            window:{},location:origin,document:{documentElement:{dataset:{},classList:{add(){}}}},
+            window:{},location:origin,document:{createElement:()=>({}),head:{append(){}},documentElement:{dataset:{},classList:{add(){}}}},
             fetch:async path=>{calls.push(path);return {ok:true,json:()=>({})};}
         });
         assert.deepEqual(calls,[]);
@@ -2552,7 +2568,7 @@ test('正式启动 当前首次导航 401 执行失效清理，禁止自动重�
     assert.equal(app.sessionTrusted,false);
     assert.equal(app.siteLoaded,false);
     assert.equal(app.administratorChecking,false);
-    assert.equal(ctx.location.href,'/');
+    assert.equal(ctx.location.href,'/classic/');
 });
 
 test('正式启动 超时身份在下一轮打开后迟到 401 保留管理输入',async()=>{
@@ -2893,7 +2909,7 @@ for (const path of ['/admin','/admin/']) for (const retry of [true,false]) {
         await advance(0);
         assert.deepEqual(dialogs,retry ? ['登录已失效','进入管理'] : ['登录已失效']);
         assert.equal(events.renders,Number(retry));
-        assert.equal(ctx.location.href,retry ? undefined : '/');
+        assert.equal(ctx.location.href,retry ? undefined : '/classic/');
         assert.equal(app.authenticated,retry);
         assert.notEqual(app.navigationRevision,999);
     });
@@ -2944,7 +2960,7 @@ for (const path of ['/admin','/admin/']) for (const mode of ['接管断网','接
         assert.equal(app.authenticated,false);
         if (takeover) initial.resolve(Response.json({authenticated:true,trusted:true}));
         await advance(0);
-        assert.equal(ctx.location.href,mode === '接管取消' ? '/' : undefined);
+        assert.equal(ctx.location.href,mode === '接管取消' ? '/classic/' : undefined);
         assert.equal(attempts,1);
         again.resolve(entry);
         await opening;
@@ -3871,7 +3887,7 @@ for (const path of ['/admin','/admin/']) for (const mode of [
         assert.equal(attempts,1);
         assert.equal(nav,rejected||locked?0:1);
         assert.equal(events.renders,nav);
-        assert.equal(ctx.location.href,rejected||locked?'/':undefined);
+        assert.equal(ctx.location.href,rejected||locked?'/classic/':undefined);
     });
 }
 
@@ -4450,3 +4466,24 @@ test('混合排序后台列表新增追加到全部末尾',async()=>{
     const saved=schema.validate(app.siteCandidate('site'));
     assert.deepEqual(Array.from(schema.allBookmarks(saved),b=>b.title),['初始','原有','追加项']);
 });
+
+for (const tab of ['settings', 'site']) for (const mode of ['dark', 'auto', 'light']) {
+    test('旧版预览沿用经典明暗 ' + tab + ' ' + mode, () => {
+        const { app, ctx } = fixture();
+        const root = ctx.document.documentElement = {
+            dataset: {}, setAttribute(k,v) { this[k]=v; }, removeAttribute(k) { delete this[k]; }
+        };
+        Object.assign(app, { classic:true, adminTab:tab, siteConfig:{...base(), themeStyle:'liquid', theme:mode} });
+        app.configSnapshot = JSON.stringify(app.siteConfig);
+        app.applySitePreviewTheme();
+        assert.equal(root.dataset.themeStyle, 'classic');
+        assert.equal(root['data-theme'] ?? 'auto', mode);
+        assert.equal(app.siteConfig.themeStyle, 'liquid');
+        const grid = { querySelectorAll: () => [] };
+        const preview = { dataset:{}, querySelector:() => grid };
+        app.renderGrid = app.renderSiteHeader = () => {};
+        app.renderSitePreview(preview, app.siteConfig);
+        assert.equal(preview.dataset.themeStyle, 'classic');
+        assert.equal(preview.dataset.theme ?? 'auto', mode);
+    });
+}

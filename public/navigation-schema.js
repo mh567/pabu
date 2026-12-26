@@ -4,18 +4,18 @@ const FIELDS = ['theme', 'themeStyle', 'showBookmarkIcons', 'searchEngine', 'sea
 // 新主题在此注册；样式集中在 themes.css，明暗偏好独立保留。
 const THEMES = Object.freeze({
     classic: Object.freeze({ name: '经典', mode: null }),
-    prism: Object.freeze({ name: '棱镜', mode: 'dark' }),
     liquid: Object.freeze({ name: '液态玻璃', mode: 'light' })
 });
-const LEGACY_THEMES = Object.freeze({ graphite: 'prism' });
+const LEGACY_THEMES = Object.freeze({ graphite: 'classic', prism: 'classic' });
 function normalizeLegacy(config) {
-    if (config && typeof config === 'object' && Object.hasOwn(LEGACY_THEMES, config.themeStyle)) {
+    if (config && typeof config === 'object' && typeof config.themeStyle === 'string' && Object.hasOwn(LEGACY_THEMES, config.themeStyle)) {
         config.themeStyle = LEGACY_THEMES[config.themeStyle];
     }
     return config;
 }
-function appearance(config) {
-    const style = Object.hasOwn(THEMES, config.themeStyle) ? config.themeStyle : 'prism';
+function appearance(config, classicEdition = false) {
+    const requested = classicEdition && config.themeStyle === 'liquid' ? 'classic' : config.themeStyle;
+    const style = Object.hasOwn(THEMES, requested) ? requested : 'classic';
     return { style, mode: THEMES[style].mode || config.theme || 'auto' };
 }
 function fail(message, status = 400) { throw Object.assign(new Error(message), { status }); }

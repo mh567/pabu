@@ -95,7 +95,7 @@
                     };
                     const values = await this.showUiDialog({ loginSignal, title: this.v3 ? '管理后台登录' : '进入管理', fields: [{ label: '管理密码', type: 'password' }], options: [{ name: 'trustDevice', kind: 'checkbox', value: '1', label: '信任此设备（30 天内免重复登录）', hint: '不勾选则本次登录 24 小时后自动退出' }] });
                     if (!loginCurrent()) return;
-                    if (!values?.values[0]) { if (this.adminPage) location.href = this.v3 ? '/v3/' : '/'; return; }
+                    if (!values?.values[0]) { if (this.adminPage) location.href = this.v3 ? '/' : '/classic/'; return; }
                     const unconfirmed = () => retryLogin('登录结果未确认，请检查网络后重新输入密码。', '登录未完成');
                     let response;
                     try {
@@ -127,7 +127,7 @@
                     if (passwordChangeRequired) {
                         this.passwordChangeRequired = true;
                         await this.changePassword();
-                        if (epoch === this.privateEpoch && this.adminPage && !this.authenticated) location.href = this.v3 ? '/v3/' : '/';
+                        if (epoch === this.privateEpoch && this.adminPage && !this.authenticated) location.href = this.v3 ? '/' : '/classic/';
                         return;
                     }
                     this.privateEpoch = (this.privateEpoch || 0) + 1;
@@ -751,7 +751,7 @@
             }
 
             renderSitePreview(host, candidate) {
-                const appearance = window.NavigationSchema.appearance(candidate);
+                const appearance = window.NavigationSchema.appearance(candidate, this.classic);
                 host.dataset.themeStyle = appearance.style;
                 if (appearance.mode !== 'auto') host.dataset.theme = appearance.mode;
                 if (appearance.style === 'liquid') host.dataset.pabuScene = 'night';
@@ -778,7 +778,7 @@
                 const preview = document.implementation.createHTMLDocument('访客首页预览');
                 preview.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/themes.css">');
                 preview.body.innerHTML = '<div class="app"><div class="backboard"><div class="home-theme-toolbar"><div class="home-theme-switcher"><span class="home-theme-trigger"><span class="home-theme-trigger-label"></span></span></div></div><header class="header"></header><main id="grid" class="grid site-preview-grid"></main></div></div>';
-                const style = window.NavigationSchema.appearance(candidate).style;
+                const style = window.NavigationSchema.appearance(candidate, this.classic).style;
                 preview.querySelector('.home-theme-trigger-label').textContent = window.NavigationSchema.THEMES[style].name;
                 const board = preview.querySelector('.backboard');
                 const canvas = $('#siteCanvas');
@@ -1163,7 +1163,7 @@
                     }
                     this.clearPrivateState();
                     this.notifyIdentityChanged();
-                    if (this.adminPage) location.href = this.v3 ? '/v3/' : '/';
+                    if (this.adminPage) location.href = this.v3 ? '/' : '/classic/';
                 } finally {
                     if (epoch === this.privateEpoch) {
                         this.loggingOut = false;

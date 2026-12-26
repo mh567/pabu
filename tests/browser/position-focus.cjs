@@ -17,7 +17,7 @@ async function open(t,width,path,classicScrollbars=false) {
     const context=await browser.newContext({viewport:{width,height:700},serviceWorkers:'block'});
     const page=await context.newPage();
     page.setDefaultTimeout(8000);
-    if(path==='/v3/'){
+    if(path==='/'){
         const config=await (await site.request('/api/config')).json();
         config.showBookmarkIcons=false;
         config.categories=[180,1].map((length,i)=>({id:'cat'+i,name:'分类'+i,
@@ -25,12 +25,12 @@ async function open(t,width,path,classicScrollbars=false) {
         config.searchEngines.push(...['A','B'].map(id=>({id:'test'+id,name:'测试'+id,url:site.base+'/'+id+'?q='})));
         await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
     }
-    if(path==='/')await context.addInitScript(()=>{
+    if(path==='/classic/')await context.addInitScript(()=>{
         window.restorePut=IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put=()=>{throw new DOMException('initial quota','QuotaExceededError');};
     });
     await page.goto(site.base+path);
-    if(path==='/v3/admin/'){
+    if(path==='/admin/'){
         await page.locator('.ui-dialog input[type=password]').fill(password);
         await page.locator('.ui-dialog button[type=submit]').click();
         await page.locator('#adminTabSync').waitFor();
@@ -93,7 +93,7 @@ async function checkWallpaperEdge(page,home) {
 }
 
 async function checkGutter(t,classic) {
-    const page=await open(t,390,'/v3/',classic);
+    const page=await open(t,390,'/',classic);
     const home=page.locator('#v3Home'),tabs=home.locator('.rail [role=radio]');
     await tabs.first().waitFor();
     if(classic)await page.addStyleTag({content:'html::-webkit-scrollbar{width:17px;background:#222}html::-webkit-scrollbar-thumb{background:#888}'});
@@ -224,7 +224,7 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
 });
 
 test('引擎取消删除还原按钮，确认后编辑下一项从首字段开始',async t=>{
-    const page=await open(t,390,'/v3/');
+    const page=await open(t,390,'/');
     const home=page.locator('#v3Home'),dialog=home.locator('dialog');
     await home.locator('[aria-label="偏好设置"]').click();
     await dialog.getByText('搜索引擎',{exact:true}).click();
@@ -253,7 +253,7 @@ test('引擎取消删除还原按钮，确认后编辑下一项从首字段开�
 });
 
 test('首次保存成功隐藏同步恢复区前交还焦点',async t=>{
-    const page=await open(t,390,'/');
+    const page=await open(t,390,'/classic/');
     await page.waitForFunction(()=>window.app?.localError&&!app.syncRestoring&&!app.identityPending);
     await page.evaluate(async()=>{
         if(app.localRevision||app.syncConnection||app.syncPending)throw Error('需要全新访客库');
@@ -303,7 +303,7 @@ async function checkNarrowLayout(main,atBottom=false){
 }
 
 for(const width of [320,390,1440])test('后台快捷入口和方向键恢复深滚内容 '+width,async t=>{
-    const page=await open(t,width,'/v3/admin/');
+    const page=await open(t,width,'/admin/');
     const main=page.locator('.pa-main'),settings=page.locator('#adminTabSettings'),invites=page.locator('#adminTabInvites');
     const scroll=()=>main.evaluate(el=>el.scrollTop);
     const checkPanel=async (active,inactive)=>{

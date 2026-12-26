@@ -83,7 +83,6 @@
 }
 :root[data-edition=v3][data-v3-look] body { background:transparent; }
 :root[data-edition=v3][data-v3-look] body::before { content:none; }
-:root[data-edition=v3][data-v3-look=prism] { background:radial-gradient(at 20% 0,#374e71,#171e30 55%,#0b1820) fixed; }
 :root[data-edition=v3]:is([data-v3-look=dark],[data-v3-look=auto]) { background:#252321; }
 :root[data-edition=v3][data-v3-look=light] { background:#f1ede6; }
 @media(prefers-color-scheme:light){

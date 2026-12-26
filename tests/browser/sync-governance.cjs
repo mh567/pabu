@@ -44,7 +44,7 @@ async function page(browser, app) {
     assert.ok(p && p.url() === 'about:blank', '仅使用本例授权的空白测试页');
     checkBlank(p);
     p.setDefaultTimeout(8000);
-    await p.goto(app.base);
+    await p.goto(app.base + '/classic/');
     await p.locator('#app').waitFor({ state: 'visible' });
     await p.locator('#syncBtn').waitFor();
     // 首屏先显示，身份探测最长 20 秒，随后还要核对本机连接归属。
@@ -117,8 +117,8 @@ async function connect(p, inviteCode) {
 
 /** 打开用户与数据，返回同时包含邀请码与策略分区的管理面板。 */
 async function adminPanel(p) {
-    if (!new URL(p.url()).pathname.startsWith('/v3/admin/')) {
-        await p.goto('/v3/admin/');
+    if (!new URL(p.url()).pathname.startsWith('/admin/')) {
+        await p.goto('/admin/');
     }
     await p.waitForFunction(() => document.querySelector('.ui-dialog input[type="password"]')?.getClientRects().length ||
         document.querySelector('#modal:not([hidden]) #adminTabSync')?.getClientRects().length);

@@ -283,7 +283,7 @@
         constructor() {
             this.v3 = document.documentElement?.dataset?.edition === 'v3';
             this.classic = document.documentElement?.dataset?.edition === 'classic';
-            this.adminPage = location.pathname === '/admin' || location.pathname === '/admin/' || /^\/v3\/admin\/?$/.test(location.pathname);
+            this.adminPage = /^\/(?:classic\/)?admin\/?$/.test(location.pathname);
             try { this.temporaryEngineMode = !this.classic && !this.adminPage && localStorage.getItem('pabu.engine.once') === '1'; } catch {}
             this.config = null;
             this.authenticated = false;
@@ -1928,7 +1928,9 @@
             if (!localOnly) await this.waitForSession();
             if (!this.localStore || this.storagePaused) return;
             let record;
-            try { record = await this.localStore.readSync(); }
+            try {
+                record = await this.localStore.readSync((key, config) => this.migratedSyncKey(key, this.syncPayload(config)));
+            }
             catch (error) {
                 if (localOnly) this.unownedStartupPayload = JSON.stringify(this.syncPayload());
                 this.retrySyncRestore = !localOnly && this.syncRestoring;
@@ -2137,7 +2139,9 @@
             const context = this.syncContextSnapshot();
             const read = this.syncRecordRead = { revision: this.syncRecordRevision };
             let record;
-            try { record = await this.localStore.readSync(); }
+            try {
+                record = await this.localStore.readSync((key, config) => this.migratedSyncKey(key, this.syncPayload(config)));
+            }
             catch (error) {
                 if (expired() || read !== this.syncRecordRead || read.revision !== this.syncRecordRevision) return null;
                 const message = '未能读取本机同步状态：' + error.message;
@@ -3317,6 +3321,14 @@
             return `${text.length}:${hash.toString(16)}`;
         }
 
+        // 只转换与原始整份内容完全匹配的已确认指纹。待发请求及操作编号始终保持原样。
+        migratedSyncKey(key, content) {
+            const config = { ...content.config };
+            window.NavigationSchema.normalizeLegacy?.(config);
+            if (config.themeStyle === content.config?.themeStyle || this.syncPayloadKey(content) !== key) return key;
+            return this.syncPayloadKey({ ...content, config });
+        }
+
         /** 内容相等：整份比较，不做逐字段合并（设计明确要求整份选择）。 */
         syncContentEqual(a, b, leftModules, rightModules) {
             if (!a || !b) return false;
@@ -3417,12 +3429,16 @@
             const prior = this.syncPending;
             if (this.pendingNeedsReview() || this.syncQuotaBlocked()) return null;
             // 核对结果只用于恢复后的首次入队。后续回执丢失仍按原操作重放。
-            const superseded = prior && this.resumePendingId === prior.operationId && prior.payloadKey !== this.syncPayloadKey();
+            const superseded = prior && this.resumePendingId === prior.operationId && this.migratedSyncKey(prior.payloadKey, prior.content) !== this.syncPayloadKey();
             // 恢复标记与任务选择在同一事务中结算。事务中止时，新页面仍需先读云端。
             const { resumeReview, ...connection } = this.syncConnection;
             const patch = resumeReview ? { connection } : {};
             // 认领后其他标签仍可保存。清除恢复标识时同时核对普通导航修订和正文。
-            const guardFor = task => ({ ...this.syncContextSnapshot(), localRevision: this.localRevision, config: task.content.config });
+            const guardFor = task => {
+                const config = { ...task.content.config };
+                window.NavigationSchema.normalizeLegacy?.(config);
+                return { ...this.syncContextSnapshot(), localRevision: this.localRevision, config };
+            };
             if (prior && !superseded && !this.quotaRefused(prior)) {
                 if (patch.connection) await this.persistSyncRecord({ ...patch, guard: guardFor(prior) });
                 this.resumePendingId = null;
@@ -3604,17 +3620,18 @@
             //     期间产生的那些新改动**永远传不上去**（每轮都在重放旧内容）。
             // 正确语义：这份内容已经落上去了，之后的新内容由下一轮**重新打包**
             // （新的 operationId、新的基线）——「同 ID 只能用在同一份内容上」。
+            const confirmedKey = this.migratedSyncKey(pending.payloadKey, pending.content);
             await this.persistSyncRecord({
                 connection,
                 pending: null,
-                uploadedPayloadKey: pending.payloadKey,
+                uploadedPayloadKey: confirmedKey,
                 lastSuccessAt: Date.now()
             }, { network });
             // 这一次确认的是 pending.payloadKey 那一版；后来的改动还没上去。
             if (this.storagePaused) return;
-            this.syncUploadedPayloadKey = pending.payloadKey;
+            this.syncUploadedPayloadKey = confirmedKey;
             this.syncBackoffMs = 0;
-            if (pending.payloadKey === this.syncPayloadKey()) {
+            if (confirmedKey === this.syncPayloadKey()) {
                 this.setSyncStatus('synced');
             } else {
                 this.setSyncStatus(navigator.onLine === false ? 'pending' : 'syncing');
@@ -3682,7 +3699,7 @@
                     await this.saveQuotaRefusal();
                     if (this.syncConnection?.deviceToken !== connection.deviceToken) return;
                 }
-                if (pending && pending.payloadKey !== this.syncPayloadKey()) this.syncUploadAgain = true;
+                if (pending && this.migratedSyncKey(pending.payloadKey, pending.content) !== this.syncPayloadKey()) this.syncUploadAgain = true;
                 this.setSyncStatus('failed');
                 this.showToast('云端空间的内容已达上限，未上传的修改仍在本机；请先精简导航或模块设置', 'error', 10000);
                 return;
@@ -4991,11 +5008,11 @@
             const disabled = this.editLayout || this.themeStyleSaving;
             host.setAttribute('aria-busy', String(!!this.themeStyleSaving));
             this.renderThemeDropdown(host, {
-                style: this.classic && this.config.themeStyle === 'liquid' ? 'prism' : window.NavigationSchema.appearance(this.config).style,
+                style: window.NavigationSchema.appearance(this.config, this.classic).style,
                 disabled,
                 disabledTitle: '请先完成当前编辑或保存',
                 optionAttr: 'data-home-theme',
-                onSelect: id => this.classic && id === 'liquid' ? location.assign('/v3/') : this.setThemeStyle(id)
+                onSelect: id => this.classic && id === 'liquid' ? location.assign('/') : this.setThemeStyle(id)
             });
             // 这里不再重量模块区顶端：主题入口在宽屏是绝对定位，在窄屏是常规流的
             // 一行，而窄屏模块区本就回到文档流、不参与定位，两种情况都不会挪动
@@ -5141,14 +5158,13 @@
 
         applyTheme() {
             if (this.adminPage) {
-                document.documentElement.dataset.themeStyle = this.classic ? 'prism' : 'liquid';
+                document.documentElement.dataset.themeStyle = this.classic ? 'classic' : 'liquid';
                 document.documentElement.dataset.theme = this.classic ? 'dark' : 'light';
                 syncGlassControls();
                 return;
             }
             const appearance = window.NavigationSchema.appearance({ ...this.config, theme: this.resolveTheme(),
-                themeStyle: window.__pabuBasicHome ? 'classic' : this.v3 ? 'liquid' :
-                    this.classic && this.config.themeStyle === 'liquid' ? 'prism' : this.config.themeStyle });
+                themeStyle: window.__pabuBasicHome ? 'classic' : this.v3 ? 'liquid' : this.config.themeStyle }, this.classic);
             const theme = appearance.mode;
             const root = document.documentElement;
             root.dataset.themeStyle = appearance.style;
@@ -5159,7 +5175,7 @@
             if (modeSelect) { modeSelect.disabled = fixed; modeSelect.value = theme; }
             document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
                 const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-                const colors = { prism: '#1b232b', liquid: '#d9edfb' };
+                const colors = { liquid: '#d9edfb' };
                 meta.content = colors[appearance.style] || (dark ? '#211f1c' : '#efede8');
                 if (theme === 'auto') {
                     meta.content = meta.media.includes('dark') ? '#211f1c' : '#efede8';
@@ -5424,7 +5440,7 @@
                 });
                 $('#modalBackdrop').onclick = () => $('#cancelBtn').click();
                 $('#cancelBtn').onclick = async () => {
-                    if ((await this.closeAdmin()) && this.adminPage) location.href = this.v3 ? '/v3/' : '/';
+                    if ((await this.closeAdmin()) && this.adminPage) location.href = this.v3 ? '/' : '/classic/';
                 };
                 $('#saveBtn').onclick = () => this.save();
                 $('#modal .modal-content').addEventListener('keydown', event => {
@@ -5611,7 +5627,7 @@
                 if (event.key !== 'Escape' || event.defaultPrevented) return;
                 if (!dropdown.hidden) { dropdown.hidden = true; engineBtn.setAttribute('aria-expanded', 'false'); engineBtn.focus(); }
                 else if (!$('#modal').hidden) {
-                    this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = this.v3 ? '/v3/' : '/'; });
+                    this.closeAdmin().then(closed => { if (closed && this.adminPage) location.href = this.v3 ? '/' : '/classic/'; });
                 }
                 else if (this.pasteMode) this.exitPasteMode();
                 else {
@@ -6541,7 +6557,7 @@
                 const login = await this.showUiDialog({ loginSignal, title: '登录已失效', message: warning + '未发布草稿已清除，请重新登录管理后台。', confirmText: '重新登录', cancelText: '关闭' });
                 if (loginSignal.aborted || epoch !== this.privateEpoch || this.authenticated) return;
                 if (login) await this.openAdmin();
-                else location.href = this.v3 ? '/v3/' : '/';
+                else location.href = this.v3 ? '/' : '/classic/';
             } else this.showToast(warning || '管理员登录已失效', 'error');
         }
 
@@ -6729,10 +6745,10 @@
 
         applySitePreviewTheme() {
             if (!this.siteConfig) return;
-            const appearance = window.NavigationSchema.appearance(this.adminTab === 'settings' ? this.siteConfig : this.siteCanvasConfig());
+            const appearance = window.NavigationSchema.appearance(this.adminTab === 'settings' ? this.siteConfig : this.siteCanvasConfig(), this.classic);
             const root = document.documentElement;
             if (this.v3) return;
-            root.dataset.themeStyle = this.classic && appearance.style === 'liquid' ? 'prism' : appearance.style;
+            root.dataset.themeStyle = appearance.style;
             if (appearance.mode === 'auto') root.removeAttribute('data-theme');
             else root.setAttribute('data-theme', appearance.mode);
             syncGlassControls();
@@ -7023,14 +7039,14 @@
             if (view) {
                 state?.discard?.();
                 output.replaceChildren();
-                if (this.shareOnly) history.replaceState(null, '', this.v3 ? '/v3/share/' : '/share.html');
+                if (this.shareOnly) history.replaceState(null, '', this.v3 ? '/share' : '/classic/share');
             }
             $('form', root).reset();
             if (!close) return this.openShareWorkspace('receive');
             this.invalidatePasteRequest();
             if (this.shareOnly) {
                 $('textarea', root).value = '';
-                return location.assign(this.v3 ? '/v3/' : '/');
+                return location.assign(this.v3 ? '/' : '/classic/');
             }
             root.remove();
             this.pickupAttempt = null;
@@ -7925,7 +7941,7 @@
                 $('#loader')?.remove();
                 const failedEpoch = this.privateEpoch;
                 await this.notice('无法进入管理后台：' + (error.message || '未知错误'));
-                if (failedEpoch === this.privateEpoch) location.href = this.v3 ? '/v3/' : '/';
+                if (failedEpoch === this.privateEpoch) location.href = this.v3 ? '/' : '/classic/';
             } finally {
                 if (this.adminOpening === attempt) this.adminOpening = null;
             }
@@ -8152,11 +8168,12 @@
     let app;
     if (document.currentScript?.hasAttribute('data-share')) {
         const back = $('[data-receipt-home]');
-        // 无来源的直达链接回到旧首页。来源仅用于确定版本，不接受任意跳转地址。
+        // 直达取件链接默认使用新版。来源仅用于确定版本，不接受任意跳转地址。
         const directV3 = () => {
-            if (!/^\/(?:p|f)\//.test(location.pathname) || !document.referrer) return false;
+            if (!/^\/(?:p|f)\//.test(location.pathname)) return false;
+            if (!document.referrer) return true;
             const from = new URL(document.referrer);
-            return from.origin === location.origin && /^\/v3(?:\/share)?\/?$/.test(from.pathname);
+            return from.origin !== location.origin || !/^\/classic(?:\/share)?\/?$/.test(from.pathname);
         };
         if (window.frameElement?.hasAttribute('data-receipt')) {
             document.documentElement.classList.add('receipt-frame');
@@ -8184,7 +8201,7 @@
             return;
         }
         app = Object.create(App.prototype);
-        app.v3 = /^\/v3\/share\/?$/.test(location.pathname);
+        app.v3 = /^\/share\/?$/.test(location.pathname);
         if (directV3()) {
             app.v3 = true;
             const sheet = document.createElement('link');

@@ -11,7 +11,7 @@ const end = source.indexOf('        renderThemeStyleSelect(', begin);
 assert.ok(begin > 0 && end > begin);
 const switchTheme = vm.runInNewContext(`({${source.slice(begin, end)}}).setThemeStyle`, { window: { NavigationSchema: schema }, $: () => null });
 function context(overrides = {}) {
-    return { config: { theme: 'light', themeStyle: 'prism' }, authenticated: false,
+    return { config: { theme: 'light', themeStyle: 'liquid' }, authenticated: false,
         applyTheme() {}, renderHomeThemeSwitcher() {}, showToast() {},
         async saveLocalNavigation() { return true; }, ...overrides };
 }
@@ -45,7 +45,7 @@ test('theme switcher: an active draft or invalid theme is never submitted', asyn
     await switchTheme.call(app, 'classic');
     app.editLayout = false;
     await switchTheme.call(app, 'unknown');
-    assert.equal(app.config.themeStyle, 'prism');
+    assert.equal(app.config.themeStyle, 'liquid');
     assert.equal(saves, 0);
 });
 

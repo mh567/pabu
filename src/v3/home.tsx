@@ -945,12 +945,13 @@ function Home({app,root,revision,onReady}) {
         {panel==='外观与布局'&&<div className="stack">
             {app.canEditHome()&&<>
                 <label>主题预览<select value={look} onChange={e=>appearance(e.target.value,config.theme)}>
-                    <option value="liquid">液态玻璃</option><option value="classic">经典</option><option value="prism">棱镜</option>
+                    <option value="liquid">液态玻璃</option><option value="classic">经典</option>
                 </select></label>
                 {look==='classic'&&<label>明暗模式<select value={config.theme} onChange={e=>appearance(look,e.target.value)}>
                     <option value="auto">随系统</option><option value="light">浅色</option><option value="dark">深色</option>
                 </select></label>}
             </>}
+            {!editing&&<button onClick={()=>location.assign('/classic/')}>打开旧版首页</button>}
             {issue&&<p role="alert">{issue}</p>}
             {look==='liquid'&&<>
                 <div className="walls" role="group" aria-label="背景预览">

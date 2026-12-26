@@ -33,10 +33,10 @@ for (const theme of ['classic', 'prism']) {
         const page = await context.newPage();
         for (const phase of ['cold', 'warm']) {
             await t.test(phase, async () => {
-                if (phase === 'cold') await page.goto(site.base);
+                if (phase === 'cold') await page.goto(site.base + '/classic/');
                 else await page.reload();
                 await page.waitForFunction(style => document.documentElement.dataset.themeStyle === style &&
-                    document.querySelectorAll('a.bookmark').length === 2000, theme);
+                    document.querySelectorAll('a.bookmark').length === 2000, 'classic');
                 await page.evaluate(() => document.fonts.ready.then(() => true));
                 await page.waitForTimeout(500);
                 const result = await page.evaluate(async () => {
@@ -94,7 +94,7 @@ async function liquidPage(t) {
     t.after(() => browser.close());
     const context = await browser.newContext({ locale: 'zh-CN' });
     const page = await context.newPage();
-    await page.goto(site.base+'/v3/');
+    await page.goto(site.base+'/');
     await page.waitForSelector('#v3Home .rail');
     await page.evaluate(() => document.fonts.ready.then(() => true));
     return page;

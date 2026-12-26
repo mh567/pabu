@@ -19,9 +19,9 @@ for (const [width, height, touch] of [[390,844,true],[1440,900,false],[1440,900,
             ? route.continue() : route.abort());
         const page = await context.newPage();
         page.setDefaultTimeout(6000);
-        await page.goto(site.base + '/v3/');
+        await page.goto(site.base + '/');
         await page.locator('#v3Home .screen').waitFor();
-        for (const style of ['classic','prism','liquid']) {
+        for (const style of ['classic','liquid']) {
             for (const kind of ['word','link']) {
                 await page.evaluate(({ style, kind }) => {
                     sessionStorage.setItem('pabu-appearance', JSON.stringify({ style, mode: 'light' }));
@@ -47,7 +47,7 @@ for (const [width, height, touch] of [[390,844,true],[1440,900,false],[1440,900,
                 if (touch) await button.tap();
                 else await button.click();
                 await page.locator('iframe[data-receipt]').waitFor({ state: 'detached' });
-                assert.equal(page.url(), site.base + '/v3/');
+                assert.equal(page.url(), site.base + '/');
             }
         }
     });

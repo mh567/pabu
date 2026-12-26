@@ -301,7 +301,6 @@ dialog.guard33[open]{display:block}
  background-size:var(--v3-layer-size);
  background-position:left center,calc(0px - var(--v3-crop)) center;
 }
-.screen[data-look=prism]{background-attachment:fixed!important}
 .screen .walls{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:12px}
 .screen .walls button{height:76px;display:grid;place-items:end center;padding:8px;border:1px solid #ffffff40}
 .screen .walls span{color:white;background:#0c1e38cc;border-radius:16px;padding:3px 10px;font-size:13px}
@@ -355,3 +354,39 @@ dialog.guard33[open]{display:block}
  .screen .site,.screen .site .logo,.screen .query,.screen .compactSearch{animation:none;transition:none}
 }
 .screen .category [role=radio] span[title]{display:block;max-width:min(16em,42vw);overflow:hidden;text-overflow:ellipsis}
+
+/* V3 网格保留原占位和点击范围，目录在 main > .directory 内。 */
+.screen main > section > .site > .logo {
+    background: transparent;
+    box-shadow: none;
+    text-shadow: none;
+}
+.screen main > section > .site > .logo > img {
+    width: 76%;
+    height: 76%;
+    object-fit: contain;
+    filter: drop-shadow(0 0 1px #ffffff85) drop-shadow(0 2px 3px #10131a42);
+}
+.screen main > section > .site > .logo > .bookmark-icon-fallback {
+    display: grid;
+    place-items: center;
+    width: 76%;
+    height: 76%;
+    border-radius: 50%;
+    font: 600 17px/1 var(--pabu-font-ui);
+    background: #f6f6f4;
+    color: #303236;
+    box-shadow: inset 0 0 0 1px #181a2017, 0 2px 4px #10131a1a;
+}
+.screen main > section > .site:hover > .logo { transform: none; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .screen main:not(.editing) > section > .site:hover > .logo { transform: translateY(-2px); }
+    .screen main:not(.editing) > section > .site:active > .logo { transform: scale(.97); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .screen main > section > .site:active > .logo { transform: none; }
+}
+@media (forced-colors: active) {
+    .screen main > section > .site > .logo > img { filter: none; }
+    .screen main > section > .site > .logo > .bookmark-icon-fallback { border: 1px solid CanvasText; }
+}

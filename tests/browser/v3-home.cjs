@@ -33,7 +33,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     });
     const page = await ctx.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(site.base+'/v3/');
+    await page.goto(site.base+'/');
     const home = page.locator('#v3Home');
     const first = home.locator('.site').first();
     await first.waitFor();
@@ -400,7 +400,7 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
     await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
     const page=await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(site.base+'/v3/');
+    await page.goto(site.base+'/');
     const home=page.locator('#v3Home'),dialog=home.locator('dialog');
     const edit=home.getByRole('button',{name:'编辑导航'}),bar=home.locator('.editActions');
     const labels=()=>home.locator('.site .label').allTextContents();
@@ -499,7 +499,7 @@ test('分类触控快速纵滑、横滑与长按排序分离',async t=>{
     await context.route(site.base+'/api/config*',route=>route.fulfill({json:config}));
     const page=await context.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(site.base+'/v3/');
+    await page.goto(site.base+'/');
     const home=page.locator('#v3Home'),rail=home.locator('.category'),tabs=rail.locator('.editTab [role=radio]');
     await home.getByLabel('编辑导航').click();
     await tabs.first().waitFor();

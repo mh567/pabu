@@ -18,7 +18,7 @@ async function fixture(t) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     return { app, browser, context, page };
 }
@@ -26,7 +26,7 @@ async function appearance(page, style, mode) {
     await page.waitForFunction(({ style, mode }) => document.documentElement.dataset.themeStyle === style && (document.documentElement.dataset.theme || 'auto') === mode, { style, mode });
 }
 async function login(page) {
-    await page.goto(new URL('/admin', page.url()).href);
+    await page.goto(new URL('/classic/admin', page.url()).href);
     await page.locator('.ui-dialog input[type="password"]').fill('StrongPass123!');
     await page.locator('.ui-dialog button[type="submit"]').click();
     await page.locator('#modal').waitFor({ state: 'visible' });
@@ -37,7 +37,7 @@ async function saveAdmin(page) {
     await page.getByRole('button', { name: '确认发布', exact: true }).click();
     assert.equal((await response).status(), 200);
     await page.getByText('站点导航设置已保存', { exact: true }).waitFor();
-    await page.goto(new URL('/', page.url()).href);
+    await page.goto(new URL('/classic/', page.url()).href);
     await page.locator('#app').waitFor({ state: 'visible' });
 }
 
@@ -46,23 +46,23 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
     await page.locator('#layoutBtn').click();
     await localSelect(page, 'localThemeStyleSelect', 'classic');
     await localSelect(page, 'localThemeSelect', 'light');
-    await localSelect(page, 'localThemeStyleSelect', 'prism');
+    await localSelect(page, 'localThemeStyleSelect', 'liquid');
     assert.equal(await page.locator('#localThemeSelect').isDisabled(), true);
     await page.locator('#localDoneBtn').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'light');
     await page.reload();
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'light');
     await context.setOffline(true);
     await page.reload();
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'light');
     await context.setOffline(false);
     await page.locator('#layoutBtn').click();
     await localSelect(page, 'localThemeStyleSelect', 'classic');
     await page.locator('#localCancelBtn').click();
     await page.locator('.ui-dialog button[type="submit"]').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'light');
     await page.locator('#layoutBtn').click();
     await localSelect(page, 'localThemeStyleSelect', 'classic');
     assert.equal(await page.locator('#localThemeSelect').isDisabled(), false);
@@ -74,12 +74,12 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
     await appearance(page, 'classic', 'light');
 });
 
-test('browser: first visit uses prism and the top dropdown persists explicit choices', async t => {
+test('browser: classic entry uses classic and the top dropdown persists explicit choices', async t => {
     const { page } = await fixture(t);
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'auto');
     const trigger = page.locator('#homeThemeSwitcherTrigger');
     const menu = page.locator('#homeThemeSwitcherMenu');
-    assert.equal((await trigger.textContent()).trim(), '棱镜');
+    assert.equal((await trigger.textContent()).trim(), '经典');
     const box = await trigger.boundingBox();
     const search = await page.locator('#searchForm').boundingBox();
     assert.ok(box.y + box.height <= search.y);
@@ -90,7 +90,7 @@ test('browser: first visit uses prism and the top dropdown persists explicit cho
     const triggerBox = await trigger.boundingBox();
     assert.ok(Math.abs(menuBox.width - triggerBox.width) <= 1,
         `主题菜单应与触发按钮等宽，实际 ${menuBox.width} / ${triggerBox.width}`);
-    assert.equal(await page.locator('[data-home-theme="prism"]').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('[data-home-theme="classic"]').getAttribute('aria-selected'), 'true');
     await page.locator('[data-home-theme="classic"]').click();
     await menu.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => !window.app.themeStyleSaving);
@@ -101,10 +101,11 @@ test('browser: first visit uses prism and the top dropdown persists explicit cho
     await page.keyboard.press('Enter');
     await menu.waitFor({ state: 'visible' });
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Enter');
     await menu.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => !window.app.themeStyleSaving);
-    await appearance(page, 'prism', 'dark');
+    await appearance(page, 'classic', 'auto');
     await page.locator('#layoutBtn').click();
     assert.equal(await trigger.isDisabled(), true);
     await page.locator('#localCancelBtn').click();
@@ -147,9 +148,9 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.ok(await toggle.getAttribute('data-sort-id'));
     await home.getByRole('button',{name:'取消'}).click();
     await home.getByRole('button',{name:'外观与布局'}).click();
-    assert.equal(await home.getByRole('link',{name:'返回旧版首页'}).count(),0);
-    await page.goto(new URL('/',page.url()).href);
-    await appearance(page,'prism','dark');
+    await home.getByRole('button',{name:'打开旧版首页'}).click();
+    await page.waitForURL(url=>url.pathname==='/classic/');
+    await appearance(page,'classic','auto');
     assert.equal(await home.count(),0);
     assert.equal(await page.locator('.backboard > .site-footer').count(),1);
     assert.equal(await page.locator('#grid a.bookmark').count(),total);
@@ -159,7 +160,7 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     test('browser: 新版导航备份可见并保留焦点 '+viewport.width,async t=>{
         const {app,page}=await fixture(t);
         await page.setViewportSize(viewport);
-        await page.goto(app.base+'/v3/');
+        await page.goto(app.base+'/');
         const host=page.locator('#v3Home');
         await host.getByRole('button',{name:'偏好设置'}).click();
         await host.getByRole('button',{name:/导入、导出与恢复/}).click();

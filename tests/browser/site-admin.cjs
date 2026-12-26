@@ -23,7 +23,7 @@ async function setup(t) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#layoutBtn').click();
     await page.getByRole('button', { name: '＋ 添加分类', exact: true }).click();
     await page.locator('.ui-dialog input').fill('个人导航样本');
@@ -32,7 +32,7 @@ async function setup(t) {
     await page.waitForFunction(() => !app.localPending && !app.editLayout);
     const personal = await page.evaluate(async () => (await app.localStore.read()).config);
     assert.ok(personal.categories.some(c => c.name === '个人导航样本'));
-    await page.goto(app.base + '/v3/admin/');
+    await page.goto(app.base + '/admin/');
     await page.locator('.ui-dialog input[type="password"]').fill('StrongPass123!');
     await page.locator('.ui-dialog button[type="submit"]').click();
     await sitePanel(page);
@@ -50,7 +50,7 @@ test('browser: remote site update preserves another administrator draft', async 
     const { context, page } = await setup(t);
     const other = await context.newPage();
     other.setDefaultTimeout(12000);
-    await other.goto(new URL('/v3/admin/', page.url()).href);
+    await other.goto(new URL('/admin/', page.url()).href);
     await sitePanel(other);
 
     await addSiteCategory(page, '远端分类');
@@ -85,7 +85,7 @@ test('browser: /admin session expiry asks for login without touching local navig
     await page.evaluate(() => { window.app.checkAdministratorSync(); });
     await page.getByText('登录已失效', { exact: true }).waitFor();
     await page.locator('.ui-dialog button[type="button"]').filter({ hasText: '关闭' }).click();
-    await page.waitForURL(url => url.pathname === '/v3/');
+    await page.waitForURL(url => url.pathname === '/');
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.locator('#v3Home .category').getByRole('radio', { name: '个人导航样本', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => app.config), personal);

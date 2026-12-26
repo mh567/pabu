@@ -12,7 +12,7 @@ test('browser: engine dropdown animates open, selects, and toggles closed', asyn
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
 
     const button = page.locator('#engineBtn');

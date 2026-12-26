@@ -1093,3 +1093,29 @@ test('V3 全部顺序跨组独立，JSON、HTML 合并和同步空间往返保�
         assert.throws(()=>schema.validate(config),/排序/);
     }
 });
+
+for (const scope of ['create', 'config']) test('旧主题原回执重放及异文冲突 ' + scope, async t => {
+    const f = await fixture(t);
+    const inviteCode = f.store.createInvite().invite.code;
+    const proof = await spaceProof('迁移验证');
+    const operationId = 'legacy-' + scope;
+    const config = { theme:'auto', themeStyle:'prism', ...CONFIG };
+    const modules = { enabled:[], widgets:[], settings:{} };
+    const create = { proof, inviteCode, operationId:'seed', config:CONFIG };
+    const device = scope === 'config' && (await f.store.createSpace(create)).deviceToken;
+    const submit = body => scope === 'create' ? f.store.createSpace({proof, inviteCode, ...body})
+        : f.store.writeConfig(device, {revision:1, ...body});
+    const send = (patch = {}) => submit({operationId, config:structuredClone(config), modules, ...patch});
+    const original = await send();
+    // 按 v0.10.7 的字段顺序重建历史摘要，保留真实签发材料。
+    const legacy = scope === 'create'
+        ? {scope, inviteCode:sync.normalizeInviteCode(inviteCode), operationId, config, modules}
+        : {scope, operationId, revision:1, config, modules};
+    const digest = createHash('sha256').update(JSON.stringify(legacy)).digest('hex');
+    f.db.prepare('UPDATE sync_receipts SET digest=? WHERE operation_id=?').run(digest, operationId);
+    assert.deepEqual(await send(), original);
+    for (const changed of [{themeStyle:'classic'}, {theme:'light'}, {categories:[]}]) {
+        await assert.rejects(async () => send({config:{...config, ...changed}}), {status:409, code:'operation_conflict'});
+    }
+    assert.equal(f.store.readConfig(device || original.deviceToken).revision, original.revision);
+});

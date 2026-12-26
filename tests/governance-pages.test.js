@@ -90,7 +90,7 @@ for (const [name, counts] of [['site-editor', [2, 1]], ['sync-governance', [2, 1
             await t.finish();
             const first = fixtures[offset];
             const site = name === 'site-editor';
-            assert.deepEqual(first.calls, [site ? [1440, 900] : [1280, 720], site ? 10000 : 8000, base, 'cleanup', 'close']);
+            assert.deepEqual(first.calls, [site ? [1440, 900] : [1280, 720], site ? 10000 : 8000, base + '/classic/', 'cleanup', 'close']);
             if (count === 2) assert.deepEqual(fixtures[offset+1].calls, [[1280, 720], 'close']);
             offset += count;
         }

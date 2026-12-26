@@ -1,24 +1,24 @@
-const CACHE = 'pabu-v254';
+const CACHE = 'pabu-v260';
 const ADMIN_STYLE = 'sha384-bUjDUEq+R73xwBwkFbmqczB3ldBkzk8lR0AVrbQWOLHG/E3kYcLrX9BDs6RN6lg9';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=254": "sha384-GlNruzFEov9oswMk4LDZsLppY4ZxlFoSpJD9Zi5eGpu/MJ8O9xd33moUsDEL83VF",
-    "/core/share-code.js?v=254": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=254": "sha384-vjCpoF69g6Jeq4N2dRfXXNBxFAZM9MDsbEECybMQfcTl1P+F/7vTgd1CowRja26/",
-    "/core/app.js?v=254": "sha384-bm8QUrVJ0ymn5s06H6MJWjIlemlJIYizQ/Qx31fM4YjIGkvZAb8QloHAnsb6w3ob",
-    "/styles.css": "sha384-0FUQodHl+Hc989YPb1ikOlWdT6p84QAfrSItwYRPnoZhHoCDt352+3K5SIT94Yse",
-    "/themes.css": "sha384-Rw/Aw/iKeYSRJkohLevyeLfNTXpSC63HC8pR3YVUQWKVLwP7Cwqp4t9FSxd3rEpS",
+    "/core/navigation-schema.js?v=260": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
+    "/core/share-code.js?v=260": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=260": "sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM",
+    "/core/app.js?v=260": "sha384-0qZT34tGGjYxxMhaETLMCJEcLbqyfV7JkJB65/RYg5ppAU+5G0Q9IIijkGUQ3u3A",
+    "/styles.css": "sha384-MV+hU8rv31ta1KkYIQwB7bG+jeVelxtSGC0AuPeNeMXoWfl7cbpw4zwBUAQgR13N",
+    "/themes.css": "sha384-KscjUCae7p0B8ZO79i6nQriuhjNmFu6FquYiwbgByazqYuOIdJiTXU+shLv9hui7",
     "/home-controls.css": "sha384-djZCb+FqUGDzGY1M6fERmALWTi4LDPfC5ItYVCDlGcaQwC26UUsj22o1+ZzzdLwk",
-    "/index.html": "sha384-OMp3v8Tf8ZsgzzfSSvZ56Z+ql+1owfmcAVQjUro1/KFQJ4ComzkWUpWTXdw8eJ6R",
-    "/": "sha384-OMp3v8Tf8ZsgzzfSSvZ56Z+ql+1owfmcAVQjUro1/KFQJ4ComzkWUpWTXdw8eJ6R"
+    "/index.html": "sha384-knxhqYvbApK4KQGGZALOPNBMq1J82aJ66Zbj23XBXEsido5eKtNLJzV1yL8xMalV",
+    "/": "sha384-knxhqYvbApK4KQGGZALOPNBMq1J82aJ66Zbj23XBXEsido5eKtNLJzV1yL8xMalV"
 };
 const V3 = {
-    "/v3/manifest.json": "sha384-GVbF8XxEq1EwOAlEAyE7luNbGLrzfSLcSA2cA260VP6Q+mPz78eJT4TXGsf35RkB",
-    "/v3/home.js": "sha384-CMyU5ZNvlJ5R8PVAObIVfp7eO3URESS4jjjqb1naPNXqyMlZAFBUtEpDnmdyh+iR",
-    "/v3/home.css": "sha384-xJO0bbi25HCEUJwyVv+qWI94FubEW9wHRMUBg5N7+BjrsgdW+Th+nPB3xNxnwKZh",
+    "/v3/manifest.json": "sha384-CUOll/jV4wa97ZqF06Sl3zi1ZaKDHmrPWGL+Zpl+h0mBOKu6o0zDKtTxO9gCT/DT",
+    "/v3/home.js": "sha384-R/1sXveP5HZpXL2/WQ/oh636hk+dYAND/hus9xprxefeXgNhG/nfCm3O+MdP0Tzl",
+    "/v3/home.css": "sha384-RW2YtlHk5Xgc56bKnWXNkoJ5pMaytNI6SJXgJoT6nmdxvZSn815xyoRvsePbr92m",
     "/v3/share.css": "sha384-K7nfE+wOzxWOTs2AaSc6C2jOJOY87bdgc82hnH4aQOY3Qq1IIN1GppOrIF/X+Zfz",
-    "/v3/ui.css": "sha384-Ax+h2Rlg0Htc3AaDqsEpFBA8I1+9fPf9PpZ9eEsm0tfjGJ3b2N/b6L8iQOPbraTo",
-    "/v3/surfaces.css": "sha384-idxkKd2h2cmw8KCOLyeajJJ+gjTUmZ9IJ3j+VavQu8ghzA+b4eMXGy7B148J2kA2",
+    "/v3/ui.css": "sha384-OF/iM/z1d0AWYKi+E9rBpOTZR3TVpUstvxsD4fSH3YA3HlZORawDH6Wky8FtX6mN",
+    "/v3/surfaces.css": "sha384-jrnCv5ALiub5TivAJ99hm31WKlvVcFMmeuY7ITUraoBXJbVDPw+ei0mwduh3LO/R",
     "/v3/night.jpg": "sha384-MsZlB5Obz46j3ojW02q4uqEm8wUDkeiKqpSYaM3i2bsdSofyhPzPDTn2ftnZrrJU",
     "/v3/lake.jpg": "sha384-6uEtM4/gHuK4OUkpbn41SWvUXsT/wZrtYHs4+mfbYoBmxACuXT94uTZFm7SXkr1h"
 };
@@ -222,8 +222,8 @@ async function repairShell(cache) {
 self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
     if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-    const v3Home = !url.search && (url.pathname === '/v3/' || url.pathname === '/v3');
-    const path = v3Home ? '/' : url.pathname + url.search;
+    const homeAlias = !url.search && (url.pathname === '/classic/' || url.pathname === '/classic');
+    const path = homeAlias ? '/' : url.pathname + url.search;
     if (V3[path]) {
         event.respondWith(caches.open(CACHE).then(async cache => {
             const hit = await cache.match(event.request);
@@ -234,7 +234,7 @@ self.addEventListener('fetch', event => {
         }));
         return;
     }
-    const shellRequest = v3Home ? new Request(new URL('/', self.location.origin)) : event.request;
+    const shellRequest = homeAlias ? new Request(new URL('/', self.location.origin)) : event.request;
     const integrity = path === '/admin.css' ? ADMIN_STYLE : SHELL[path];
     if (integrity) {
         event.respondWith(caches.open(CACHE).then(async cache => {

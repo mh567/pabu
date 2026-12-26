@@ -18,7 +18,7 @@ test('browser: relay fallback uploads and downloads after direct connection is a
     sender.setDefaultTimeout(15000);
     receiver.setDefaultTimeout(15000);
 
-    await Promise.all([sender.goto(app.base), receiver.goto(app.base)]);
+    await Promise.all([sender.goto(app.base + '/classic/'), receiver.goto(app.base + '/classic/')]);
     await Promise.all([
         sender.locator('#searchInput').waitFor({ state: 'visible' }),
         receiver.locator('#searchInput').waitFor({ state: 'visible' })
@@ -61,7 +61,7 @@ test('browser: relay fallback uploads and downloads after direct connection is a
     const receipt = await receiver.waitForSelector('iframe[data-receipt]',{timeout:30000});
     const frame = await receipt.contentFrame();
     await frame.waitForURL(url=>url.origin===app.base && url.pathname==='/f/'+relayCode,{timeout:30000});
-    assert.ok(receiver.url()===app.base+'/');
+    assert.ok(receiver.url()===app.base+'/classic/');
     await frame.locator('#downloadBtn').waitFor({state:'visible'});
     await frame.locator('#downloadBtn').click();
     const download = await downloadPromise;

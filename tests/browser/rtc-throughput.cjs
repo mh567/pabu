@@ -27,7 +27,7 @@ test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',a
     const receiver = await receiverContext.newPage();
     sender.setDefaultTimeout(20000);
     receiver.setDefaultTimeout(20000);
-    await Promise.all([sender.goto(app.base), receiver.goto(app.base)]);
+    await Promise.all([sender.goto(app.base + '/classic/'), receiver.goto(app.base + '/classic/')]);
     await Promise.all([
         sender.locator('#searchInput').waitFor({ state: 'visible' }),
         receiver.locator('#searchInput').waitFor({ state: 'visible' })

@@ -206,7 +206,7 @@ test('PAB28 凭据原子替换失败保留原文件，重登重试可恢复',asy
 test('双版本首屏按路径加载，管理入口跳过个人偏好与访客预取', async t => {
     const site = await installation(t);
     await site.start();
-    for (const pathname of ['/', '/admin', '/admin/', '/v3', '/v3/', '/v3/admin', '/v3/admin/']) {
+    for (const pathname of ['/', '/index.html', '/classic', '/classic/', '/admin', '/admin/', '/classic/admin', '/classic/admin/']) {
         const res = await site.request(pathname);
         assert.equal(res.status, 200, pathname);
         const html = await res.text();
@@ -221,7 +221,7 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
             localStorage:{getItem:key=>{keys.push(key)}},
             fetch:async url=>{requests.push(url);return {ok:true,json:()=>({})}}
         });
-        const admin = pathname.includes('admin'), v3 = pathname.startsWith('/v3');
+        const admin = pathname.includes('admin'), v3 = ['/', '/index.html', '/admin', '/admin/'].includes(pathname);
         assert.equal(documentElement.dataset.edition,v3?'v3':'classic');
         assert.deepEqual(classes,admin?['admin-page']:[]);
         assert.deepEqual(requests,admin?[]:['/api/config']);
@@ -233,10 +233,21 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         ]:[]);
         assert.deepEqual(sheets,v3?[admin?'/v3/admin.css':'/v3/home.css']:[]);
     }
-    for(const path of ['/v3/share','/v3/share/','/share.html']){
+    for (const path of ['/v3', '/v3/', '/v3/admin', '/v3/admin/', '/v3/share', '/v3/share/', '/share.html']) {
+        const res = await fetch(site.base + path, { redirect: 'manual' });
+        assert.equal(res.status, 404, path);
+    }
+    for(const path of ['/share','/share/','/classic/share','/classic/share/']){
         const res = await site.request(path);
         assert.equal(res.status,200);
-        assert.match(await res.text(),/data-share src="\/app.js"/);
+        const html = await res.text();
+        assert.match(html,/data-share src="\/app.js"/);
+        const sheets = [];
+        require('node:vm').runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {
+            location: {pathname: path},
+            document: {createElement:()=>({}), head:{append:link=>sheets.push(link.href)}}
+        });
+        assert.deepEqual(sheets, path.startsWith('/classic/') ? [] : ['/v3/share.css']);
     }
     for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','lake.jpg','night.jpg']){
         const res = await site.request('/v3/'+file);

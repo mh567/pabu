@@ -36,7 +36,7 @@ function suite(app, b, name) {
             if (u.pathname.endsWith('/download')) downloads++;
             if (u.pathname.startsWith('/api/file/') && q.method() !== 'GET') posts.push(q);
         });
-        await p.goto(app.base + (stand ? '/share.html' : '/'));
+        await p.goto(app.base + (stand ? '/classic/share' : '/classic/'));
         await p.locator(stand ? '[data-tab=text]' : '#app').waitFor();
         return p;
     }

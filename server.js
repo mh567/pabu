@@ -477,10 +477,13 @@ app.use('/api', (req, res, next) => {
 });
 
 const publicIndex = path.join(config.rootDir, 'public', 'index.html');
-app.get(['/admin', '/admin/'], (req, res) => res.sendFile(publicIndex));
+app.get(['/admin', '/admin/', '/classic', '/classic/', '/classic/admin', '/classic/admin/'], (req, res) => res.sendFile(publicIndex));
 
-app.get(/^\/v3(?:\/admin)?\/?$/, (req, res) => res.sendFile(publicIndex));
-app.get(/^\/v3\/share\/?$/, (req, res) => res.sendFile(path.join(config.rootDir, 'public', 'share.html')));
+// 阻止静态资源目录将 /v3 自动重定向到已撤销的首页。
+app.get(['/v3', '/v3/'], (req, res) => res.sendStatus(404));
+// 两版共用同一份 HTML，只通过各自的页面路由提供。
+app.get('/share.html', (req, res) => res.sendStatus(404));
+app.get(/^\/(?:classic\/)?share\/?$/, (req, res) => res.sendFile(path.join(config.rootDir, 'public', 'share.html')));
 
 app.use(express.static(path.join(config.rootDir, 'public'), {
     index: 'index.html',
@@ -609,7 +612,7 @@ function globalLoginLimit(req, res, next) {
 
 const defaultConfig = {
     theme: 'auto',
-    themeStyle: 'prism',
+    themeStyle: 'liquid',
     searchEngine: 'google',
     showBookmarkIcons: false,
     categories: [

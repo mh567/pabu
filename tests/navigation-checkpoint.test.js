@@ -2842,7 +2842,7 @@ for(const mode of ['正常','创建时编辑','丢回执','关闭']){
 }
 
 function comparisonConfig(){
-    return {...config('引擎'),themeStyle:'prism',categories:[
+    return {...config('引擎'),themeStyle:'classic',categories:[
         {id:'a',name:'甲',bookmarks:['x','y'].map(id=>({id,title:id,url:'https://example.test/'+id}))},
         {id:'b',name:'乙',bookmarks:[]}
     ]};

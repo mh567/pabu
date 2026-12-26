@@ -17,13 +17,13 @@ async function setup(t, count) {
     assert.equal(page.url(), 'about:blank');
     const context = checkBlank(page);
     page.setDefaultTimeout(10000);
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     return { app, browser, context, page };
 }
 
 async function loginAdmin(page) {
-    await page.goto('/v3/admin/');
+    await page.goto('/admin/');
     await page.locator('.ui-dialog input[type="password"]').fill('StrongPass123!');
     await page.locator('.ui-dialog button[type="submit"]').click();
     await page.locator('#modal').waitFor({ state: 'visible' });
@@ -64,11 +64,11 @@ test('browser: /admin canvas edits the site navigation while the local homepage 
     assert.equal(fresh.url(), 'about:blank');
     assert.notEqual(fresh.context(),page.context());
     checkBlank(fresh);
-    await fresh.goto(app.base);
+    await fresh.goto(app.base + '/classic/');
     await fresh.getByRole('heading', { name: '站点新分类', exact: true }).waitFor();
 
     // 管理员回到首页，看到的仍是自己的本地导航。
-    await page.goto(app.base);
+    await page.goto(app.base + '/classic/');
     await page.locator('#app').waitFor({ state: 'visible' });
     await page.getByRole('heading', { name: '本地保留分类', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: '站点新分类', exact: true }).count(), 0,
@@ -118,7 +118,7 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     assert.equal(await page.evaluate(() => window.app.configDirty), true);
     await page.locator('#cancelBtn').click();
     await page.getByRole('button', { name: '确认离开', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/v3/');
+    await page.waitForURL(url => url.pathname === '/');
     await page.locator('#v3Home .rail').waitFor();
     assert.ok(await page.evaluate(() => !app.configDirty && !app.originalSiteDraft));
 });

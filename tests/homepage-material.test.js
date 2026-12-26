@@ -541,7 +541,7 @@ test('显示图标开关真的渲染出图标，关掉则退回纯文字卡', ()
     assert.match(iconSource, /endpoint\.searchParams\.set\('url', origin\)/, '自动图标只向站点接口发送规范化 origin');
     assert.doesNotMatch(bm, /\/api\/icon\?url=/, '渲染模板不直接请求接口');
     assert.match(bm, /Array\.from\(/, '按码点取首字，emoji 与中文不会被切成半个字符');
-    // 样式必须挂在主题令牌上，跟着经典 / 棱镜一起变。
+    // 样式必须挂在主题令牌上，跟着经典 / 液态玻璃一起变。
     const icon = /^\.bookmark-icon\s*\{([^}]*)\}/m.exec(fullCode);
     assert.ok(icon, '.bookmark-icon 在材质层有规则');
     assert.match(icon[1], /var\(--control-top\)/, '底色取主题控件渐变起点');
@@ -1352,7 +1352,11 @@ test('底栏入口顺序固定为说明、同步、编辑，管理入口不在�
     assert.equal(footer.includes('id="appearanceSep"'), false, '外观分隔符一并移除');
 
     assert.match(indexCode, /classList\.add\('admin-page'\)/, '/admin 先打后台页面标记');
-    assert.match(appCode, /this\.adminPage = location\.pathname === '\/admin'/, 'app.js 识别 /admin 路径');
+    const adminCheck = appCode.match(/this\.adminPage = ([^;]+);/)[1];
+    for (const pathname of ['/admin', '/admin/', '/classic/admin', '/classic/admin/', '/', '/classic/', '/v3/admin/']) {
+        const expected = ['/admin', '/admin/', '/classic/admin', '/classic/admin/'].includes(pathname);
+        assert.equal(vm.runInNewContext(adminCheck, { location: { pathname } }), expected, pathname);
+    }
     assert.match(appCode, /if \(this\.adminPage\) this\.openAdminPage\(\)/, '/admin 自动进入管理后台');
     assert.match(adminCode, /\.admin-page \.app \{ display: none !important; \}/, '后台页面隐藏首页内容');
 
