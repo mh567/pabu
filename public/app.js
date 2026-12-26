@@ -3404,7 +3404,11 @@
 
         syncQuotaBlocked() {
             const pending = this.syncPending;
-            if (!this.quotaRefused(pending) || JSON.stringify(pending.content) !== JSON.stringify(this.syncPayload())) return false;
+            if (!this.quotaRefused(pending)) return false;
+            // 旧主题转换不解除超额限制。只比较正文，保留原请求和拒绝标记。
+            const local = this.syncPayload();
+            const rejected = pending.content;
+            if (!this.syncContentEqual(rejected.config, local.config, rejected.modules, local.modules)) return false;
             this.setSyncStatus('failed');
             return true;
         }

@@ -6033,3 +6033,59 @@ test('提交边界 首次连接复网早于完成通知，只有新读取能确�
     assert.ok(app.syncVerified);
     assert.equal((await db.readSync()).revision,5);
 });
+
+for (const themeStyle of ['prism', 'graphite']) test('N01 旧主题超额任务升级重开零重发，精简仅发一次 '+themeStyle, async t => {
+    const {app,db,server,seed,a,read}=await isolatedUsers(t);
+    const old=window.NavigationSchema.publicConfig({...config('旧配置'),themeStyle,
+        categories:[{id:'c',name:'测试',bookmarks:[{id:'b',title:'超额',url:'https://example.test/'+'x'.repeat(3000)}]}]});
+    const content={config:old,modules:app.localModulePayload()};
+    const operationId=crypto.randomUUID();
+    const rejected=await server.request('/api/sync/config',{headers:{Authorization:'Bearer '+a.first.deviceToken},
+        body:{...content,operationId,generation:seed.generation,revision:seed.revision}});
+    assert.equal(rejected.status,503);
+    assert.equal((await rejected.json()).code,'space_quota_exceeded');
+    // 旧写入器留下的原文，不能经新版 write 提前转换主题。
+    const ordinary=await db.read();
+    const tx=(await db.open()).transaction('navigation','readwrite');
+    await new Promise((resolve,reject)=>{
+        tx.oncomplete=resolve;tx.onabort=reject;
+        const store=tx.objectStore('navigation');
+        store.get('ordinary').onsuccess=()=>store.put({...ordinary,config:old},'ordinary');
+    });
+    const pending={operationId,owner:app.syncTaskOwner(),content,payloadKey:app.syncPayloadKey(content),
+        baseRevision:seed.revision,createdAt:Date.now(),quotaRejected:true};
+    await db.writeSync({pending},app.syncRecordRevision,app.syncConnEpoch);
+    let started;
+    const {page,requests}=await freshSyncPage(db,server,null,instance=>{
+        const start=instance.startSyncUpload.bind(instance);
+        instance.startSyncUpload=()=>started=start();
+    });
+    await started;
+    assert.equal(page.config.themeStyle,'classic');
+    for(let i=0;i<3;i++){
+        await page.syncPullCheck();
+        await page.uploadOnce();
+    }
+    assert.equal(requests.filter(([,method])=>method==='POST').length,0);
+    assert.equal(page.syncStatus,'failed');
+    assert.deepEqual((await db.readSync()).pending,structuredClone(pending));
+    assert.equal(await page.ensureSyncPending(),null);
+    assert.deepEqual(await (await read(a.second)).json(),seed);
+    const modules=page.localModulePayload();
+    page.localModulePayload=()=>({...modules,enabled:['edited']});
+    assert.equal(page.syncQuotaBlocked(),false);
+    delete page.localModulePayload;
+    page.config.theme='dark';
+    assert.equal(page.syncQuotaBlocked(),false);
+    page.config.theme='auto';
+    assert.equal(page.syncQuotaBlocked(),true);
+    page.config.categories=[];
+    assert.ok(await page.saveLocalNavigation(),page.localError);
+    assert.notEqual((await page.ensureSyncPending()).operationId,operationId);
+    await page.uploadOnce();
+    assert.equal(requests.filter(([,method])=>method==='POST').length,1);
+    assert.equal((await db.readSync()).pending,null);
+    const saved=await (await read(a.second)).json();
+    assert.equal(saved.revision,seed.revision+1);
+    assert.deepEqual(saved.config,structuredClone(page.config));
+});
