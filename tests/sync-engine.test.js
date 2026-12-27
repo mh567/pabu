@@ -53,7 +53,7 @@ const METHODS = [
     'onSyncVisibilityChange', 'onSyncOnline', 'onSyncOffline', 'notifySyncPeers', 'resolveSyncConflict', 'clearSyncConnection',
     'writeSyncWithEpochRetry', 'refreshSyncRecord', 'stopSyncLocal', 'syncTerminalOf', 'canHandleSyncReadError', 'handleSyncTerminal', 'applySyncHalt', 'retrySyncAfterHalt',
     'canRunOrdinarySync', 'syncContextSnapshot', 'syncContextHeld', 'waitForSession',
-    'canIssueSyncAuthorization', 'reportLocalSyncError',
+    'canIssueSyncAuthorization', 'reportLocalSyncError', 'checkJoinSnapshot',
     'validateSyncResetReceipt', 'confirmResetDevices', 'confirmStopSync', 'openSyncDialog',
     'protectLateLocalEdit', 'finishSyncConnection', 'persistSyncConnection', 'writeCloudConfig', 'syncCheckQuiet',
     'deriveSyncProof', 'validateSyncPassphrase', 'beginSyncJoin', 'connectSyncSpace', 'createSyncSpace', 'releaseSyncCreation', 'releaseSupersededReset', 'syncNetworkGuard'
@@ -114,6 +114,9 @@ function makeLocalStore(seed = null) {
         snapshot: () => record,
         seed: value => { record = value; },
         async readSync() { return record ? { ...record } : undefined; },
+        async readJoinSnapshot() {
+            return { ordinary: { revision: 7, config: structuredClone(FULL_CONFIG) }, sync: await this.readSync() };
+        },
         async writeSync(patch, revision, expectedEpoch) {
             const current = record || { revision: 0 };
             if ((current.revision || 0) !== revision) throw Object.assign(new Error('其他地方改过了'), { code: 'conflict' });
@@ -1424,7 +1427,10 @@ for(const mode of ['连接读取','连接授权','创建回执','创建重读','
         post:()=>post?wait(receipt):receipt,get:()=>wait(cloud)});
     const {app,localStore,calls}=h;
     app.v3=true;
-    if(joining)app.syncConnection=null;
+    if(joining){
+        app.syncConnection=null;
+        app.localSaved=structuredClone(app.config);
+    }
     if(reset){
         h.document.getElementById=()=>({value:'synthetic-passphrase'});
         app.deriveSyncProof=async()=> 'fixture-proof';

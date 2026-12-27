@@ -2978,6 +2978,30 @@
             catch { return null; }
         }
 
+        checkJoinSnapshot(join, { ordinary, sync }) {
+            if (!this.canRunOrdinarySync() || this.syncConnection || sync?.connection || sync?.pending ||
+                this.syncConnEpoch !== join.owner.conn || (sync?.connEpoch || 0) !== join.owner.conn ||
+                (sync?.revision || 0) !== this.syncRecordRevision || this.syncResetEpoch !== join.owner.resetEpoch) {
+                throw new Error('本机同步状态已变化，请保留当前输入并刷新后核对连接');
+            }
+            if (this.hasLocalDraft() || this.localError || this.localUnavailable) {
+                throw new Error('请先保存或导出本机修改，再比较并连接');
+            }
+            if (!ordinary || ordinary.revision < this.localRevision) {
+                throw new Error('无法确认本机导航版本，请先导出导航并刷新核对');
+            }
+            const content = config => JSON.stringify(window.NavigationSchema.publicConfig(config));
+            const saved = content(ordinary.config);
+            if (saved !== content(this.config) || saved !== content(this.localSaved)) {
+                throw new Error('本机导航内容已变化，请先保留当前输入，刷新核对后再比较');
+            }
+            // 弹窗打开期间，跨页更新会暂缓应用。只追平同一正文的版本，不替换页面输入。
+            if (ordinary.revision > this.localRevision) {
+                this.updateLocalBackup(ordinary);
+                this.localRevision = ordinary.revision;
+            }
+        }
+
         /**
          * 连接既有空间。先比较；有差异时停在裁决页，不自动覆盖任一侧。
          * 两个方向都先把**被替换的那份**写进 recovery，再动另一侧。
@@ -2988,11 +3012,16 @@
             const { join, current } = this.beginSyncJoin();
             this.setSyncState('exists');
             try {
+                const before = await this.localStore.readJoinSnapshot();
                 if (!current()) return;
+                this.checkJoinSnapshot(join, before);
                 const connection = await API.post('/api/sync/space/connect', { proof: this.syncProof, operationId: crypto.randomUUID() });
                 if (!current()) return;
                 const cloud = await API.get('/api/sync/config', { token: connection.deviceToken });
                 if (!current()) return;
+                const latest = await this.localStore.readJoinSnapshot();
+                if (!current()) return;
+                this.checkJoinSnapshot(join, latest);
                 await this.finishSyncConnection({ ...connection, cloud }, direction, join);
             } catch (error) {
                 if (!current()) return;

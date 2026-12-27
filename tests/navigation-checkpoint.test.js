@@ -20,7 +20,7 @@ function fixture() {
     let records = new Map();
     const keyOf = JSON.stringify;
     local.open = async () => ({
-        transaction() {
+        transaction(name, mode) {
             const copy = structuredClone(records);
             let requests = 0, aborted = false;
             const store = {
@@ -36,7 +36,7 @@ function fixture() {
                             if (local.abortCommit && copy.get(keyOf('ordinary'))?.revision !== records.get(keyOf('ordinary'))?.revision) return tx.abort();
                             if (local.abortSync && copy.get(keyOf('sync'))?.revision !== records.get(keyOf('sync'))?.revision) return tx.abort();
                             records = copy;
-                            local.beforeComplete?.();
+                            local.beforeComplete?.(mode);
                             tx.oncomplete();
                         }
                     });
@@ -2752,6 +2752,84 @@ async function disconnectedPage(f) {
     return f;
 }
 
+for(const mode of ['同文新版','正文变化','已有连接','保留草稿','读取失败','请求中同文更新','核对中关闭']){
+    test('比较并连接核对本机 '+mode,async()=>{
+        const calls=[];
+        const f=await disconnectedPage(await conflictFixture(async path=>{
+            calls.push(path);
+            if(path.endsWith('/connect')){
+                if(mode==='请求中同文更新')await f.db.write(config('本机'),3);
+                return Response.json({...connection('new'),generation:1,revision:9});
+            }
+            return Response.json(f.cloud);
+        }));
+        const {app,db,cloud}=f;
+        cloud.config=structuredClone(app.config);
+        if(mode==='已有连接'){
+            const r=await db.writeSync({connection:{...connection('other'),generation:1}},app.syncRecordRevision,app.syncConnEpoch);
+            app.syncRecordRevision=r.revision;
+        }else if(mode!=='请求中同文更新')await db.write(config(mode==='正文变化'?'另一页':'本机'),3);
+        if(mode==='保留草稿')app.editLayout=true;
+        const before=await db.read(),sync=await db.readSync();
+        if(mode==='读取失败')db.abortRead=true;
+        if(mode==='核对中关闭')db.beforeComplete=()=>{db.beforeComplete=null;app.closeSyncDialog();};
+        await app.connectSyncSpace('compare');
+        db.abortRead=false;
+        if(mode==='同文新版'||mode==='请求中同文更新'){
+            assert.equal(app.syncStatus,'synced',app.syncError);
+            assert.equal(app.localRevision,4);
+            assert.equal((await db.read()).revision,4);
+            assert.deepEqual(calls,['/api/sync/space/connect','/api/sync/config']);
+        }else{
+            assert.deepEqual(calls,[]);
+            assert.deepEqual(await db.readSync(),sync);
+            assert.deepEqual(await db.read(),before);
+            assert.equal(app.localRevision,3);
+            if(mode==='保留草稿')assert.equal(app.editLayout,true);
+            if(mode!=='核对中关闭')assert.ok(app.syncError&&!app.syncBusy);
+        }
+    });
+}
+
+for(const phase of ['读取云端时','最终写入前'])test('比较并连接核对本机 '+phase+'另一页修改正文',async()=>{
+    const calls=[];
+    const f=await disconnectedPage(await conflictFixture(async path=>{
+        calls.push(path);
+        if(path.endsWith('/connect'))return Response.json({...connection('new'),generation:1,revision:9});
+        if(phase==='读取云端时')await f.db.write(config('另一页'),3);
+        return Response.json(f.cloud);
+    }));
+    const {db,app}=f;
+    const prior=await db.readSync();
+    const write=db.writeSync.bind(db);
+    if(phase==='最终写入前')db.writeSync=async(...args)=>{
+        await db.write(config('另一页'),3);
+        return write(...args);
+    };
+    await app.connectSyncSpace('compare');
+    assert.match(app.syncError,/本机导航/);
+    assert.ok(!app.syncConnection&&!app.syncBusy);
+    assert.deepEqual(calls,['/api/sync/space/connect','/api/sync/config']);
+    assert.deepEqual(await db.readSync(),prior);
+    assert.deepEqual((await db.read()).config,config('另一页'));
+});
+
+test('比较并连接核对本机 隔离 HTTP 同文新版仍能比较云端差异',async t=>{
+    let joins=0;
+    const {app,db,a,writes}=await disconnectedPage(await isolatedUsers(t,false,path=>{
+        if(path.endsWith('/connect'))joins++;
+    }));
+    app.syncProof=a.proof;
+    await db.write(structuredClone(app.config),app.localRevision);
+    const prior=await db.read();
+    await app.connectSyncSpace('compare');
+    assert.equal(app.syncStatus,'conflict',app.syncError);
+    assert.equal(app.localRevision,prior.revision);
+    assert.deepEqual(await db.read(),prior);
+    assert.equal(joins,1);
+    assert.deepEqual(writes,[]);
+});
+
 for(const phase of ['派生','check','create','connect','config','旧错误','事务提交']){
     test('SY01 普通连接关闭重开后按操作归属接入 '+phase,async t=>{
         const held=Promise.withResolvers(),started=Promise.withResolvers(),calls=[];
@@ -2771,7 +2849,8 @@ for(const phase of ['派生','check','create','connect','config','旧错误','�
         document.querySelector=key=>key.startsWith('#syncPassphrase')?{value:'synthetic-passphrase'}:null;
         app.deriveSyncProof=async()=>{if(phase==='派生')await wait();return 'old';};
         let closing;
-        if(phase==='事务提交')db.beforeComplete=()=>{
+        if(phase==='事务提交')db.beforeComplete=mode=>{
+            if(mode!=='readwrite')return;
             db.beforeComplete=null;closing=app.closeSyncDialog();started.resolve();
         };
         const job=['派生','check'].includes(phase)?app.submitSyncPassphrase():
@@ -5930,7 +6009,8 @@ for(const mode of ['首次连接','采用云端','保留本机','正文相等','
     app.startSyncUpload=()=>{uploads++;};
     app.scheduleSyncUpload=()=>{uploads++;};
     const next={...connection('other'),generation:2};
-    db.beforeComplete=()=>{
+    db.beforeComplete=transactionMode=>{
+        if(transactionMode!=='readwrite')return;
         db.beforeComplete=null;
         navigator.onLine=false;
         app.onSyncOffline();
@@ -6016,7 +6096,8 @@ test('提交边界 首次连接复网早于完成通知，只有新读取能确�
     const {app,db,cloud}=f;
     app.v3=true;
     cloud.config=structuredClone(app.config);
-    db.beforeComplete=()=>{
+    db.beforeComplete=mode=>{
+        if(mode!=='readwrite')return;
         db.beforeComplete=null;
         navigator.onLine=false;
         app.onSyncOffline();

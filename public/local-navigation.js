@@ -330,6 +330,21 @@
             });
         }
         /** 读同步连接记录。从未写过时返回 undefined。 */
+        // 比较前在同一只读事务里核对正文与连接，避免两次读取跨过其他页的提交。
+        async readJoinSnapshot() {
+            const db = await this.open();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('navigation');
+                const store = tx.objectStore('navigation');
+                const ordinary = store.get('ordinary');
+                const sync = store.get(SYNC_KEY);
+                tx.oncomplete = () => {
+                    try { resolve({ ordinary: check(ordinary.result), sync: checkSync(sync.result) }); }
+                    catch (error) { reject(error); }
+                };
+                tx.onabort = () => reject(tx.error || new Error('无法核对本机导航和同步状态'));
+            });
+        }
         async readSync(migrateKey) {
             const db = await this.open();
             return new Promise((resolve, reject) => {

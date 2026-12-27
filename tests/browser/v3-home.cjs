@@ -241,16 +241,19 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     const midpoint=start-56;
     await scroll(midpoint);
     assert.ok(Math.abs(await progress()-.5)<.04);
+    assert.equal(await track.evaluate(el=>getComputedStyle(el,'::before').content),'none');
     await scroll(1600);
     const rail = home.locator('.rail.pinned');
     await rail.waitFor();
-    const tint=await rail.evaluate(el=>[
-        getComputedStyle(el,'::before').backgroundColor,
-        getComputedStyle(el.querySelector('.compactSearch')).color,
-        getComputedStyle(el,'::before').backdropFilter
-    ]);
-    assert.deepEqual(tint,['rgba(222, 229, 237, 0.94)','rgb(25, 25, 28)','none']);
-    assert.match(await rail.evaluate(el=>getComputedStyle(el,'::after').backgroundImage),/linear-gradient/);
+    const edge=await rail.evaluate(el=>{
+        const wall=getComputedStyle(el.closest('.screen'));
+        const cover=getComputedStyle(el,'::before'),shade=getComputedStyle(el,'::after');
+        return [cover.backgroundImage===wall.backgroundImage,cover.backgroundPosition===wall.backgroundPosition,
+            cover.maskImage.includes('linear-gradient'),cover.backdropFilter,shade.backgroundImage.includes('radial-gradient'),
+            Math.abs(parseFloat(cover.width)-el.clientWidth)<1,Math.abs(parseFloat(shade.width)-el.clientWidth)<1];
+    });
+    assert.deepEqual(edge,[true,true,true,'none',true,true,true]);
+    assert.equal(await compact.evaluate(el=>getComputedStyle(el).color),'rgb(25, 25, 28)');
     assert.equal(await progress(),1);
     await scroll(midpoint);
     assert.ok(Math.abs(await progress()-.5)<.04);

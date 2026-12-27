@@ -168,24 +168,21 @@ dialog.guard33[open]{display:block}
 }
 .screen .rail{
  --compact:0;--slot:82px;
- /* 晨山顶部的蓝灰色。自定义壁纸沿用上传时的取色，滚动只改变图层透明度。 */
- --bar-tone:212 30%;--bar-light:90%;--bar-alpha:.94;
- --bar:hsl(var(--bar-tone) var(--bar-light) / var(--bar-alpha));
  --bar-ink:var(--silver);--bar-button:#ffffff85;--bar-hover:#ffffffbd;--bar-rim:#ffffffb3;
  padding-top:env(safe-area-inset-top);
 }
-.screen .rail::before,.screen .rail::after{
- content:"";position:absolute;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;
- opacity:calc(var(--compact) * var(--compact));z-index:-1;
+/* 只在吸顶后遮住滑入栏内的书签。壁纸与页面对齐，底部 26px 渐隐。 */
+.screen .rail.pinned::before{
+ content:"";position:absolute;inset:0 0 -26px;z-index:-1;pointer-events:none;
+ background:var(--v3-scene);background-attachment:fixed;
+ background-size:var(--v3-layer-size);background-position:var(--v3-position);
+ mask-image:linear-gradient(to bottom,black calc(100% - 26px),transparent);
 }
-.screen .rail::before{top:0;bottom:0;background:var(--bar)}
-.screen .rail.pinned::before{pointer-events:auto}
-/* 在栏底留出 10px 同色区，再按非线性梯度过渡到壁纸。 */
+/* 轻微的边缘阴影只落在分类栏与书签之间，两端自然收起。 */
 .screen .rail::after{
- top:100%;height:46px;
- background:linear-gradient(to bottom,var(--bar) 10px,
- color-mix(in srgb,var(--bar) 85%,transparent) 21px,
- color-mix(in srgb,var(--bar) 22%,transparent) 34px,transparent);
+ content:"";position:absolute;inset:100% 0 auto;height:14px;pointer-events:none;
+ opacity:calc(var(--compact) * var(--compact));
+ background:radial-gradient(ellipse 50% 100% at top,#07132424,transparent);
 }
 .screen .compactSlot{
  width:calc(var(--compact) * var(--slot));flex:none;overflow:clip;border-radius:22px;
@@ -615,7 +612,7 @@ dialog.guard33[open]{display:block}
  .screen[data-look=liquid] .query{margin-inline:clamp(-5px,50% - 145px,0px)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
- .screen[data-look=liquid] .rail{--bar-alpha:1}
+ .screen[data-look=liquid] .compactSearch{background:var(--pabu-pop-solid);color:var(--pabu-pop-ink)}
  .screen[data-look=liquid]{--search-alpha:1!important;--tab-alpha:1!important;--share-alpha:1!important}
 }
 @media(forced-colors:active){
@@ -703,9 +700,9 @@ dialog.guard33[open]{display:block}
 .screen[data-wall=custom] main.editing>section>.site{padding-top:26px}
 .screen[data-wall=custom] main.editing>section .pencil{align-items:start;background:none;top:3px}
 .screen[data-wall=custom] main.editing>section .pencil svg{width:21px;height:21px;padding:3px}
-.screen[data-wall=custom] .rail{--bar-tone:var(--tone,212 30%);--bar-ink:var(--top-ink)}
+.screen[data-wall=custom] .rail{--bar-ink:var(--top-ink)}
 .screen[data-wall=custom]:not([data-bright-top]) .rail{
- --bar-light:19%;--bar-button:#ffffff17;--bar-hover:#ffffff26;--bar-rim:#ffffff38;
+ --bar-button:#ffffff17;--bar-hover:#ffffff26;--bar-rim:#ffffff38;
 }
 .screen[data-wall=custom] :is(.editTabs,.editOption,.catHead,.allCats){background:hsl(var(--tone) 14% / .88);color:white}
 .screen[data-wall=custom] dialog{color-scheme:var(--wall-scheme);--ink32:var(--pabu-glass-ink);--panel32:var(--pabu-glass-panel)}
@@ -872,7 +869,6 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid] .editing .removeCat{color:light-dark(#81152a,#ffd2d9)}
 .screen[data-look=liquid] .editing .removeCat:is(:hover,:focus-visible){background:#9a3547;color:white}
 .screen[data-look=liquid] .editing .editRailTools{color:inherit}
-.screen[data-look=liquid] .editing .rail{--bar:var(--pabu-pop-solid)}
 .screen[data-look=liquid] dialog .rows .tag{background:var(--pabu-pop-hover)}
 .screen[data-look=liquid] dialog .stack :is(input:not([type=checkbox]),textarea,select){background:var(--pabu-pop-hover);color:var(--ink32);border-color:var(--line32)}
 .screen[data-look=liquid] dialog .primary{border-color:transparent;box-shadow:none}
