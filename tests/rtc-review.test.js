@@ -1904,8 +1904,28 @@ async function checkNewPair({app,sender,code,poll,left},next){
         headers:{'X-Pabu-Rtc-Token':peer.token},body:{code,message,pairSeq:peer===sender?seq:undefined}});
     assert.equal((await send(sender,{type:'control',event:'start'})).status,200);
     assert.deepEqual((await poll(next)).messages.map(m=>m.event),['start']);
-    assert.equal((await send(next,{type:'answer',sdp:'fixture-answer'})).status,200);
-    assert.equal((await poll(sender)).messages.at(-1).sdp,'fixture-answer');
+    // pollLoop 推进游标后服务端会清除已确认的消息。只记录新配对本次应答，
+    // 两个读者读到同一序号时，内容必须一致。
+    const seen=[];
+    const handle=left.c.handleSignal;
+    left.c.handleSignal=function(message){
+        seen.push(message);
+        return handle.call(this,message);
+    };
+    try{
+        assert.equal((await send(next,{type:'answer',sdp:'fixture-answer'})).status,200);
+        const reply=await poll(sender);
+        assert.equal(reply.role,'sender');
+        const current=[...seen,...reply.messages].filter(m=>m.seq>seq);
+        assert.ok(current.length>0,'新配对的应答必须实际到达发送方');
+        for(const message of current){
+            assert.equal(message.seq,seq+1);
+            assert.equal(message.type,'answer');
+            assert.equal(message.sdp,'fixture-answer');
+        }
+    }finally{
+        left.c.handleSignal=handle;
+    }
 }
 
 for(const outcome of ['换人','收到','超时'])test('63慢轮询 隔离 HTTP 延迟两条队列 '+outcome,async t=>{
