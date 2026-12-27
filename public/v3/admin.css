@@ -201,7 +201,8 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
     border:1px solid var(--pabu-pop-rim); border-radius:var(--pabu-pop-radius); color:var(--pabu-pop-ink);
     backdrop-filter:var(--pabu-pop-blur); box-shadow:var(--pabu-pop-shadow); overflow:auto; }
 #modalBody.pa-admin .local-select-menu [role=option] { min-height:var(--pabu-target); color:inherit; white-space:normal; overflow-wrap:anywhere; border-radius:var(--pabu-row-radius); }
-#modalBody.pa-admin .local-select-menu [role=option]:is(.is-active,[aria-selected=true]) { color:inherit; background:var(--pabu-pop-hover); }
+#modalBody.pa-admin .local-select-menu [role=option]:is(.is-active,:hover) { color:inherit; background:var(--pabu-pop-hover); }
+#modalBody.pa-admin .local-select-menu [role=option][aria-selected=true] { color:inherit; background:var(--pabu-pop-picked); }
 :root[data-edition=v3] :is(#modal,.ui-dialog) :is(button,select,input,summary,a):focus-visible { outline:2px solid #166cb4; outline-offset:2px; }
 :root[data-edition=v3] :is(#modal,.ui-dialog) button:disabled { opacity:.58; cursor:not-allowed; }
 :root[data-edition=v3] :is(#modal,.ui-dialog) button:enabled:active { filter:brightness(.87); }
@@ -260,7 +261,9 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
     :root[data-edition=v3] :is(.pa-link,.ui-dialog) select,:root[data-edition=v3] :is(.pa-link,.ui-dialog) select::picker(select){appearance:base-select}
     :root[data-edition=v3] :is(.pa-link,.ui-dialog) select::picker(select){width:min(max(anchor-size(width),120px),calc(100vw - 24px));max-height:50dvh;overflow:auto;background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--pabu-pop-ink);padding:6px;border:1px solid var(--pabu-pop-rim);border-radius:var(--pabu-pop-radius);box-shadow:var(--pabu-pop-shadow);backdrop-filter:var(--pabu-pop-blur)}
     :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option{min-height:var(--pabu-target);white-space:normal;overflow-wrap:anywhere;padding:8px;display:flex;align-items:center}
-    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:is(:checked,:hover,:focus-visible){background:var(--pabu-pop-hover);color:var(--pabu-pop-ink);border-radius:var(--pabu-row-radius)}
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:is(:hover,:focus-visible){background:var(--pabu-pop-hover);color:var(--pabu-pop-ink);border-radius:var(--pabu-row-radius)}
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:checked {background:var(--pabu-pop-picked);color:var(--pabu-pop-ink);border-radius:var(--pabu-row-radius);font-weight:600}
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
 }
 
 #modalBody.pa-admin :is(#overviewLinks,.space-actions,.sync-invite-actions,.sync-invite-row,#siteOriginal:not([hidden])) {
@@ -357,5 +360,6 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
     background:#00000021; backdrop-filter:none;
 }
 @media(forced-colors:active){
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:checked,
     #modalBody.pa-admin .local-select-menu [role=option][aria-selected=true] { background:Highlight; color:HighlightText; }
 }

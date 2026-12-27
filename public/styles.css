@@ -2694,6 +2694,8 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
 :root[data-tinted][data-edition=classic] :focus-visible { outline-color:var(--accent); }
 :root[data-tinted] .help-content .help-close { color:var(--text); background:var(--wall-field); }
 
+:root:where(.admin-page) { --pabu-pop-picked:#19191c0f; }
+
 /* Browsers without light-dark() use an opaque light surface. */
 @supports not (color:light-dark(black,white)) {
     :root {

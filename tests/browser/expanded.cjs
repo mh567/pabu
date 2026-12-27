@@ -331,3 +331,72 @@ for(const width of [1440,390])test('后台概览、快照恢复与默认引擎�
         await c.checkIdle();
     }
 });
+
+test('后台排序与站点分类选中面独立于悬停',async t=>{
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const site=await installation(t);
+    const pass=require('node:crypto').randomUUID()+'Aa9!';
+    fs.writeFileSync(site.dir+'/.admin-password.json',JSON.stringify({passwordHash:await require('bcrypt').hash(pass,4)}));
+    await site.start();
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    const session=await ctx.newCDPSession(page);
+    await page.goto(site.base+'/admin/');
+    await page.locator('.ui-dialog input[type=password]').fill(pass);
+    await page.locator('.ui-dialog button[type=submit]').click();
+    const results=[];
+    for(const mode of ['reduce','unsupported','forced']){
+        // Exercise the existing no-filter CSS branch even in Chrome with filter support.
+        if(mode==='unsupported'){
+            await page.route('**/styles.css*',async route=>{
+                const response=await route.fetch();
+                const css=(await response.text()).replaceAll('@supports not (backdrop-filter:blur(1px))','@media all');
+                await route.fulfill({response,body:css});
+            });
+        }else if(mode==='forced')await page.unroute('**/styles.css*');
+        await session.send('Emulation.setEmulatedMedia',{features:mode==='unsupported'?[]:
+            [mode==='forced'?{name:'forced-colors',value:'active'}:{name:'prefers-reduced-transparency',value:'reduce'}]});
+        if(mode!=='reduce')await page.reload();
+        for(const native of [false,true]){
+            await page.locator(native?'#adminTabSite':'#adminTabSync').click();
+            if(native)await page.locator('[data-site-view=list]').click();
+            const trigger=page.locator(native?'.pa-link select':'#syncSpaceSortButton').first();
+            await trigger.click();
+            const picked=page.locator(native?'.pa-link select:open option:checked':'#syncSpaceSortMenu [aria-selected=true]').first();
+            await picked.waitFor({state:'attached'});
+            await page.waitForTimeout(300);
+            const style=await picked.evaluate(el=>{
+                const s=getComputedStyle(el);
+                return [s.backgroundColor,s.color,s.getPropertyValue('--pabu-pop-picked'),s.getPropertyValue('--pabu-pop-blur')];
+            });
+            console.log(mode,native,style);
+            const expected=await page.evaluate(()=>{
+                const probe=document.createElement('span');
+                probe.style.cssText='background:Highlight;color:HighlightText';
+                document.body.append(probe);
+                const css=getComputedStyle(probe);
+                const pair=[css.backgroundColor,css.color];
+                probe.remove();
+                return pair;
+            });
+            if(process.env.PABU_EVIDENCE)await page.screenshot({path:path.join(process.env.PABU_EVIDENCE,mode+(native?'-native':'-sort')+'.png')});
+            if(mode!=='forced'){
+                const other=page.locator(native?'.pa-link select:open option:not(:checked)':
+                    '#syncSpaceSortMenu [aria-selected=false]').first();
+                await other.hover();
+                await page.waitForTimeout(200);
+                const hovered=await other.evaluate(el=>getComputedStyle(el).backgroundColor);
+                console.log('hover',hovered);
+                assert.notEqual(hovered,style[0]);
+                assert.equal(await picked.evaluate(el=>getComputedStyle(el).backgroundColor),style[0]);
+            }
+            await page.keyboard.press('Escape');
+            results.push(style[3].trim()==='none'&&(mode==='forced'?
+                style[0]===expected[0]&&style[1]===expected[1]:style[0]==='rgb(228, 228, 227)'));
+        }
+    }
+    await ctx.checkIdle();
+    assert.deepEqual(results,Array(6).fill(true));
+});

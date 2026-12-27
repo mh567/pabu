@@ -42,6 +42,27 @@ async function contrast(p,el,name,pseudo=null){
     console.log(name,count,min);
     return count>5&&min>=4.5;
 }
+async function stableResult(p){
+    await p.locator('.paste-result').evaluate(async card=>{
+        const parents=[];
+        for(let el=card;el;el=el.parentElement)parents.push(el);
+        const finite=()=>parents.flatMap(el=>el.getAnimations())
+            .filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime));
+        await Promise.allSettled(finite().map(a=>a.finished));
+        await document.fonts.ready;
+        const qr=card.querySelector('.paste-qr img');
+        if(qr?.src)await qr.decode();
+        let previous;
+        for(let i=0;i<120;i++){
+            await new Promise(requestAnimationFrame);
+            const layout=JSON.stringify([card,...card.children].map(el=>el.getBoundingClientRect()));
+            if(layout===previous&&parents.every(el=>getComputedStyle(el).opacity==='1')&&
+                finite().every(a=>a.playState==='finished'))return;
+            previous=layout;
+        }
+        throw Error('分享结果动画或布局未稳定');
+    });
+}
 async function shot(p,name){
     await p.screenshot({path:path.join(out,name+'.png'),mask:[p.locator('textarea,input,.paste-code,.paste-qr,.paste-url,.rtc-code,.rtc-verify,.rtc-status')]});
 }
@@ -63,13 +84,18 @@ test('窄屏 PIN 结果、取件提示及经典入口',()=>withSite('resultFocus
     await p.click('[data-send]');
     await p.waitForSelector('.paste-code');
     await p.waitForFunction(()=>!app.pasteRequest);
-    await settle(p);
+    await p.waitForFunction(()=>!document.querySelector('.paste-qr img')||document.querySelector('.paste-qr img').naturalWidth>0);
+    await stableResult(p);
     const state=await p.locator('.paste-code').evaluate(el=>[el===document.activeElement,el.getBoundingClientRect().top,el.getBoundingClientRect().bottom]);
     console.log('notice, code focus and bounds',notice,state);
+    assert.equal(await p.locator('.paste-result').evaluate(el=>getComputedStyle(el).opacity),'1');
     await shot(p,'pin-result');
     const classic=await (await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true})).newPage();
     await classic.goto(site.base+'/classic/');
     const checks=[];
+    for(const selector of ['.paste-pin-info','.paste-link','.paste-receive','.paste-secret-note']){
+        checks.push(await contrast(p,p.locator(selector),selector));
+    }
     for(const selector of ['#captionShareText','#captionShareFile','#captionPickup']){
         const el=classic.locator(selector);
         await el.waitFor({timeout:5000});
