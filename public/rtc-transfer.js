@@ -240,7 +240,10 @@
             document.addEventListener('freeze', () => {
                 const f = this.flow;
                 if (!this.owns(f) || this.finished) return;
+                f.resumeCheck = null;
+                if (f.paused) return;
                 f.paused = true;
+                f.barrier = new Promise(resolve => { f.release = resolve; });
                 f.suspendedAt = performance.now();
                 this.waitReason({paused:true});
             });
@@ -280,10 +283,23 @@
             t.since = now;
         }
 
+        sampleTiming(key, value) {
+            const sample = this.trace[key] ??= {count:0, values:[]};
+            sample.values[sample.count++ % 512] = value;
+        }
+
         diagnostics() {
             if (!this.trace) return null;
+            const summary = sample => {
+                if (!sample) return {count:0};
+                const sorted = sample.values.slice().sort((a,b)=>a-b);
+                const at = p => sorted[Math.ceil(sorted.length*p)-1];
+                return {count:sample.count,p50:at(.5),p95:at(.95),max:at(1)};
+            };
             const {stages, paths, wait, peak, overlap, written, failures, first, last} = this.trace;
             return JSON.parse(JSON.stringify({stages, paths, wait, peak, overlap, written, failures,
+                writeMs:summary(this.trace.writeMs), feedbackMs:summary(this.trace.feedbackMs),
+                feedbackBytes:this.trace.feedbackBytes || 0, failureStage:this.trace.failureStage,
                 first, last, bytes: this.mode === 'send' ? this.sentBytes : this.receivedBytes}));
         }
 
@@ -1073,18 +1089,42 @@
             if (!f?.paused || !this.owns(f) || this.finished) return;
             if (f.phase === 'receipt') return this.verifyResult(f);
             const body = {code:this.code,pairSeq:this.pairSeq,generation:0,transferId:f.id};
+            const check = f.resumeCheck = {};
+            const current = () => this.owns(f) && f.paused && f.resumeCheck === check;
+            const query = route => signalRequest('/api/rtc/'+route,{token:this.token,body});
             const preparing = ['prepare','choice','ready'].includes(f.phase);
-            const state = await signalRequest(preparing ? '/api/rtc/ice' : '/api/rtc/result',{token:this.token,body});
-            if (!this.owns(f)) return;
-            const valid = preparing ? state.generation === 0 && state.policy === this.link.policy : state.state === 'pending';
-            if (f.dc.readyState !== 'open' || !valid || this.fingerprints() !== f.fingerprints) {
-                this.onConnectionFailed('恢复后无法确认本次传输，请重新配对');
-                return;
+            let valid = true;
+            if (preparing) {
+                const ice = await query('ice');
+                if (!current()) return;
+                valid = ice.generation === 0 && ice.policy === this.link.policy;
+            }
+            // META may already be waiting behind the barrier. Verify its registration as well.
+            if (valid && (!preparing || (this.mode === 'receive' && f.phase === 'ready' && f.backlog?.length))) {
+                const result = await query('result');
+                if (!current()) return;
+                valid = result.state === 'pending';
+            }
+            if (!valid || f.dc.readyState !== 'open' || this.fingerprints() !== f.fingerprints) {
+                return this.onConnectionFailed('恢复后无法确认本次传输，请重新配对');
             }
             if (f.progress != null) f.progress += performance.now()-f.suspendedAt;
             f.paused = false;
+            f.release();
             f.wake?.();
-            if (this.mode === 'receive' && f.mode === 'disk' && !preparing) this.pump(f);
+            this.waitReason();
+            if (f.pendingReady) this.readyFixed(f.pendingReady);
+            const backlog = f.backlog || [];
+            f.backlog = null;
+            f.queuedBytes = 0;
+            for (const data of backlog) {
+                if (!this.owns(f) || this.finished) return;
+                this.onChannelMessage(data);
+            }
+            if (this.owns(f) && !this.finished && this.mode === 'receive' && f.mode === 'disk') {
+                this.credit(f);
+                this.pump(f);
+            }
         }
 
         openFixed(id) {
@@ -1125,13 +1165,19 @@
 
         readyFixed(mode) {
             const f = this.flow;
-            if (!this.owns(f) || f.paused || this.mode !== 'receive' || f.phase !== 'choice' ||
+            if (!this.owns(f) || this.mode !== 'receive' || f.phase !== 'choice' ||
                 (mode === 'disk' ? !this.writable : this.savePickerPending || this.streaming)) return;
             try {
+                if (f.paused) {
+                    f.pendingReady = mode;
+                    return;
+                }
+                f.pendingReady = null;
                 f.mode = mode;
                 f.limit = mode === 'disk' ? Math.min(f.size, DISK_BUDGET) : f.size;
                 if (mode === 'disk') f.ring = new Uint8Array(f.limit);
                 this.sendFrame('ready',{mode,limit:f.limit});
+                f.lastFeedbackAt = performance.now();
                 this.mark('ready');
                 f.phase = 'ready';
                 this.paint({file:this.incoming,verify:this.sas,status:'已准备接收，等待发送方确认',
@@ -1151,6 +1197,18 @@
             if (!this.owns(f)) return invalid();
             if (m?.type === 'meta' && this.fingerprints() !== f.fingerprints) return invalid();
             if (text && (!m || new TextEncoder().encode(data).length > this.resolveChunkSize())) return invalid();
+            if (f.paused) {
+                // DataChannel stays ordered. Keep only the outstanding grant, never advance W or R.
+                const backlog = f.backlog ??= [];
+                if (backlog.length >= 32768) return invalid();
+                if (!text) {
+                    if (this.mode !== 'receive' || !data?.byteLength || data.byteLength > this.resolveChunkSize()) return invalid();
+                    f.queuedBytes = (f.queuedBytes || 0)+data.byteLength;
+                    if (this.receivedBytes+f.queuedBytes > f.limit) return invalid();
+                } else if (data.length > 4096 || (this.mode === 'receive' && backlog.length > 0 && m.type !== 'done')) return invalid();
+                backlog.push(data);
+                return;
+            }
             if (this.mode === 'receive' && f.phase === 'prepare') {
                 if (m?.type !== 'prepare' || typeof m.transferId !== 'string' || !/^[\w-]{16,64}$/.test(m.transferId) ||
                     m.size !== f.size || !Number.isSafeInteger(f.size) || f.size <= 0 || !(f.size <= this.config.maxFileBytes)) return invalid();
@@ -1231,8 +1289,12 @@
                 while (this.owns(f) && !f.paused && f.written < this.receivedBytes) {
                     const offset = f.written % f.ring.length;
                     const n = Math.min(CHUNK_SIZE,f.ring.length-offset,this.receivedBytes-f.written);
+                    const before = performance.now();
                     await this.writable.write(f.ring.subarray(offset,offset+n));
                     if (!this.owns(f)) return;
+                    while (this.owns(f) && f.paused) await f.barrier;
+                    if (!this.owns(f)) return;
+                    this.sampleTiming('writeMs',performance.now()-before);
                     f.written += n;
                     f.progress = performance.now();
                     this.trace.written = f.written;
@@ -1245,20 +1307,28 @@
         }
 
         credit(f, force=false) {
-            if (!this.owns(f) || this.finished || f.lastCredit === f.written || f.dc.readyState !== 'open') return;
-            const due = force || f.written-f.lastCredit >= BUFFER_LOW || this.receivedBytes === f.limit || f.written === f.size;
+            if (!this.owns(f) || this.finished || f.paused || f.lastCredit === f.written || f.dc.readyState !== 'open') return;
+            const left = 40-(performance.now()-f.lastFeedbackAt);
+            const due = force || left <= 0 || f.written-f.lastCredit >= BUFFER_LOW ||
+                (f.limit < f.size && this.receivedBytes === f.limit) || f.written === f.size;
             if (!due || this.dc.bufferedAmount > BUFFER_LOW) {
                 f.feedback ??= setTimeout(() => {
                     f.feedback = null;
                     this.credit(f,true);
-                },40);
+                },due ? 40 : Math.ceil(left));
                 return;
             }
             clearTimeout(f.feedback);
             f.feedback = null;
             const limit = Math.min(f.size,f.written+DISK_BUDGET);
             try {
-                this.sendFrame('credit',{written:f.written,limit});
+                const frame = this.encodeFrame('credit',{written:f.written,limit});
+                f.dc.send(frame);
+                const now = performance.now();
+                this.sampleTiming('feedbackMs',now-f.lastFeedbackAt);
+                f.lastFeedbackAt = now;
+                // Transfer IDs and the other credit fields are ASCII.
+                this.trace.feedbackBytes = (this.trace.feedbackBytes || 0)+frame.length;
                 f.lastCredit = f.written;
                 f.limit = limit;
             } catch { this.onConnectionFailed('写入确认发送失败'); }
@@ -1313,6 +1383,7 @@
                 const meta = this.encodeFrame('meta',{name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream'});
                 const done = this.encodeFrame('done',{});
                 const reply = await this.sendControl('start',{transferId:f.id,mode:f.mode});
+                while (this.owns(f) && f.paused) await f.barrier;
                 if (!this.owns(f)) return;
                 if (this.fingerprints() !== f.fingerprints || !reply?.ok || reply.closed !== false || f.paused || f.dc.readyState !== 'open') throw Error('开始登记未确认');
                 this.mark('start');
@@ -1321,15 +1392,25 @@
                 this.watchProgress(f);
                 this.paint({file:this.file,status:'正在发送 0%',progress:true,warning:'传输期间请不要关闭或刷新页面。',
                     buttons:[{label:'取消',action:'cancel',danger:true}]});
+                // Keep one read ahead within the already granted byte range.
+                const read = (start,n) => {
+                    const result = f.file.slice(start,start+n).arrayBuffer();
+                    result.catch(()=>{}); // the flow can end before this read is consumed
+                    return {n,result};
+                };
+                let next;
                 while (this.sentBytes < f.size) {
-                    const n = Math.min(this.resolveChunkSize(),f.limit-this.sentBytes,f.size-this.sentBytes);
+                    const n = next?.n ?? Math.min(this.resolveChunkSize(),f.limit-this.sentBytes,f.size-this.sentBytes);
                     await this.permit(f,n);
                     if (!this.owns(f)) return;
                     if (!n) continue;
                     this.waitReason({read:true});
-                    const buffer = await f.file.slice(this.sentBytes,this.sentBytes+n).arrayBuffer();
+                    const buffer = await (next || read(this.sentBytes,n)).result;
                     if (!this.owns(f)) return;
                     if (buffer.byteLength !== n) throw Error('文件读取不完整');
+                    const offset = this.sentBytes+n;
+                    const ahead = Math.min(this.resolveChunkSize(),f.limit-offset,f.size-offset);
+                    next = !f.paused && ahead > 0 ? read(offset,ahead) : null;
                     await this.permit(f,n);
                     if (!this.owns(f)) return;
                     f.dc.send(buffer);
@@ -1383,6 +1464,8 @@
             const f = this.flow;
             if (f) {
                 f.stopped = true;
+                f.release?.();
+                f.backlog = null;
                 f.wake?.();
                 clearTimeout(f.feedback);
                 clearTimeout(f.watch);
@@ -1720,11 +1803,14 @@
         async finishStreaming() {
             const writable = this.writable;
             try {
+                const flow = this.flow;
                 await this.writeChain;
+                while (this.owns(flow) && flow.paused) await flow.barrier;
                 if (this.closed || writable !== this.writable) return;
                 if (this.streamWriteError) throw this.streamWriteError;
                 if (!writable) throw new Error('写入目标已关闭');
                 await writable.close();
+                while (this.owns(flow) && flow.paused) await flow.barrier;
                 if (this.closed || writable !== this.writable) return;
                 this.writable = null;
                 this.streaming = false;
@@ -1778,6 +1864,7 @@
 
         onConnectionFailed(reason) {
             if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow);
+            if (this.trace) this.trace.failureStage ??= this.flow?.phase || (this.link?.opened ? 'verify' : 'connect');
             if (this.flow?.phase === 'drain' && this.finishing && !this.streamWriteError && !reason?.startsWith('保存文件失败'))
                 reason = '文件关闭结果待核实';
             if (this.link) {
@@ -2117,6 +2204,7 @@
         }
 
         onRoomGone(error) {
+            const closing = this.flow?.phase === 'drain' && this.finishing;
             if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow);
             if (this.independentRelay) {
                 this.independentRoomEnded = true;
@@ -2140,7 +2228,7 @@
                 return;
             }
             this.closed = true;
-            const message = error && error.message ? error.message : '会话已结束';
+            const message = (error?.message || '会话已结束') + (closing ? '，文件可能已写入，请核实保存结果。' : '');
             if (this.overlay) {
                 this.paint({
                     file: this.mode === 'send' ? this.file : this.incoming,

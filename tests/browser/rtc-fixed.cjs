@@ -9,6 +9,7 @@ assert.ok(['/','/share','/classic/','/classic/share'].includes(RTC_PAGE));
 assert.ok(Number.isSafeInteger(size) && size>0 && size<=268435456);
 
 test('C fixed credit with isolated origin private storage',()=>withSite('fixed',async(site,launch)=>{
+    const drain=process.env.RTC_DRAIN;
     const b=await launch();
     async function page(touch){
         const context=await b.newContext({hasTouch:touch,viewport:{width:touch?390:1440,height:touch?844:900}});
@@ -20,7 +21,7 @@ test('C fixed credit with isolated origin private storage',()=>withSite('fixed',
         return p;
     }
     const s=await page(false),r=await page(true);
-    await r.evaluate(async delay=>{
+    await r.evaluate(async ({delay,drain})=>{
         const root=await navigator.storage.getDirectory();
         window.testHandle=await root.getFileHandle('fixture.bin',{create:true});
         window.showSaveFilePicker=async()=>({
@@ -28,14 +29,18 @@ test('C fixed credit with isolated origin private storage',()=>withSite('fixed',
                 const stream=await window.testHandle.createWritable();
                 return {
                     async write(chunk){
+                        if(drain==='body' && !window.released)await new Promise(resolve=>window.release=resolve);
                         if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
                         await stream.write(chunk);
                     },
-                    close:()=>stream.close(),abort:()=>stream.abort()
+                    async close(){
+                        if(drain==='receipt')await new Promise(resolve=>window.release=resolve);
+                        await stream.close();
+                    },abort:()=>stream.abort()
                 };
             }
         });
-    },Number(RTC_DELAY));
+    },{delay:Number(RTC_DELAY),drain});
     const code=await s.evaluate(async size=>{
         const chunk=new Uint8Array(16384);
         for(let i=0;i<chunk.length;i++)chunk[i]=i%251;
@@ -69,6 +74,7 @@ test('C fixed credit with isolated origin private storage',()=>withSite('fixed',
             log('view',{label,...detail});
             assert.ok(detail.overflow<=1);
             assert.ok(detail.focus);
+            assert.ok(Number.isFinite(detail.min) && detail.min >= (detail.coarse?44:38));
             if([320,390,768,1440].includes(width))await p.screenshot({path:OUT+'/'+label+width+'.png',
                 mask:[p.locator('.rtc-code,.rtc-verify,.rtc-file,input,textarea')]});
         }
@@ -81,6 +87,32 @@ test('C fixed credit with isolated origin private storage',()=>withSite('fixed',
     await s.locator('[data-action=send]').waitFor();
     assert.equal(await s.evaluate(()=>window.testReads),0);
     await s.locator('[data-action=send]').click();
+    if(drain){
+        await r.waitForFunction(()=>window.release!==undefined);
+        await s.waitForFunction(phase=>window.RtcTransfer.flow?.phase===phase,drain);
+        const caps=['signal2','credit1','receipt1'];
+        const call=async(route,body,token)=>{
+            const res=await site.request('/api/rtc/'+route,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+            assert.equal(res.status,200,route);
+            return res.json();
+        };
+        const prior=await call('room',{size:1,caps});
+        const receiver=await call('join',{code:prior.code,caps});
+        const transferId='abcd'.repeat(8);
+        const ref={code:prior.code,pairSeq:receiver.pairSeq,transferId,generation:0};
+        const control=(token,event,fields)=>call('send',{...ref,message:{type:'control',event,transferId,...fields}},token);
+        await control(prior.token,'start',{mode:'disk'});
+        await control(receiver.token,'received',{outcome:'disk_closed'});
+        assert.deepEqual((await call('config?v=2')).caps,caps);
+        require('node:fs').writeFileSync(site.dir+'/.rtc-v2-disabled','',{flag:'wx'});
+        assert.equal((await call('config?v=2')).caps,undefined);
+        const fresh=await call('room',{size:1,caps});
+        assert.equal((await call('join',{code:fresh.code,caps})).caps,undefined);
+        assert.equal((await call('result',ref,prior.token)).outcome,'disk_closed');
+        assert.equal(await s.evaluate(()=>window.RtcTransfer.flow.phase),drain);
+        log('drain',{phase:drain,legacy:true,retained:true});
+        await r.evaluate(()=>{window.released=true;window.release();});
+    }
     await r.waitForFunction(()=>window.RtcTransfer.finished,null,{timeout:180000});
     await s.waitForFunction(()=>window.RtcTransfer.finished);
     const data=await r.evaluate(async()=>{

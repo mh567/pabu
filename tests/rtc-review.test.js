@@ -3403,3 +3403,102 @@ test('修订B P1-04 描述失败后同批和下一批控制事件仍由唯一读
     assert.deepEqual(events,['relay-pending','relay']);
     assert.equal(c.after,3);
 });
+
+test('修订C P1-02 选择器先返回，核实后只发一次 READY',async()=>{
+    const check=gate(),stream=gate();
+    const {c,events,win}=fixedClient('receive',()=>check.promise);
+    win.showSaveFilePicker=async()=>({createWritable:()=>stream.promise});
+    const picker=c.chooseSaveTarget();
+    await tick();
+    events.get('freeze')();
+    const resume=c.resumeFixed();
+    stream.resolve({async abort(){}});
+    await picker;
+    assert.equal(c.dc.sent.length,0);
+    check.resolve(Response.json({policy:'direct-or-turn',generation:0}));
+    await resume;
+    assert.equal(c.flow.phase,'ready');
+    assert.equal(c.dc.sent.length,1);
+    c.close({keepRoom:true});
+});
+test('修订C P1-03 恢复先验证再处理积压，过期绝不下载',async()=>{
+    for(const valid of [false,true]){
+        const check=gate();
+        const {c,events,frame,calls}=fixedClient('receive',call=>call.path.endsWith('/ice')?check.promise:
+            Response.json(call.message?{ok:true,closed:true}:{state:valid?'pending':'unknown'}));
+        c.readyFixed('download');
+        events.get('freeze')();
+        const resume=c.resumeFixed();
+        frame('meta',{size:1});c.onChannelMessage(new Uint8Array([1]));frame('done');
+        assert.equal(c.receivedBytes,0);
+        assert.equal(c.finished,false);
+        check.resolve(Response.json({policy:'direct-or-turn',generation:0}));
+        await resume;await tick();
+        assert.equal(c.finished,valid);
+        assert.equal(calls.filter(x=>x.message).length,Number(valid));
+    }
+});
+test('修订C R08 冻结期间关闭成功仍需核实，远端取消提示检查文件',async()=>{
+    const close=gate();
+    const {c,events,frame,calls,views}=fixedClient('receive');
+    c.writable={async write(){},close:()=>close.promise,async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');frame('meta',{size:1});
+    c.onChannelMessage(new Uint8Array([1]));frame('done');await tick();
+    events.get('freeze')();close.resolve();await tick();
+    assert.equal(calls.length,0);
+    c.overlay={};
+    c.onRoomGone(Error('会话已取消'));
+    assert.match(views.at(-1).status,/核实/);
+});
+test('修订C P2-03 P2-04 尾部按实际反馈间隔合并并记录写耗时',async()=>{
+    const {c,frame,timers}=fixedClient('receive',undefined,65536);
+    c.writable={async write(){},async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');frame('meta',{size:65536});
+    c.flow.lastFeedbackAt=performance.now()-30;
+    c.onChannelMessage(new Uint8Array(16384));await tick();
+    assert.ok([...timers.values()].some(x=>x<=11)||c.dc.sent.length===2);
+    for(let i=0;i<3;i++)c.onChannelMessage(new Uint8Array(16384));
+    await tick();
+    const m=c.diagnostics();
+    assert.equal(m.writeMs.count,4);
+    assert.ok(m.feedbackBytes>0 && m.feedbackMs.count<=2);
+    c.onConnectionFailed('fixture');
+    assert.equal(c.diagnostics().failureStage,'body');
+});
+test('修订C P2-05 一片预读且尾块精确',async()=>{
+    const {c,frame}=fixedClient('send',()=>Response.json({ok:true,closed:false}),32769);
+    const starts=[];
+    c.file.slice=(a,b)=>{starts.push([a,b,c.sentBytes]);return {arrayBuffer:async()=>new ArrayBuffer(b-a)};};
+    frame('ready',{mode:'download',limit:32769});
+    await c.startSending();
+    assert.deepEqual(starts,[[0,16384,0],[16384,32768,0],[32768,32769,16384]]);
+    c.close({keepRoom:true});
+});
+
+test('修订C P2-07 发送页挂起与会话保留期限独立计时',async()=>{
+    for(const seconds of [61,119,120,121,179,180,181]){
+        let now=0;
+        const caps=['signal2','credit1','receipt1'];
+        const store=createRtcSessionStore({caps,now:()=>now});
+        const sender=store.create({size:1,caps}),peer=store.join(sender.code,{caps});
+        const ref={code:sender.code,pairSeq:peer.pairSeq,generation:0,transferId:fixedId};
+        const {c,frame,events,calls,advance}=fixedClient('send',call=>Response.json(call.message?
+            store.send(call.code,call.token,call.message,call.pairSeq,ref):store.result(call,call.token)));
+        Object.assign(c,{code:sender.code,token:sender.token});
+        frame('ready',{mode:'download',limit:1});
+        await c.startSending();
+        assert.equal(c.flow.phase,'receipt');
+        events.get('freeze')();
+        store.send(ref.code,peer.token,{type:'control',event:'received',transferId:fixedId,
+            outcome:'download_requested'},ref.pairSeq,ref);
+        now=seconds*1000;
+        store.sweep();
+        await advance(now);
+        await c.resumeFixed();
+        assert.equal(c.finished,seconds<180,String(seconds));
+        assert.equal(calls.filter(x=>x.message?.event==='start').length,1);
+        c.close({keepRoom:true});
+    }
+});
