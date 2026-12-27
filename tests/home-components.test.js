@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v358');
+            assert.equal((await res.json()).cache,'pabu-v364');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -45,7 +45,7 @@ function home(){
     const window={NavigationSchema:require('../public/navigation-schema'),addEventListener(){},imports:[]};
     vm.runInNewContext(read('share-code.js'),{window});
     vm.runInNewContext(read('app.js').replace("import('/liquid-glass.js')","(window.imports.push('glass'), Promise.resolve({updateGlass(){}}))").replace('    let app;','    window.App=App; let app;'),
-        {window,ShareCode:window.ShareCode,document,structuredClone,URL,TextEncoder,crypto,Event,setInterval(){}});
+        {window,location:new URL('https://home.test/'),ShareCode:window.ShareCode,document,structuredClone,URL,TextEncoder,crypto,Event,setInterval(){}});
     const app=Object.assign(Object.create(window.App.prototype),{renderGrid(){},renderThemeStyleSelect(){},syncLocalSelects(){}});
     app.config={theme:'auto',showBookmarkIcons:false,searchEngine:'a',searchEngines:['a','b'].map(id=>({id,name:id,url:'https://example.test/?q='})),
         categories:['one','two'].map(id=>({name:id,id,bookmarks:['a','b','c'].map(s=>({id:id+s,title:s,url:'https://example.test/'+s}))}))};

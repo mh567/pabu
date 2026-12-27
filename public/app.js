@@ -6893,6 +6893,15 @@
                 return { kind: 'short', key: 'short:' + code, code };
             }
 
+            // 提示与回车只接管本站链接，执行取件时仍独立校验。
+            if (/^https?:\/\//i.test(raw)) {
+                try {
+                    if (new URL(raw).origin !== location.origin) return null;
+                } catch {
+                    return null;
+                }
+            }
+
             const link = /^https?:\/\/[^\s/]+\/p\/([a-z2-7]{26})(?:[/?#]([^\s]*))?$/i.exec(raw);
             if (link) {
                 const id = link[1].toLowerCase();
