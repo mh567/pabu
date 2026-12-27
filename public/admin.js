@@ -384,27 +384,120 @@
                     const holder = engines.parentElement;
                     engines.classList.remove('collapsed');
                     icons.before(engines);
+                    const engineTitle = document.createElement('h3');
+                    engineTitle.textContent = '搜索引擎';
+                    engines.prepend(engineTitle);
                     holder.remove();
                     icons.parentElement.append(icons);
                     const heading = document.createElement('header');
                     heading.className = 'pa-title';
-                    heading.innerHTML = '<div><small>PABU　/　ADMINISTRATION</small><h1></h1><p></p></div><button class="primary" type="button">管理邀请码</button>';
+                    heading.innerHTML = '<div><h1></h1><p></p></div><button class="primary" type="button">管理邀请码</button>';
                     main.prepend(heading);
                     $('#modalBody').classList.add('pa-admin');
-                    for (const [i, tab] of $$('.admin-tab').entries()) {
+                    const symbols = {
+                        overview: 'M4 4h6v7H4zM14 4h6v4h-6zM4 15h6v5H4zM14 12h6v8h-6z',
+                        site: 'M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z',
+                        sync: 'M4 9a8 8 0 0 1 14-3l2 3m0-5v5h-5M20 15a8 8 0 0 1-14 3l-2-3m0 5v-5h5',
+                        data: 'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+                        settings: 'M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+                        invites: 'M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM14 6v2m0 3v2m0 3v2',
+                        account: 'M12 3l8 3v6q0 6-8 9-8-3-8-9V6zM9 12l2 2 4-4'
+                    };
+                    for (const tab of $$('.admin-tab')) {
                         const icon = document.createElement('i');
                         icon.setAttribute('aria-hidden', 'true');
-                        icon.dataset.symbol = ['◫','⌘','⇄','▤','⚙','⌗','◇'][i];
+                        icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${symbols[tab.dataset.panel]}"/></svg>`;
                         tab.prepend(icon);
                     }
                     $('#syncOverview').classList.add('pa-stats');
+                    this.arrangeConsoleSections();
                 }
+            }
+
+            // 复用原控件，保留分区各自的事件、禁用状态与权限判断。
+            arrangeConsoleSections() {
+                const links = $('#overviewLinks');
+                for (const button of links.querySelectorAll('[data-overview-panel]')) {
+                    const icon = $('.pa-nav [data-panel="' + button.dataset.overviewPanel + '"] i');
+                    button.prepend(icon.cloneNode(true));
+                }
+                const overview = $('#adminOverview');
+                const bar = html('<div class="console-bar"><h2>运行概况</h2></div>');
+                bar.append($('#refreshOverview'));
+                links.before(bar, overview, html('<h3 class="console-shortcuts">快捷操作</h3>'));
+
+                const snapshots = $('.site-snapshots');
+                snapshots.querySelector('h2').className = 'section-title';
+                const cards = html('<div class="snapshot-actions"></div>');
+                for (const [id, title, hint, path] of [
+                    ['siteSnapshotExport', '备份到本机', '下载已发布的导航和设置，不包含未保存的修改。', 'M12 3v12m-5-5 5 5 5-5'],
+                    ['siteSnapshotChoose', '从备份恢复', '选择 JSON 文件，确认后载入草稿。发布前访客看到的内容不变。', 'M12 15V3M7 8l5-5 5 5']
+                ]) {
+                    const card = html(`<div><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}M4 15v5h16v-5"/></svg><h3>${title}</h3><p>${hint}</p></div>`);
+                    card.append($('#' + id));
+                    cards.append(card);
+                }
+                snapshots.querySelector('p').textContent = '快照含书签网址，请妥善保管。';
+                snapshots.append(cards);
+
+                const password = $('#changePasswordBtn');
+                const security = $('#trustDeviceToggle').closest('.section');
+                const passwordRow = password.parentElement;
+                passwordRow.className = 'console-bar password-row';
+                passwordRow.prepend(html('<strong>管理密码</strong>'));
+                security.append(passwordRow);
+                const sessions = $('#logoutBtn').parentElement;
+                sessions.classList.add('session-actions');
+                sessions.prepend(html('<h2 class="section-title">登录会话</h2>'));
+                sessions.append($('#logoutAllBtn'));
+
+                for (const [id, hint] of [
+                    ['syncInviteRequired', '新建空间时需要邀请码'],
+                    ['syncCreatingPaused', '阻止新建，已有空间可继续使用'],
+                    ['syncTotalPaused', '停止所有空间的连接与读写']
+                ]) {
+                    const label = $('#' + id).closest('label');
+                    const note = document.createElement('small');
+                    note.id = id + 'Hint';
+                    note.textContent = hint;
+                    label.after(note);
+                    const row = html('<div class="policy-option"></div>');
+                    label.before(row);
+                    row.append(label, note);
+                    $('#' + id).setAttribute('aria-describedby', note.id);
+                }
+                $('.sync-policy-row').previousElementSibling.textContent = '调整策略会保留已有邀请码。单个空间可在「同步用户」中停用。';
             }
 
             focusAdminTab(tab) {
                 // 窄屏标签固定在内容区上方，桌面侧栏需要跟随焦点独立滚动。
                 const preventScroll = this.v3 && root.matchMedia('(max-width: 899px)').matches;
                 tab?.focus({ preventScroll });
+            }
+
+            moveAdminHighlight(from, to) {
+                const nav = to.parentElement;
+                const moving = nav.querySelector('.pa-highlight');
+                // 连续按方向键时沿用当前画面的位置。按钮和焦点始终留在原位。
+                const start = (moving || from).getBoundingClientRect();
+                moving?.remove();
+                if (!start.width || !root.matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches) return;
+                const end = to.getBoundingClientRect();
+                if (!end.width) return;
+                const pill = html('<i class="pa-highlight" aria-hidden="true"></i>');
+                const bounds = nav.getBoundingClientRect();
+                const dx = start.left - end.left, dy = start.top - end.top;
+                Object.assign(pill.style, {
+                    left: end.left - bounds.left + nav.scrollLeft + 'px',
+                    top: end.top - bounds.top + nav.scrollTop + 'px',
+                    width: end.width + 'px', height: end.height + 'px'
+                });
+                nav.prepend(pill);
+                const motion = pill.animate([
+                    { transform: `translate(${dx}px,${dy}px) scale(${start.width/end.width},${start.height/end.height})` },
+                    { transform: 'none' }
+                ], { duration: Math.min(300, 205 + Math.hypot(dx, dy) * .35), easing: 'cubic-bezier(.2,.82,.28,1.08)', fill: 'both' });
+                motion.onfinish = motion.oncancel = () => pill.remove();
             }
 
             bindAdminTabs() {
@@ -434,6 +527,7 @@
              * 切换管理分区并同步键盘焦点状态。
              */
             selectAdminTab(panel) {
+                const previous = this.v3 && $('.pa-nav .admin-tab[aria-selected="true"]');
                 const body = this.v3 && $('#modal .modal-content');
                 const panels = this.v3 && $('.admin-panels');
                 if (body && panels) {
@@ -466,7 +560,11 @@
                             heading.querySelector('h1').textContent = title;
                             heading.querySelector('p').textContent = ({
                                 overview: '站点状态与最近活动', site: '维护新访客看到的站点默认导航',
-                                sync: '查看各用户的同步用量与授权情况'
+                                sync: '查看同步空间用量与设备授权',
+                                data: '导出已发布的快照，或从文件恢复站点草稿',
+                                settings: '管理访客默认外观、搜索引擎与站点行为',
+                                invites: '管理邀请码与同步空间创建规则',
+                                account: '管理显示名称、密码和登录设备'
                             })[panel] || '管理站点配置与管理员访问';
                             const action = heading.querySelector('button');
                             action.hidden = !['sync', 'site'].includes(panel);
@@ -499,6 +597,8 @@
                     const [outer, inner] = this.adminScroll.positions.get(panel) || [0, 0];
                     body.scrollTop = outer;
                     panels.scrollTop = inner;
+                    const selected = $('.pa-nav .admin-tab[aria-selected="true"]');
+                    if (previous && selected && previous !== selected) this.moveAdminHighlight(previous, selected);
                 }
             }
 
@@ -633,21 +733,30 @@
                 discard.previousElementSibling.replaceWith(header);
                 header.firstChild.append(hint);
                 const preview = html('<details class="site-preview"><summary>展开访客首页预览</summary></details>');
+                const previewBody = document.createElement('div');
+                preview.append(previewBody);
                 discard.before(preview);
                 preview.ontoggle = () => {
                     preview.firstChild.textContent = preview.open ? '收起访客预览' : '展开访客首页预览';
-                    preview.querySelector('iframe')?.remove();
-                    preview.querySelector('.previewStatus')?.remove();
-                    if (preview.open) this.mountSitePreview(preview, this.siteCandidate('site'));
+                    // 关闭时立即卸载预览，仅保留折叠动画需要的空白高度。
+                    previewBody.replaceChildren();
+                    if (preview.open) this.mountSitePreview(previewBody, this.siteCandidate('site'));
                 };
                 const groups = html('<details class="catTools"><summary>管理站点分类</summary><div></div></details>');
                 tools.before(groups);
-                const search = html('<input type="search" placeholder="搜索名称或分类" aria-label="搜索名称或分类">');
+                const search = html('<input type="search" placeholder="搜索名称、网址或分类" aria-label="搜索名称、网址或分类">');
                 const add = html('<button class="btn" type="button">＋ 添加导航</button>');
                 tools.append(search, add);
                 const list = html('<div class="pa-list"><div class="pa-list-head"><span>名称与网址</span><span>分类</span><span>操作</span></div><div class="site-rows"></div></div>');
                 canvas.before(list);
                 const rows = list.lastChild;
+                const results = html('<div class="site-results" hidden><span role="status"></span><button type="button" class="btn">清空搜索</button></div>');
+                list.prepend(results);
+                results.lastChild.onclick = () => {
+                    search.value = '';
+                    filter();
+                    search.focus();
+                };
                 const action = (text, handler, disabled = false) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -658,7 +767,16 @@
                 };
                 const filter = () => {
                     const query = search.value.trim().toLowerCase();
-                    for (const row of rows.children) row.hidden = !row.dataset.search.includes(query);
+                    let matches = 0;
+                    for (const row of rows.children) {
+                        row.hidden = !row.dataset.search.includes(query);
+                        if (!row.hidden) matches++;
+                    }
+                    results.hidden = !query && !!matches;
+                    results.lastChild.hidden = !query;
+                    results.firstChild.textContent = !query ? (add.disabled ? '请先在「管理站点分类」中新增分类。' : '暂无导航，可先选择「添加导航」。')
+                        : matches ? `匹配 ${matches} / ${rows.childElementCount} 个链接` : '没有匹配的链接';
+                    rows.previousElementSibling.hidden = !matches;
                 };
                 search.oninput = filter;
                 add.onclick = async () => {
@@ -690,12 +808,17 @@
                         controls.append(group);
                         category.bookmarks.forEach((item, j) => {
                             const row = html('<div class="pa-link" draggable="true"><span><i aria-label="拖动调整顺序"></i><b></b></span><span></span></div>');
-                            row.dataset.search = (item.title + ' ' + category.name).toLowerCase();
+                            row.dataset.search = (item.title + ' ' + item.url + ' ' + category.name).toLowerCase();
                             row.firstChild.firstChild.textContent = '⠿ ' + Array.from(item.title)[0];
                             const name = row.querySelector('b');
-                            name.textContent = item.title;
+                            const title = document.createElement('span');
+                            title.className = 'site-link-name';
+                            title.textContent = item.title;
+                            title.title = item.title;
+                            name.append(title);
                             const address = document.createElement('small');
                             address.textContent = item.url;
+                            address.title = item.url;
                             name.append(address);
                             const select = selector.cloneNode(true);
                             select.value = category.id;
@@ -960,7 +1083,8 @@
                 this.bindAdminTabs();
                 $('#saveBtn').textContent = '保存并发布';
                 $('#overviewLinks').onclick = event => {
-                    const panel = event.target.dataset.overviewPanel;
+                    const panel = event.target.dataset.overviewPanel ||
+                        event.target.closest('button[data-overview-panel]')?.dataset.overviewPanel;
                     if (!panel) return;
                     this.selectAdminTab(panel);
                     this.focusAdminTab($('.admin-tab[aria-selected="true"]'));

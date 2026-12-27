@@ -122,3 +122,154 @@
 :root[data-edition=v3] .ui-dialog :is(.sync-error,.ui-dialog-error) { color:#ffced4; }
 :root[data-edition=v3] .ui-dialog button:disabled { opacity:.6; cursor:not-allowed; }
 @media(prefers-reduced-transparency:reduce){:root[data-edition=v3] :is(.help-content,.ui-dialog-overlay .ui-dialog){background:#132542;backdrop-filter:none}}
+
+:root[data-edition=v3] :is(.ui-dialog-overlay,.help-overlay,.fav-dialog-overlay) {background:#00000021;backdrop-filter:none}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :is(.ui-dialog,.help-content) :is(h3,label,input,button,summary,.sync-devices,.ui-dialog-choice){
+    color:var(--text);border-color:var(--border);
+}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :is(.ui-dialog,.help-content) :is(input,.btn,.sync-dialog-close,.help-close,.sync-devices,.ui-dialog-choice){
+    background:var(--pabu-pop-hover);
+}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog :is(.sync-note,.sync-hint,.ui-dialog-hint){color:var(--text-secondary)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog .btn-primary{background:var(--text);color:var(--pabu-pop-solid)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog :is(.sync-link,.sync-error,.ui-dialog-error,.btn-danger){color:light-dark(#83182e,#ffd2d9)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+/* 云端空间与本机的状态、比较和授权操作。 */
+:root[data-edition=v3] #syncDialog .sync-dialog{
+    width:min(464px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 32px);
+    overflow:auto;overscroll-behavior:contain;color:var(--pabu-pop-ink);
+    background:var(--pabu-dialog-base);backdrop-filter:var(--pabu-dialog-blur);
+    border:1px solid var(--pabu-pop-rim);border-radius:var(--pabu-pop-radius);box-shadow:var(--pabu-dialog-shadow)
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-state{
+    display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;padding:6px 12px;
+    border-radius:var(--pabu-radius-pill);background:var(--pabu-pop-down);color:inherit;margin:14px 0 10px
+}
+#syncDialog .sync-state[data-mark]::before{
+    content:"";display:block;width:7px;height:7px;border-radius:50%;background:currentColor
+}
+#syncDialog .sync-state[data-mark=busy]::before{
+    background:none;width:12px;height:12px;border:2px solid;border-top-color:transparent
+}
+#syncDialog .sync-state[data-mark=done]::before{
+    background:none;border:solid currentColor;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;rotate:45deg;margin:-3px 3px 0 1px
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-actions .btn{
+    border-radius:var(--pabu-radius-pill);padding:10px 14px;border:1px solid var(--pabu-pop-line)
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-actions :is(#syncNow,.btn-primary){
+    color:var(--pabu-pop-solid);background:var(--pabu-pop-ink)
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-actions .btn:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-devices summary{
+    list-style:none;display:flex;align-items:center;justify-content:space-between
+}
+#syncDialog .sync-devices summary::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg;margin-right:5px}
+#syncDialog .sync-devices[open] summary::after{rotate:225deg}
+#syncDialog .sync-device{display:flex;align-items:center;gap:9px;border-top:1px solid var(--pabu-pop-line);padding-top:12px;font-weight:600}
+#syncDialog .sync-device svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.6}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-danger-zone{border-top:1px solid var(--pabu-pop-line);padding-top:8px}
+#syncDialog .sync-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-compare .sync-note{
+    background:var(--pabu-pop-hover);border-radius:var(--pabu-row-radius);padding:12px;color:inherit;margin:4px 0 10px
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-compare .sync-link{
+    display:block;color:inherit;min-height:var(--pabu-target);text-underline-offset:4px
+}
+@media(max-width:400px){#syncDialog .sync-compare{grid-template-columns:1fr}}
+@media(prefers-reduced-transparency:reduce){:root[data-edition=v3] #syncDialog .sync-dialog{background:var(--pabu-pop-solid);backdrop-filter:none}}
+@media(prefers-reduced-motion:no-preference){
+    #syncDialog .sync-state[data-mark=busy]::before{animation:sync-turn .85s linear infinite}
+    #syncDialog .sync-state[data-mark=done]::before{animation:sync-check .33s cubic-bezier(.22,.85,.32,1.45)}
+    #syncDialog .sync-devices summary::after{transition:rotate .22s ease-out}
+    #syncDialog .sync-actions .btn{transition:scale .18s ease-out,box-shadow .16s ease}
+    #syncDialog .sync-actions .btn:enabled:active{scale:.97}
+    @keyframes sync-turn{to{rotate:360deg}}
+    @keyframes sync-check{from{scale:0}}
+}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-dialog-close{border-radius:50%}
+#syncDialog .sync-direction{display:block;font-size:var(--pabu-text-body)}
+#syncDialog .sync-compare{margin-top:8px}
+:root[data-edition=v3] #syncDialog .sync-diff-list{padding-inline-start:20px;margin-block:6px 10px}
+:root[data-edition=v3] #syncDialog .sync-dialog .sync-actions:has(#syncNow) #syncStop{
+    flex-basis:100%;background:transparent;border-color:transparent;color:var(--text-secondary)
+}
+
+/* 首页与外层对话框共用的反馈样式。 */
+:root[data-edition=v3] :is(.help-overlay .help-content,.ui-dialog-overlay:not(#syncDialog) .ui-dialog){
+    --text:var(--pabu-pop-ink);--text-secondary:var(--pabu-pop-sub);--text-muted:var(--pabu-pop-sub);
+    box-sizing:border-box;max-width:min(472px,calc(100vw - 24px));overflow-wrap:anywhere;
+    background:var(--pabu-dialog-base);color:var(--text);border:1px solid var(--pabu-pop-rim);
+    border-radius:var(--pabu-pop-radius);backdrop-filter:var(--pabu-dialog-blur);box-shadow:var(--pabu-dialog-shadow)
+}
+:root[data-edition=v3] .ui-dialog-overlay:not(#syncDialog) .ui-dialog:has(.publish-preview){
+    display:block;max-width:min(560px,calc(100vw - 24px));overflow:auto;overscroll-behavior:contain
+}
+:root[data-edition=v3] .ui-dialog-overlay:not(#syncDialog) .ui-dialog .btn{
+    min-width:0;white-space:normal;overflow-wrap:anywhere;height:auto;padding:10px 16px;
+    border-radius:var(--pabu-radius-pill);font-size:var(--pabu-text-body)
+}
+:root[data-edition=v3] .ui-dialog-overlay:not(#syncDialog) .ui-dialog .btn-danger{
+    color:light-dark(#8c1731,#ffd2d9);background:light-dark(#aa163112,#ff96ae20);border-color:currentColor
+}
+:root[data-edition=v3] .ui-dialog-overlay:not(#syncDialog) .ui-dialog .btn:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+:root[data-edition=v3] .ui-dialog-overlay .ui-dialog .ui-dialog-error:not(:empty){
+    padding:10px 12px;border-radius:var(--pabu-row-radius);background:light-dark(#a21c380d,#ffbacc12)
+}
+:root[data-edition=v3] .ui-dialog .ui-dialog-message{color:var(--pabu-pop-sub);font-size:var(--pabu-text-body);line-height:1.65}
+:root[data-edition=v3] .backup-compare{
+    width:100%;margin:12px 0;border-collapse:separate;border-spacing:0;background:var(--pabu-pop-hover);
+    border-radius:var(--pabu-row-radius);overflow:hidden;font-size:var(--pabu-text-body);font-variant-numeric:tabular-nums
+}
+:root[data-edition=v3] .backup-compare :is(td,th){text-align:center;padding:6px;font-weight:400}
+:root[data-edition=v3] .backup-compare thead th{font-size:var(--pabu-text-small);border-bottom:1px solid var(--pabu-pop-line)}
+:root[data-edition=v3] .backup-compare tr>:last-child{background:var(--pabu-pop-hover)}
+:root[data-edition=v3] .ui-dialog .publish-preview .grid{display:block;padding:0;margin:0}
+:root[data-edition=v3] .ui-dialog-overlay .ui-dialog .publish-preview .category-header{margin:0;padding:4px 0}
+:root[data-edition=v3] .ui-dialog-overlay .ui-dialog .publish-preview .category-title{font-size:var(--pabu-text-body)}
+:root[data-edition=v3] .ui-dialog-overlay .ui-dialog .publish-preview .bookmarks a.bookmark{
+    display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;text-align:left;gap:2px;
+    width:100%;height:auto;min-height:var(--pabu-target);padding:8px 4px
+}
+:root[data-edition=v3] .ui-dialog .publish-preview .bookmark-icon{display:none}
+:root[data-edition=v3] .ui-dialog .publish-preview .bookmark :is(.bookmark-title,.preview-url){
+    max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left
+}
+:root[data-edition=v3] .ui-dialog .publish-preview{background:var(--pabu-pop-hover);border-radius:var(--pabu-row-radius);padding:0 12px;max-height:38dvh}
+:root[data-edition=v3] .ui-dialog .publish-preview summary{min-height:var(--pabu-target);font-size:var(--pabu-text-body)}
+:root[data-edition=v3] .help-overlay .help-content{padding:var(--pabu-space-5);max-height:calc(100dvh - 40px)}
+:root[data-edition=v3] .help-content h3{font-size:var(--pabu-text-title);line-height:1.4;min-height:44px;display:flex;align-items:center;margin-bottom:12px}
+:root[data-edition=v3] .help-overlay .help-content .help-close{
+    border-radius:var(--pabu-radius-pill);padding-inline:14px;background:var(--pabu-pop-solid);color:var(--text)
+}
+:root[data-edition=v3] .help-topics{display:grid;gap:8px;clear:both}
+:root[data-edition=v3] .help-topics details{background:var(--pabu-pop-hover);padding:4px 14px;border-radius:var(--pabu-row-radius)}
+:root[data-edition=v3] .help-topics summary{
+    list-style:none;display:flex;align-items:center;justify-content:space-between;font-weight:600;
+    font-size:var(--pabu-text-label);color:var(--text)
+}
+:root[data-edition=v3] .help-topics summary::after{
+    content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:-45deg;margin-right:4px
+}
+:root[data-edition=v3] .help-topics details[open] summary::after{rotate:45deg}
+:root[data-edition=v3] .help-topics p{font-size:var(--pabu-text-body);line-height:1.75;color:var(--text-secondary);margin:3px 0 10px}
+:root[data-edition=v3] .help-topics kbd{
+    display:inline-block;min-width:21px;text-align:center;border:1px solid var(--pabu-pop-line);padding:1px 5px;
+    border-radius:6px;background:var(--pabu-pop-picked);font:600 var(--pabu-text-small)/1.5 var(--pabu-font-ui)
+}
+@media(max-width:380px){
+    :root[data-edition=v3] .help-overlay .help-content{padding:14px}
+    :root[data-edition=v3] .ui-dialog-overlay:not(#syncDialog) .ui-dialog-actions .btn{flex:1 1 100%}
+}
+@media(prefers-reduced-motion:no-preference){
+    :root[data-edition=v3] .help-topics summary::after{transition:rotate .21s ease-out}
+    :root[data-edition=v3] .help-topics details[open] p{animation:pabu-feedback .18s ease-out}
+    :root[data-edition=v3] :is(.help-content,.ui-dialog-overlay:not(#syncDialog) .ui-dialog){animation:pabu-feedback .24s cubic-bezier(.2,.8,.3,1.16)}
+    :root[data-edition=v3] :is(.help-close,.ui-dialog .btn){transition:scale .17s ease-out,box-shadow .14s ease-out}
+    :root[data-edition=v3] :is(.help-close,.ui-dialog .btn):enabled:active{scale:.97}
+    @keyframes pabu-feedback{from{opacity:0;translate:0 5px;scale:.985}}
+}
+@media(prefers-reduced-transparency:reduce){
+    :root[data-edition=v3] :is(.help-overlay .help-content,.ui-dialog-overlay:not(#syncDialog) .ui-dialog){background:var(--pabu-pop-solid);backdrop-filter:none}
+}

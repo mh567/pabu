@@ -167,7 +167,7 @@ dialog.guard33[open]{display:block}
  opacity:calc(1 - var(--compact,0));
 }
 .screen .rail{
- --compact:0;--bar:#12213a;--slot:82px;
+ --compact:0;--bar:#19191c;--slot:82px;
  padding-top:env(safe-area-inset-top);
 }
 .screen .rail::before,.screen .rail::after{
@@ -229,13 +229,13 @@ dialog.guard33[open]{display:block}
  overflow-y:hidden;overflow-x:auto;flex:0 1 auto;width:max-content;min-width:0;flex-wrap:nowrap;
  overscroll-behavior-x:contain;touch-action:auto;
 }
-/* 浏览态以分类胶囊可见边界参与居中，编辑态为删除按钮保留留白。 */
+/* 浏览态以分类胶囊可见边界参与居中。 */
 .screen main:not(.editing) .rail .category{padding-inline:0}
 .screen .category [role=radiogroup]{width:max-content;max-width:none;flex:none;flex-wrap:nowrap}
 .screen .category [role=radio]{flex:none;white-space:nowrap}
 .screen .allCats{flex:none;display:grid;place-items:center;width:44px;height:44px}
 .screen .allCats svg{width:22px;height:22px}
-.screen header .editOption{min-height:var(--pabu-target);padding:0 12px;font-size:var(--pabu-text-body);color:inherit;border-radius:22px;background:#12234180}
+.screen header .editOption{min-height:var(--pabu-target);padding:0 12px;font-size:var(--pabu-text-body);color:inherit;border-radius:22px;background:var(--pabu-pop-picked)}
 .screen .manage{flex-wrap:nowrap;gap:var(--pabu-space-2)}
 .screen .rail + :is(section,.directory){margin-top:28px}
 .screen .query .engine{flex:0 0 146px;min-width:0;justify-content:space-between;gap:3px;padding-inline:8px}
@@ -256,20 +256,14 @@ dialog.guard33[open]{display:block}
 @media(max-width:355px){
  .screen .query{margin-inline:clamp(-10px, 50% - 144px, 0px)}
 }
-@keyframes query-rebound{
- 0%{scale:1} 32%{scale:1.012 1.06} 65%{scale:.998 .985} 100%{scale:1}
-}
-@keyframes engine-open{from{opacity:0;translate:0 -3px}to{opacity:1;translate:0 0}}
+@keyframes engine-open{from{opacity:0;translate:0 var(--entry-y,-3px)}to{opacity:1;translate:0 0}}
 @media(prefers-reduced-motion:no-preference){
- .screen .query:has(.find input:focus){animation:query-rebound .38s ease-out}
  .screen dialog.picker[open]{animation:engine-open .16s ease-out}
  .screen .query .engine svg{transition:transform .16s ease-out}
 }
-.screen .engineSummary p{margin:0;padding:12px 4px;border-bottom:1px solid #ffffff19}
-.screen .engineSummary small{color:var(--pabu-glass-sub);overflow-wrap:anywhere}
 
 .screen .editActions{display:flex;align-items:center;gap:var(--pabu-space-1);border-radius:var(--pabu-radius-panel)}
-.screen .editActions .save{background:#c6e6ff;color:#102d4c;font-weight:650}
+.screen .editActions .save{background:var(--pabu-pop-ink);color:var(--pabu-pop-solid);font-weight:650}
 .screen .editTabs{display:flex;align-items:center;gap:var(--pabu-space-1);border-radius:28px;padding:var(--pabu-space-1);color:white}
 .screen .editTab,.screen .groupTitle{display:flex;position:relative;align-items:center}
 .screen .editTabs [role=radio]{max-width:16em;overflow:hidden;text-overflow:ellipsis;padding:10px 16px;border-radius:var(--pabu-radius-panel);min-height:var(--pabu-target)}
@@ -279,23 +273,47 @@ dialog.guard33[open]{display:block}
 .screen .editTab [role=radio] span{display:block;overflow:hidden;text-overflow:ellipsis}
 
 .screen .removeCat:hover,.screen .removeCat:focus-visible{background:#9a3547;color:white;border-radius:50%}
-.screen .editing [data-sort-id]{cursor:grab;user-select:none;-webkit-touch-callout:none;touch-action:auto}
+.screen .editing [data-sort-id]{cursor:pointer;user-select:none;-webkit-touch-callout:none;touch-action:auto}
 .screen .editing .site{position:relative;border-radius:14px;min-height:52px;padding:6px;isolation:isolate}
-.screen .pencil{position:absolute;inset:0;display:grid;place-items:center;background:#12203938;border-radius:inherit;pointer-events:none}
-.screen .pencil svg{width:30px;height:30px;padding:6px;background:#08173096;border-radius:50%;color:white}
-.screen .editing .site:hover .pencil{background:#08173070}
+.screen .pencil{position:absolute;inset:0;display:grid;place-items:center;background:var(--pabu-pop-hover);border-radius:inherit;pointer-events:none}
+.screen .pencil svg{width:30px;height:30px;padding:6px;background:var(--pabu-pop-down);border-radius:50%;color:white}
+.screen .editing .site:hover .pencil{background:var(--pabu-pop-hover)}
 .screen .editing .site:hover .logo{transform:none}
 .screen .editing .directory .pencil{justify-items:end;padding-right:5px}
 .screen .editing .directory .site{padding-right:38px}
 .screen .editing .addBookmark,.screen .directory .allCats{border:1px dashed currentColor;border-radius:14px;min-height:48px;margin:3px;padding:6px;font-size:13px}
 .screen .directory .allCats{width:100%;margin:16px 0;display:flex;justify-content:center;gap:var(--pabu-space-2)}
-.screen .editing .moving{opacity:.55;cursor:grabbing}
-.screen .editing .dropTarget{outline:3px solid #77c9ff;outline-offset:-3px;background:#5995d755}
-@media (prefers-reduced-motion:no-preference){
- .screen .editTab:not(:hover):not(:focus-within) [role=radio] span{animation:tab-wiggle .48s ease-in-out 2 alternate}
- .screen .editTab:nth-child(even) [role=radio] span{animation-delay:-.36s}
+.screen .editing button:enabled,.screen .editing [data-sort-id] *{cursor:pointer}
+.screen .editing.sorting,.screen .editing.sorting *{cursor:pointer}
+.screen .editing.sorting :is(.editTab,.site,.directory>div,.addBookmark){
+ transition:translate 245ms cubic-bezier(.22,.84,.31,1.19)
 }
-@keyframes tab-wiggle{from{rotate:-.7deg}to{rotate:.7deg}}
+.screen .editing.sorting .editTab span{animation:none}
+.screen .editing .moving{opacity:.2}
+.screen .editing .addBookmark.dropTarget{color:transparent;outline:2px dashed var(--pabu-pop-sub)}
+.dragPreview{
+ position:fixed;top:0;left:0;z-index:100;box-sizing:border-box;display:flex;
+ align-items:center;justify-content:center;gap:var(--pabu-space-1);padding:6px;
+ border-radius:var(--pabu-row-radius);border:1px solid var(--pabu-pop-rim);
+ background:var(--pabu-pop-sheen),var(--pabu-pop-solid);color:var(--pabu-pop-ink);
+ box-shadow:var(--pabu-pop-shadow);pointer-events:none;user-select:none;
+}
+.dragPreview :is(span,small){color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.dragPreview small{font-size:var(--pabu-text-small);opacity:.8}
+.dragPreview canvas{max-width:45%;max-height:50%;object-fit:contain}
+@media(prefers-reduced-motion:no-preference){
+ .dragPreview.lifted{scale:1.045;rotate:-1deg;animation:drag-lift 235ms cubic-bezier(.25,.72,.32,1)}
+}
+@keyframes drag-lift{
+ from{scale:1;rotate:0deg}
+ 52%{scale:1.064;rotate:-1.5deg}
+ 82%{scale:1.041;rotate:-.9deg}
+ to{scale:1.045;rotate:-1deg}
+}
+@media(prefers-reduced-motion:reduce){
+ .screen .editing.sorting :is(.editTab,.site,.directory>div,.addBookmark){transition:none}
+}
+.screen .editing .dropTarget{outline:3px solid currentColor;outline-offset:-3px;background:var(--pabu-pop-picked)}
 @media(max-width:380px){.screen header:has(.editActions) .brand{font-size:0;gap:0}}
 
 /* 与根画布共用固定背景，保留搜索组件的本地背景采样。 */
@@ -306,13 +324,13 @@ dialog.guard33[open]{display:block}
 }
 .screen .wallSetting{display:grid;gap:10px}
 .screen .wallSample{height:116px;display:grid;place-items:end center;padding:10px;border-radius:var(--control)}
-.screen .wallSample span{color:white;background:#0c1e38d9;border-radius:16px;padding:3px 10px;font-size:13px}
+.screen .wallSample span{color:white;background:#19191cd9;border-radius:16px;padding:3px 10px;font-size:13px}
 .screen dialog .wallSetting .actions{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 .screen dialog .wallSetting .actions>*{flex:1 0 128px;margin:0;min-height:var(--pabu-target);border-radius:var(--control)}
 .screen .wallSetting small{line-height:1.6;color:var(--sub)}
 /* 单层静态高光，卡片之间留缝，无逐项模糊或合成层。 */
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section{
- --face:#0d203bbd;--edge:#ffffff36;--ink:#fff;--gleam:#ffffff24;
+ --face:var(--pabu-dialog-base);--edge:var(--pabu-pop-rim);--ink:var(--pabu-pop-ink);--gleam:#ffffff24;
  row-gap:8px;
 }
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{
@@ -324,8 +342,8 @@ dialog.guard33[open]{display:block}
 }
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section.subset>.site{width:calc(16.666% - 8px)}
 .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site small{color:inherit}
-.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site:is(:hover,:focus-visible){border-color:#93c9ff;background:#233f5b;color:white}
-.screen[data-look=liquid] main.editing>section>.site.dropTarget{background:#28537d;color:white}
+.screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site:is(:hover,:focus-visible){border-color:currentColor;background:var(--pabu-pop-solid);color:var(--paper-ink)}
+.screen[data-look=liquid] main.editing>section>.site.dropTarget{background:var(--pabu-pop-solid);color:var(--paper-ink)}
 @media(max-width:680px){
  .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section.subset>.site{width:calc(25% - 8px)}
  .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{padding-inline:1px;border-radius:14px}
@@ -335,7 +353,7 @@ dialog.guard33[open]{display:block}
  .screen.textOnly[data-look=liquid] main>section.subset>.site{width:calc(33.333% - 8px)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
- .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{background:#152b44;color:white;box-shadow:none}
+ .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{background:var(--pabu-pop-solid);color:var(--paper-ink);box-shadow:none}
 }
 @media(forced-colors:active){
  .screen[data-look=liquid]:where(.textOnly,:has(>main.editing)) main>section>.site{border:1px solid LinkText}
@@ -420,7 +438,7 @@ dialog.guard33[open]{display:block}
 @media(any-pointer:coarse),(pointer:coarse),(max-width:600px){
  .screen :is(header button,footer button,.engine,.allCats,.compactSearch,.catHead,.shortcuts button,.category [role=radio],dialog button){min-height:var(--pabu-target);min-width:var(--pabu-target)}
  .screen header .tool{width:var(--pabu-target);height:var(--pabu-target)}
- .screen .editing [data-sort-id] .dragHandle,.screen .editing .editTab [role=radio] .dragHandle{display:inline-grid;place-items:center;flex:none;width:var(--pabu-target);height:var(--pabu-target);touch-action:none;cursor:grab;font-size:20px}
+ .screen .editing [data-sort-id] .dragHandle,.screen .editing .editTab [role=radio] .dragHandle{display:inline-grid;place-items:center;flex:none;width:var(--pabu-target);height:var(--pabu-target);touch-action:none;cursor:pointer;font-size:20px}
  .screen .editing .site .pencil{display:none}
  .screen .editing .directory .site{padding-right:0}
  .screen .editing .directory .dragHandle{margin-left:auto}
@@ -438,15 +456,15 @@ dialog.guard33[open]{display:block}
 .screen .editing .editTab{flex:none}
 .screen .editing .editTab [role=radio]{max-width:min(16em,calc(100vw - 164px));padding-block:0}
 .screen .dragHandle::before{content:'⠿'}
-.screen .editing .editRailTools{display:flex;align-items:center;justify-content:center;gap:var(--pabu-space-2);width:100%;padding-inline:4px;box-sizing:border-box;color:white}
-.screen .editing .editRailTools button{width:var(--pabu-target);height:var(--pabu-target);border-radius:var(--pabu-radius-pill);display:grid;place-items:center;background:#10213a;border:1px solid var(--rim)}
-.screen .editing .editRailTools .allCats{margin-left:auto;background:#c6e6ff;color:#102d4c}
+.screen .editing .editRailTools{display:flex;align-items:center;justify-content:center;gap:var(--pabu-space-2);width:100%;padding-inline:4px;box-sizing:border-box;color:inherit}
+.screen .editing .editRailTools button{width:var(--pabu-target);height:var(--pabu-target);border-radius:var(--pabu-radius-pill);display:grid;place-items:center;background:var(--pabu-pop-picked);border:1px solid var(--rim);color:inherit}
+.screen .editing .editRailTools .allCats{margin-left:auto;background:var(--pabu-pop-ink);color:var(--pabu-pop-solid)}
 .screen .editing .editRailTools small{font-size:var(--pabu-text-small);color:inherit}
 @media(max-height:480px){.screen .editing .rail{position:relative}}
 
 /* 晨山上方为亮天空，书签位于深色山体。自定义壁纸按分区取色。 */
 .screen[data-look=liquid]{
- --silver:#16202e;
+ --silver:#19191c;
  --ice:linear-gradient(#ffffff29,#ffffff0a 35%,#ffffff03 87%,#ffffff29);
  --search-alpha:.76;--tab-alpha:.76;--share-alpha:.76;
  --mark:37px;--pitch:124px;--caption:15.5px;
@@ -488,19 +506,19 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid] .clock time{display:block;translate:-2px -5px;font-size:clamp(64px,12vh,108px);line-height:1;letter-spacing:-5px;font-weight:300;padding-right:5px}
 .screen[data-look=liquid] .clock p{translate:0 2px;margin-top:4px;font:500 17px/24px "Helvetica Neue","PingFang SC",var(--pabu-font-ui);letter-spacing:1px}
 .screen[data-look=liquid] .query{
- --alpha:var(--search-alpha);max-width:648px;height:60px;gap:0;margin-top:clamp(18px,4.45vh,40px);
+ --alpha:var(--search-alpha);max-width:648px;--search-height:60px;height:var(--search-height);gap:0;margin-top:clamp(18px,4.45vh,40px);
 }
-.screen[data-look=liquid] .query:focus-within{outline:2px solid #255780;outline-offset:2px}
-.screen[data-look=liquid] .query .engine{flex-basis:127px;position:relative;padding-inline:26px 12px;font-size:17px;font-weight:500}
-.screen[data-look=liquid] .engine::after{content:"";position:absolute;right:0;height:22px;width:1px;background:#78818e}
-.screen[data-look=liquid] .engine small{color:#313c4c}
+.screen[data-look=liquid] .query:focus-within{outline:2px solid var(--silver);outline-offset:2px}
+.screen[data-look=liquid] .query{--engine-width:127px}
+.screen[data-look=liquid] .query .engine{flex-basis:var(--engine-width);position:relative;padding-inline:26px 12px;font-size:17px;font-weight:500}
+.screen[data-look=liquid] .engine::after{content:"";position:absolute;right:0;height:22px;width:1px;background:#79797a}
+.screen[data-look=liquid] .engine small{color:#444447}
 .screen[data-look=liquid] .query .engine:has(small){padding-inline:8px;font-size:var(--pabu-text-body)}
 .screen[data-look=liquid] .find [data-state=closed]{background:none;backdrop-filter:none}
 .screen[data-look=liquid] .find [data-state=closed]>canvas{visibility:hidden}
 .screen[data-look=liquid] .find [data-state=closed] input+span,
-.screen[data-look=liquid] .previewHint{color:#313c4c;font-weight:500}
-.screen[data-look=liquid] .find [data-state=open]{color:white;background:#22344e}
-.screen[data-look=liquid] .find [data-state=closed] svg{color:#465263;opacity:1;width:20px;height:20px}
+.screen[data-look=liquid] .previewHint{color:#444447;font-weight:500}
+.screen[data-look=liquid] .find [data-state=closed] svg{color:#444447;opacity:1;width:20px;height:20px}
 .screen[data-look=liquid] main:not(.editing) .rail{margin-top:clamp(18px,4.34vh,39px)}
 .screen[data-look=liquid] main:not(.editing) .category{padding:0;min-height:0}
 .screen[data-look=liquid] main:not(.editing) [role=radiogroup]{
@@ -512,7 +530,7 @@ dialog.guard33[open]{display:block}
  min-width:70px;min-height:var(--pabu-target);padding:0 12px;text-shadow:none;
 }
 .screen[data-look=liquid] main:not(.editing) .category [aria-checked=true]{font-weight:600}
-.screen[data-look=liquid] .category [role=radio]:focus-visible{outline-color:#255780}
+.screen[data-look=liquid] .category [role=radio]:focus-visible{outline-color:var(--silver);--tw-ring-color:transparent}
 .screen[data-look=liquid] .category canvas{filter:none}
 .screen[data-look=liquid] .category .categoryPill{
  --alpha:.93;inset-block:2.5px;box-shadow:0 1px 4px #0713243b;
@@ -531,7 +549,7 @@ dialog.guard33[open]{display:block}
  filter:drop-shadow(0 1px 2.6px #07132459);
 }
 .screen[data-look=liquid] main>section .site .logo img[data-dark-mark]{
- filter:brightness(0) invert(1) drop-shadow(0 1px 2.6px #07132459)
+ background:#ffffffd9;border-radius:22%;filter:drop-shadow(0 1px 2.6px #0002)
 }
 .screen[data-look=liquid] main:not(.editing)>section>.site:hover .label{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:680px){
@@ -544,11 +562,13 @@ dialog.guard33[open]{display:block}
  .screen[data-look=liquid] main:not(.editing){margin-top:clamp(16px,3.8vh,32px)}
  .screen[data-look=liquid] .clock time{font-size:clamp(58px,9.25vh,78px);letter-spacing:-3px;translate:-2px -4px}
  .screen[data-look=liquid] .clock p{font-size:var(--pabu-text-label);line-height:21px}
- .screen[data-look=liquid] .query{height:52px;margin:clamp(16px,3.8vh,32px) 1px 0}
- .screen[data-look=liquid] .query .engine{flex-basis:101px;padding-inline:18px 12px;font-size:var(--pabu-text-label)}
+ .screen[data-look=liquid] .query{--search-height:52px;margin:clamp(16px,3.8vh,32px) 1px 0}
+ .screen[data-look=liquid] .query{--engine-width:101px}
+ .screen[data-look=liquid] .query:has(.engine small){--engine-width:108px}
+ .screen[data-look=liquid] .query .engine{padding-inline:18px 12px;font-size:var(--pabu-text-label)}
  .screen[data-look=liquid] .engine span{font-size:inherit}
  .screen[data-look=liquid] .engine svg{width:16px}
- .screen[data-look=liquid] .query .engine:has(small){flex-basis:108px;font-size:12px;padding-inline:6px}
+ .screen[data-look=liquid] .query .engine:has(small){font-size:12px;padding-inline:6px}
  .screen[data-look=liquid] .find [data-state=closed] input+span{font-size:var(--pabu-text-body)}
  .screen[data-look=liquid] main:not(.editing) .rail{margin-top:clamp(16px,3.8vh,32px)}
  .screen[data-look=liquid] main:not(.editing) [role=radiogroup]{padding-block:.5px;min-height:45px}
@@ -559,7 +579,7 @@ dialog.guard33[open]{display:block}
 }
 @media(max-width:355px){
  .screen[data-look=liquid] header{padding-inline:6px}
- .screen[data-look=liquid] .query{margin-inline:clamp(-10px,50% - 145px,0px)}
+ .screen[data-look=liquid] .query{margin-inline:clamp(-5px,50% - 145px,0px)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
  .screen[data-look=liquid]{--search-alpha:1!important;--tab-alpha:1!important;--share-alpha:1!important}
@@ -572,20 +592,26 @@ dialog.guard33[open]{display:block}
 @media(max-height:680px){
  .screen[data-look=liquid][data-wall=sky]{--tab-alpha:.74;--search-alpha:.72}
 }
-/* 目录首行与隐藏时钟后的回退文字可能落在亮天际线上。 */
-.screen[data-look=liquid][data-wall=sky] .directory .catHead{
- background:#142a44b8;color:white
-}
-.screen[data-look=liquid][data-wall=sky] .directory .catHead:hover{background:#142a44e6}
-.screen[data-look=liquid][data-wall=sky] .directory .catHead small{color:inherit}
-.screen[data-look=liquid][data-wall=sky] .directory .logo{background:none;box-shadow:none}
-.screen[data-look=liquid][data-wall=sky] .directory img[data-dark-mark]{filter:brightness(0) invert(1)}
-.screen[data-look=liquid][data-wall=sky] .directory .label,
-.screen[data-look=liquid][data-wall=sky] main:not(.editing):not(:has(.clock)) .site :is(.label,.bookmark-icon-fallback){
+.screen[data-look=liquid] .directory .logo{background:none;box-shadow:none}
+.screen[data-look=liquid][data-wall=sky] main:not(.editing):not(:has(.clock))>section .site :is(.label,.bookmark-icon-fallback){
  text-shadow:0 1px 2px #071324,0 0 4px #071324,0 0 1px #071324
 }
 .screen[data-look=liquid] main:not(.editing) .site:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
-.screen[data-look=liquid] .shareAction:hover{--alpha:.88}
+@media(hover:hover) and (pointer:fine){
+ .screen[data-look=liquid] .shareAction:hover{--alpha:.88}
+ .screen[data-look=liquid] header .tool:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .screen[data-look=liquid] header :is(.tool,.shareAction){
+  transition:background-color .16s ease-out,scale .22s cubic-bezier(.2,.84,.32,1.25)
+ }
+ .screen[data-look=liquid] header .tool svg{transition:translate .2s cubic-bezier(.2,.84,.32,1.25)}
+ @media(hover:hover) and (pointer:fine){
+  .screen[data-look=liquid] header .tool:hover svg{translate:0 -1px}
+ }
+ .screen[data-look=liquid] header :is(.tool,.shareAction):active{scale:.96;transition-duration:.09s}
+ .screen[data-look=liquid] header .tool:active svg{translate:0 0}
+}
 :host(.staticPreview) .rail::before,:host(.staticPreview) .rail::after{display:none}
 :host(.staticPreview) .rail{position:relative}
 :host(.staticPreview) header{flex-wrap:wrap;gap:4px}
@@ -631,7 +657,6 @@ dialog.guard33[open]{display:block}
 }
 .screen[data-wall=custom][data-bright-bottom] main .site .logo:not([data-ink]) img[data-dark-mark],
 .screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none}
-.screen[data-wall=custom] .directory .logo[data-ink=light] img[data-dark-mark]{filter:brightness(0) invert(1)}
 .screen[data-wall=custom] .directory .logo{background:none;box-shadow:none}
 .screen[data-wall=custom] .directory .catHead small{color:inherit}
 .screen[data-wall=custom] main.editing>section,
@@ -657,7 +682,557 @@ dialog.guard33[open]{display:block}
 .screen[data-wall=custom] :focus-visible{outline-color:var(--accent);--tw-ring-color:var(--accent)}
 .screen[data-wall=custom] header :focus-visible{outline-color:var(--top-ink)}
 .screen[data-wall=custom] :is(.query:focus-within,.category [role=radio]:focus-visible){outline-color:var(--wall-dark)}
-.screen[data-wall=custom] .find [data-state=open]{background:hsl(var(--tone) 17%)}
-.screen[data-wall=custom] .engineList button{color:inherit}
-.screen[data-wall=custom] .engineList{background:var(--panel32);color:var(--ink32)}
 :host-context([data-wall-light]) .screen dialog :is([role=alert],.recovery33 p){color:#912138}
+
+/* Dialogs are in the shadow tree. Only the outer surface filters the scene. */
+.screen[data-look=liquid] dialog {
+    color-scheme:light;
+    --pabu-glass-sub:var(--pabu-pop-sub);
+    --pabu-glass-ink:var(--pabu-pop-ink);
+    --ink32:var(--pabu-pop-ink);
+    --sub:var(--pabu-pop-sub);
+    --accent:var(--ink32);
+    --line32:var(--pabu-pop-line);
+    --highlight:var(--pabu-pop-hover);
+    --wash32:var(--pabu-pop-picked);
+    --control:var(--pabu-row-radius);
+    --surface:var(--pabu-dialog-base);
+    color:var(--ink32);
+    background:var(--pabu-pop-sheen),var(--surface);
+    border:1px solid var(--pabu-pop-rim);
+    border-radius:var(--pabu-dialog-radius);
+    box-shadow:var(--pabu-dialog-shadow);
+    backdrop-filter:var(--pabu-dialog-blur);
+    -webkit-backdrop-filter:var(--pabu-dialog-blur);
+    text-shadow:none;
+}
+.screen[data-look=liquid] dialog[data-tone=dark]{color-scheme:dark}
+.screen[data-look=liquid] dialog:not(.picker)::backdrop{background:#00000021;backdrop-filter:none}
+.screen[data-look=liquid] dialog :is(.rows,.tick){
+    background:var(--pabu-pop-picked);border-radius:var(--control);padding:4px;
+}
+.screen[data-look=liquid] dialog .tick{padding:6px 12px}
+.screen[data-look=liquid] dialog :is(.rows button,.plain,.title button,.importFile,.syncChoices button){
+    color:var(--ink32);border-color:var(--line32);background:transparent;
+}
+.screen[data-look=liquid] dialog :is(.rows button,.plain,.title button,.importFile,.syncChoices button):not(:disabled):hover{background:var(--highlight)}
+.screen[data-look=liquid] dialog :is(.plain,.importFile,.syncChoices button){background:var(--wash32)}
+.screen[data-look=liquid] dialog :is(.primary,.tick input:checked){background:var(--ink32);color:var(--pabu-pop-solid)}
+.screen[data-look=liquid] dialog .tick input:not(:checked){background:#77777a}
+.screen[data-look=liquid] dialog .tick input:checked:before{background:var(--pabu-pop-solid)}
+.screen[data-look=liquid] dialog .stack [role=alert]{color:light-dark(#81152a,#ffd2d9)}
+.screen[data-look=liquid] dialog :is(button,input,textarea,select):focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.screen[data-look=liquid] dialog.picker {
+    --surface:var(--pabu-pop-base);
+    --safe-top:env(safe-area-inset-top,0px);
+    --safe-bottom:env(safe-area-inset-bottom,0px);
+    --safe-left:env(safe-area-inset-left,0px);
+    --safe-right:env(safe-area-inset-right,0px);
+    border-radius:var(--pabu-pop-radius);
+    box-shadow:var(--pabu-pop-shadow);
+    backdrop-filter:var(--pabu-pop-blur);
+    -webkit-backdrop-filter:var(--pabu-pop-blur);
+    overflow:hidden;
+    overscroll-behavior:contain;
+    font:500 14px/1.4 var(--pabu-font-ui);
+}
+@supports (backdrop-filter:blur(1px)){
+    @media (prefers-reduced-transparency:no-preference) and (update:fast) and (forced-colors:none){
+        .screen[data-wall=custom][data-look=liquid] dialog {
+            --surface:light-dark(rgb(255 255 255 / var(--surface-opacity,.96)),rgb(15 15 17 / var(--surface-opacity,.96)));
+        }
+    }
+}
+.screen[data-look=liquid] dialog.picker[data-up]{--entry-y:3px}
+.screen[data-look=liquid] dialog.picker::backdrop{background:transparent;backdrop-filter:none}
+.screen[data-look=liquid] dialog.picker article{box-sizing:border-box;padding:6px;max-height:calc(var(--picker-height,346px) - 2px)}
+.screen[data-look=liquid] .picker :is(.engineList,.engineOptions){background:transparent;color:inherit}
+.screen[data-look=liquid] .picker .engineList{min-height:0;overflow:auto;overscroll-behavior:contain}
+.screen[data-look=liquid] .picker[data-short]{overflow:auto}
+.screen[data-look=liquid] .picker[data-short] article{max-height:none}
+.screen[data-look=liquid] .picker[data-short] .engineList{overflow:visible}
+.screen[data-look=liquid] .picker article button{
+    min-height:44px;border-radius:var(--pabu-row-radius);padding:3px 13px;gap:6px;
+    flex-direction:row;color:inherit;background:transparent;font:inherit;
+}
+.screen[data-look=liquid] .picker button span{
+    white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+}
+.screen[data-look=liquid] .picker button[aria-pressed=true]{font-weight:600;background:var(--pabu-pop-picked);box-shadow:inset 0 1px #ffffff45}
+.screen[data-look=liquid] .picker .engineOptions{flex:none;margin:5px 0 0;padding-top:5px;border-top:1px solid var(--line32)}
+.screen[data-look=liquid] .picker .engineOptions button{font-size:13px}
+.screen[data-look=liquid] .picker .engineOptions i{box-sizing:border-box;width:34px;height:21px;padding:3px;background:#78787a}
+.screen[data-look=liquid] .picker .engineOptions i:before{width:15px;height:15px;background:white}
+.screen[data-look=liquid] .picker [aria-checked=true] i{background:var(--ink32)}
+.screen[data-look=liquid] .picker [aria-checked=true] i:before{background:light-dark(white,#19191c)}
+@media(hover:hover){.screen[data-look=liquid] .picker article button:enabled:hover{background:var(--pabu-pop-hover)}}
+.screen[data-look=liquid] .picker article button:enabled:active{background:var(--pabu-pop-down)}
+.screen[data-look=liquid] dialog select::picker(select){
+    background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--ink32);border-color:var(--pabu-pop-rim);
+    border-radius:var(--pabu-pop-radius);backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow);
+}
+.screen[data-look=liquid] dialog option:checked{background:var(--pabu-pop-picked);font-weight:600}
+@media(forced-colors:active){
+    .screen[data-look=liquid] dialog :is([aria-pressed=true],option:checked){color:HighlightText;background:Highlight}
+    .screen[data-look=liquid] dialog :focus-visible{outline:2px solid CanvasText}
+}
+
+.screen[data-look=liquid] dialog :is(.recovery33,.recovery33 p,.engineListEditor small,.rows .tag){color:var(--ink32)}
+/* 搜索框只绘制外层胶囊。结果与输入区等宽，引擎按钮下方留空。 */
+.screen[data-look=liquid] .query:has([data-state=open]){z-index:12}
+.screen[data-look=liquid] .query .engine{z-index:21}
+.screen[data-look=liquid] .find [data-glass-host]{
+ /* 输入行居中，补齐下半部高度，再留出焦点环和 8px 净距。 */
+ --result-offset:calc((var(--search-height) - 48px) / 2 + var(--pabu-space-3));
+ --result-inset:6px;
+ --radius:var(--pabu-pop-radius);
+ background:none;color:var(--silver);
+ border:0;box-shadow:none;backdrop-filter:none;border-radius:0 0 var(--radius) var(--radius)
+}
+.screen .find [data-search-results]{
+ height:calc(100% - 48px);position:relative;color:var(--pabu-pop-ink);overflow:hidden
+}
+.screen .find [data-search-results]>div{padding-top:var(--result-offset)}
+.screen .find [data-search-results]::before{
+ content:"";position:absolute;inset:var(--result-offset) 0 0;z-index:-1;border-radius:var(--radius);background:var(--pabu-pop-sheen),var(--pabu-pop-solid);
+ box-shadow:inset 0 0 0 1px var(--rim);overflow:hidden
+}
+.screen .find [data-search-results]:not([hidden]){display:flow-root;isolation:isolate;border-radius:0 0 var(--radius) var(--radius)}
+.screen .find [data-search-results] :is([role=listbox],[aria-hidden=true]):has([data-highlighted],[role=option]){padding:var(--result-inset)}
+.screen .find [data-glass-item]{min-height:var(--pabu-target);border-radius:calc(var(--radius) - var(--result-inset))}
+.screen .find [data-glass-item]:is([data-highlighted],[aria-selected=true]){background:color-mix(in srgb,var(--pabu-pop-down) 72%,transparent);font-weight:600}
+.screen .find [data-glass-item] :is(.opacity-50,.opacity-60){opacity:1;color:var(--pabu-pop-sub)}
+@media(max-width:420px){
+ .screen .find [data-search-filters]{padding-inline:6px;gap:4px}
+ .screen .find [data-glass-pick]{padding-inline:7px;gap:4px;font-size:12px}
+ .screen .find [data-glass-item]{gap:6px;padding-inline:6px}
+ /* 来源已在上方筛选栏展示，保留每条结果的读屏标签。 */
+ .screen .find [data-search-source]{
+  position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)
+ }
+}
+.screen .find [role=listbox]{max-height:min(20rem,40dvh)}
+
+/* 晨山默认浅色。自定义壁纸分别按上下区域选择文字和底色。 */
+.screen[data-look=liquid]{
+ color-scheme:light;
+ --paper:var(--pabu-pop-sheen),var(--pabu-dialog-base);
+ --paper-ink:var(--pabu-pop-ink);
+ --rim:var(--pabu-pop-rim);
+ --highlight:var(--pabu-pop-hover);
+ --accent:var(--pabu-pop-ink)
+}
+.screen[data-wall=custom]:not([data-bright-top]) :is(.editActions,.editing .rail,.shortcuts,[data-search-results]),
+.screen[data-wall=custom]:not([data-bright-bottom]) :is(.directory,main>section){color-scheme:dark}
+.screen[data-look=liquid] .shortcuts{
+ background:var(--paper);color:var(--paper-ink);backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow)
+}
+.screen[data-look=liquid] .shortcuts button{background:transparent;color:inherit}
+.screen[data-look=liquid] .shortcuts button:hover{background:var(--highlight)}
+.screen[data-look=liquid] .editing .editTabs [role=radio]{color:inherit;text-shadow:none}
+.screen[data-look=liquid] .editing .editTab{background:none}
+.screen[data-look=liquid] .editing .removeCat{color:light-dark(#81152a,#ffd2d9)}
+.screen[data-look=liquid] .editing .removeCat:is(:hover,:focus-visible){background:#9a3547;color:white}
+.screen[data-look=liquid] .editing .editRailTools{color:inherit}
+.screen[data-look=liquid] .editing .rail{--bar:var(--pabu-pop-solid)}
+.screen[data-look=liquid] dialog .rows .tag{background:var(--pabu-pop-hover)}
+.screen[data-look=liquid] dialog .stack :is(input:not([type=checkbox]),textarea,select){background:var(--pabu-pop-hover);color:var(--ink32);border-color:var(--line32)}
+.screen[data-look=liquid] dialog .primary{border-color:transparent;box-shadow:none}
+.screen[data-look=liquid] dialog .stack :is(input,textarea)::placeholder{color:var(--sub)}
+.screen[data-look=liquid] .editActions,.screen[data-look=liquid] .editing .rail{
+ background:var(--paper);color:var(--paper-ink);box-shadow:var(--pabu-pop-shadow);backdrop-filter:var(--pabu-pop-blur);
+ padding:var(--pabu-space-1);border-radius:var(--radius)
+}
+.screen .editingLabel{display:flex;align-items:center;gap:6px;padding:0 14px;font-weight:600;border-right:1px solid var(--rim)}
+.screen .editingLabel svg{width:16px}
+.screen[data-look=liquid] header .editOption{background:none;color:inherit}
+.screen[data-look=liquid] header .editOption:hover{background:var(--highlight)}
+.screen[data-look=liquid] header .editOption.save,.screen[data-look=liquid] .editing .allCats{
+ background:var(--pabu-pop-ink);color:var(--pabu-pop-solid)
+}
+.screen[data-look=liquid] .editing .editTabs{background:none!important;color:inherit;gap:6px}
+.screen[data-look=liquid] .editing .editTabs::before{content:none}
+.screen .editing .editTabs [role=radio]{
+ background:var(--pabu-pop-hover);border-radius:var(--pabu-radius-pill);
+ font-size:var(--pabu-text-label);font-weight:600;gap:6px;padding-inline:14px
+}
+.screen .editing .editTab [role=radio]::after{
+ content:attr(data-count);font-size:var(--pabu-text-small);font-variant-numeric:tabular-nums;
+ opacity:.78;flex:none;order:1
+}
+.screen .editing .editTab [role=radio] .dragHandle{order:2}
+.screen[data-look=liquid] .editing .editTabs [aria-checked=true],
+.screen[data-look=liquid] .editing .editTabs [role=radio].receiving,
+.screen[data-look=liquid] main.editing .directory .catHead.receiving{
+ background:var(--pabu-pop-ink);color:var(--pabu-pop-solid);text-shadow:none
+}
+.screen .editing .receiving{box-shadow:0 0 0 2px var(--pabu-pop-solid),0 0 0 4px var(--pabu-pop-ink)}
+.screen .editing .editRailTools{padding:4px 6px 2px;gap:4px;border-top:1px solid var(--pabu-pop-line)}
+.screen .editing .editRailTools small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto;padding-inline:6px}
+.screen .editing .editRailTools .allCats{margin-left:4px}
+.screen .editing .editRailTools button:disabled{opacity:.4}
+.screen .editing .editRailTools button svg{width:18px;height:18px}
+@media(max-width:480px){
+ .screen .editing .editRailTools:has(.renameCat) small{display:none}
+ .screen .editing .editRailTools:has(.renameCat) .renameCat{margin-left:auto}
+ .screen .editing .editTab [role=radio]{padding-inline:10px 0;gap:4px;max-width:min(15em,68vw)}
+ .screen .editing .editTab [role=radio] span:first-child{min-width:0}
+}
+@media(hover:hover){
+ .screen .editing .editTabs [aria-checked=false]:hover{background:var(--pabu-pop-down)}
+ .screen .editing .editRailTools button:enabled:hover{scale:1.04}
+}
+@media(prefers-reduced-motion:no-preference){
+ .screen .editing .editTabs [role=radio],.screen .editing .editRailTools button,.screen .editing .catHead{
+  transition:background-color .17s,color .17s,box-shadow .17s,scale .18s cubic-bezier(.2,.88,.32,1.4)
+ }
+ .screen .editing:not(.sorting) .editTabs [aria-checked=true]{animation:category-settle .27s ease-out}
+ .screen .editing .receiving{animation:category-settle .23s ease-out}
+}
+@keyframes category-settle{from{scale:.94}60%{scale:1.035}to{scale:1}}
+/* 拖到分类时收成一条移动提示，避免大卡片遮住目标。 */
+.dragPreview[data-destination]{opacity:0}
+.screen .editing.sorting .editRailTools small{visibility:hidden}
+@media(min-width:681px){
+ .screen .editing .rail{flex-direction:row;gap:var(--pabu-space-2)}
+ .screen .editing .rail .category{flex:1;justify-content:flex-start}
+ .screen .editing .editRailTools{
+  width:auto;flex:none;padding:0 4px 0 8px;border-top:0;border-left:1px solid var(--pabu-pop-line)
+ }
+ .screen .editing .editRailTools small{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+ .dragPreview{transition:opacity .11s ease-out}
+ .dragDestination{animation:category-settle .17s ease-out}
+ .screen .editing .editRailTools :is(.renameCat,.removeCat){animation:surface-in .18s ease-out}
+}
+.dragDestination{
+ position:fixed;z-index:101;pointer-events:none;max-width:min(260px,90vw);overflow:hidden;
+ white-space:nowrap;text-overflow:ellipsis;padding:8px 14px;border-radius:var(--pabu-radius-pill);
+ background:var(--pabu-pop-ink);color:var(--pabu-pop-solid);font-size:var(--pabu-text-body);box-shadow:var(--pabu-pop-shadow)
+}
+.screen[data-look=liquid] .editing .site:not(.moving):hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.screen .editing .editRailTools .allCats{width:auto;padding-inline:12px;display:flex;gap:4px}
+.screen .editing .editRailTools .allCats::after{content:"新增分类";font-size:13px;white-space:nowrap}
+.screen[data-look=liquid] main.editing>section>.site{
+ background:var(--paper);color:var(--paper-ink);padding:26px 5px 10px;gap:5px;
+ border-radius:16px;border:1px solid var(--rim);justify-content:center
+}
+.screen[data-look=liquid] main.editing>section>.site small{font-size:var(--pabu-text-small);opacity:.84;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.screen[data-look=liquid] .editing .site .pencil{
+ inset:4px 5px auto auto;padding:0;background:none;pointer-events:none
+}
+.screen[data-look=liquid] .editing .site .pencil svg{width:20px;height:20px;padding:3px;background:none;color:inherit}
+.screen[data-look=liquid] .editing .addBookmark{
+ background:var(--pabu-pop-solid);border-color:var(--pabu-pop-sub);color:var(--paper-ink);min-width:0;overflow-wrap:anywhere;padding:6px;
+ margin:1px 4px;min-height:var(--pabu-target);align-self:stretch
+}
+.screen[data-look=liquid] .editing>section.subset .addBookmark{flex:0 0 110px}
+.screen[data-look=liquid] .editing .site.dropTarget{outline:3px solid var(--accent);outline-offset:-3px}
+.screen[data-look=liquid].textOnly main:not(.editing)>section>.site{
+ color:var(--paper-ink);background:var(--paper);border-color:var(--rim);box-shadow:0 3px 10px #00000017;
+ min-height:46px;border-radius:var(--pabu-radius-pill);padding:10px var(--pabu-space-2);
+ font-size:var(--pabu-text-body);font-weight:600
+}
+.screen[data-look=liquid].textOnly main:not(.editing)>section>.site .label{color:inherit;text-shadow:none}
+.screen[data-look=liquid] .directory>div{
+ background:var(--paper);color:var(--paper-ink);border-radius:var(--radius);border:1px solid var(--rim);
+ padding:var(--pabu-space-2);margin:var(--pabu-space-4) 0;box-shadow:0 4px 18px #00000017
+}
+.screen[data-look=liquid] main .directory .catHead{
+ display:flex;align-items:center;gap:var(--pabu-space-2);background:none;color:inherit;
+ min-height:var(--pabu-target);padding:8px 12px;font-size:var(--pabu-text-label);overflow-wrap:anywhere
+}
+.screen .directory .catHead span{display:grid;place-items:center;flex:none}
+.screen .directory .catHead svg{width:16px;height:16px}
+.screen .directory .catHead[aria-expanded=true] svg{rotate:90deg}
+.screen .directory .catHead small{color:inherit;font-size:var(--pabu-text-small);padding:2px 8px;border-radius:20px;background:var(--pabu-pop-hover)}
+.screen .directory .catHead:disabled{opacity:1}
+.screen[data-look=liquid] .directory section{border-top:1px solid var(--pabu-pop-line);padding-top:8px;margin:4px 0 0}
+.screen[data-look=liquid] main .directory .site{color:inherit;text-shadow:none;justify-content:flex-start}
+.screen[data-look=liquid] main .directory .site .label{text-shadow:none;color:inherit;min-width:0}
+.screen[data-look=liquid] main .directory .site img[data-dark-mark]{filter:none}
+.screen[data-look=liquid] main .directory .site:hover,.screen[data-look=liquid] main .directory .catHead:hover{background:var(--pabu-pop-hover)}
+.screen[data-look=liquid] .directory .removeCat{color:#9a3047}
+.screen[data-look=liquid] .directory .removeCat:hover{color:white}
+.screen[data-look=liquid] .editing .directory .site .pencil{top:50%;translate:0 -50%}
+.screen .engineListEditor .engineRow{grid-template-columns:minmax(0,1fr) repeat(2,var(--pabu-target));border-bottom:1px solid var(--rim)}
+.screen .engineListEditor .engineRow button{border:0;justify-content:center;padding:4px}
+.screen .engineListEditor .engineRow button:first-child{justify-content:space-between;text-align:left;min-height:60px}
+.screen .engineListEditor .tag{flex:none}
+.screen dialog .stack .viewSetting{
+ display:flex;align-items:center;gap:var(--pabu-space-3);padding:8px 10px;
+ border-radius:var(--control);background:var(--highlight);color:var(--ink32)
+}
+.screen .viewSetting svg{width:20px;height:20px;flex:none}
+.screen .viewSetting span{flex:1;font-weight:600}
+.screen .viewSetting small{display:block;font-size:var(--pabu-text-small);color:var(--sub);font-weight:400}
+@media(max-width:680px){
+ .screen .editingLabel{display:none}
+ .screen[data-look=liquid].textOnly main:not(.editing)>section{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .screen[data-look=liquid].textOnly main:not(.editing)>section>.site{font-size:13px}
+}
+@media(max-width:600px),(pointer:coarse),(any-pointer:coarse){
+ .screen[data-look=liquid] main.editing>section>.site{padding-top:10px}
+ .screen .editing .editRailTools .allCats::after{content:none}
+ .screen .editing .editRailTools .allCats{padding:0;width:var(--pabu-target);justify-content:center}
+ .screen[data-look=liquid] .editing .directory .site{gap:4px;padding-inline:4px 0}
+}
+@media(prefers-reduced-motion:no-preference){
+ .screen .directory .catHead svg{transition:rotate .18s ease-out}
+ .screen .editActions{animation:surface-in .22s cubic-bezier(.2,.8,.2,1)}
+ .screen .find [data-state=open] [data-search-results]>div>div{animation:surface-in .14s .04s backwards}
+}
+
+/* 偏好设置和外观预览 */
+.screen dialog:not(.picker):is([aria-label="偏好设置"],[aria-label="外观与布局"],[aria-label="管理引擎"],[aria-label$="书签"]){
+ width:min(460px,calc(100vw - 28px));overflow-x:hidden;overscroll-behavior:contain
+}
+.screen dialog .settingsRows button>svg,.screen dialog .layoutChoices svg,.screen dialog .categoryField svg{
+ width:19px;height:19px;flex:none
+}
+.screen dialog .settingsRows button>svg:last-child{width:15px;color:var(--sub)}
+.screen dialog .settingsRows button>span{flex:1}
+.screen dialog .settingsRows small{display:block;color:var(--sub);line-height:1.45}
+.screen[data-look=liquid] dialog .preferences :is(.settingsRows,.quickSettings){
+ background:var(--pabu-pop-picked);border-radius:var(--pabu-pop-radius);padding:6px;gap:0
+}
+.screen[data-look=liquid] dialog .preferences :is(.settingsRows button,.viewSetting){
+ background:transparent;min-height:60px;gap:12px;padding:8px 10px;border-radius:var(--pabu-row-radius)
+}
+.screen dialog .preferences .viewSetting{width:100%}
+.screen dialog .preferences .viewSetting:hover{background:var(--highlight)}
+.screen[data-look=liquid] dialog .preferences .clearIcons{
+ font-size:var(--pabu-text-body);color:var(--sub);background:transparent;border:0
+}
+.screen[data-look=liquid] dialog .tick input[type=checkbox]{
+ width:40px;height:26px;min-height:26px;padding:3px
+}
+.screen[data-look=liquid] dialog .tick input[type=checkbox]::before{
+ width:20px;height:20px;margin:0;box-shadow:0 1px 3px #0003
+}
+.screen dialog .tick input:checked::before{transform:translateX(14px)}
+.screen dialog .wallSample{
+ position:relative;display:grid;place-items:center;border-radius:var(--pabu-pop-radius);height:164px;
+ isolation:isolate;overflow:hidden
+}
+.screen dialog .wallSample::before{content:"";position:absolute;inset:0;background:#0002;z-index:-1}
+.screen dialog .wallSample>span{position:absolute;top:10px;left:10px;font-size:12px}
+.screen .sampleScene{display:grid;justify-items:center;gap:10px;color:white}
+.screen .sampleScene time{font:400 30px/1 var(--pabu-font-ui);letter-spacing:-1px;text-shadow:0 1px 5px #0005;translate:none}
+.screen .sampleQuery{background:#ffffffcf;border-radius:30px;width:min(164px,50vw);padding:4px 10px;color:#19191c}
+.screen .sampleScene svg{width:12px;height:12px}
+.screen .sampleScene :is(.sampleGrid,.sampleList){display:grid;grid-template-columns:repeat(3,1fr);gap:5px 14px}
+.screen .sampleScene i{display:grid;justify-items:center;align-items:center;gap:3px}
+.screen .sampleScene b{width:26px;height:4px;background:currentColor;border-radius:4px}
+.screen .sampleScene .sampleList{grid-template-columns:repeat(2,1fr);gap:4px 16px}
+.screen .sampleList i{display:flex;min-height:12px;gap:6px}
+.screen .sampleList b{width:45px}
+.screen dialog .layoutChoices{
+ display:grid;grid-template-columns:1fr 1fr;background:var(--wash32);padding:4px;border-radius:var(--pabu-radius-pill)
+}
+.screen dialog .layoutChoices button{
+ display:flex;align-items:center;justify-content:center;min-height:var(--pabu-target);border-radius:var(--pabu-radius-pill);
+ gap:6px;font-size:var(--pabu-text-body);font-weight:600;color:inherit
+}
+.screen dialog .layoutChoices [aria-pressed=true]{background:var(--ink32);color:var(--pabu-pop-solid)}
+.screen dialog .layoutChoices button svg+svg,.screen dialog .layoutChoices button svg:nth-of-type(2){width:14px}
+@media(prefers-reduced-motion:no-preference){
+ .screen dialog .tick input::before{transition:transform .22s cubic-bezier(.2,.88,.34,1.25)}
+ .screen dialog .tick input,.screen dialog .layoutChoices button,.screen dialog .settingsRows button{transition:background-color .18s,color .18s}
+ .screen dialog .layoutChoices [aria-pressed=true]{animation:category-settle .24s ease-out}
+ .screen .sampleScene :is(.sampleGrid,.sampleList){animation:surface-in .2s ease-out}
+}
+@media(max-height:700px){.screen dialog .wallSample{height:132px}.screen .sampleScene{gap:6px}}
+
+/* 搜索引擎在弹窗内独立滚动，保存和返回始终在列表之外。 */
+.screen dialog .engineListEditor{
+ display:block;overflow-y:auto;overscroll-behavior:contain;max-height:min(46dvh,420px);
+ min-width:0;scroll-padding:6px;touch-action:pan-y
+}
+.screen dialog .engineListEditor .engineRow{border-color:var(--line32);min-width:0}
+.screen dialog .engineListEditor .engineRow:last-child{border-bottom:none}
+.screen dialog .engineListEditor .engineRow button{min-height:var(--pabu-target);gap:5px;padding:3px;min-width:0}
+.screen dialog .engineListEditor .engineRow button:first-child{justify-content:flex-start;min-height:62px;user-select:none}
+.screen dialog .engineName{display:grid;flex:1;min-width:0}
+.screen dialog .engineName :is(b,small){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.screen dialog .engineRow .dragHandle{
+ display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;touch-action:none;
+ cursor:pointer;-webkit-touch-callout:none
+}
+.screen dialog .engineRow .dragHandle::before{font-size:17px;color:var(--sub)}
+.screen dialog .engineRow .dragHandle i{
+ display:grid;place-items:center;width:26px;height:26px;border-radius:9px;font-weight:650;
+ font-style:normal;background:var(--pabu-pop-down)
+}
+.screen dialog .engineRow .tag{color:var(--ink32);background:var(--pabu-pop-down);padding:3px 6px;font-style:normal}
+.screen dialog .engineListEditor .moving{opacity:.18}
+.screen dialog .dragPreview{display:grid;gap:0;justify-content:stretch;text-align:left;padding-inline:14px}
+@media(prefers-reduced-motion:no-preference){
+ .screen dialog .engineListEditor.sorting .engineRow{transition:translate .23s cubic-bezier(.22,.84,.31,1.18)}
+}
+@media(max-width:370px){
+ .screen dialog .engineListEditor .engineRow{grid-template-columns:minmax(0,1fr) 44px 44px}
+ .screen dialog .engineRow .dragHandle i{display:none}
+ .screen dialog .engineRow .dragHandle{width:var(--pabu-target)}
+}
+.screen dialog .bookmarkSummary{
+ display:flex;align-items:center;gap:12px;min-width:0;padding:10px 14px;
+ border-radius:var(--pabu-row-radius);background:var(--wash32)
+}
+.screen .bookmarkSummary>div{display:grid;min-width:0}
+.screen .bookmarkSummary :is(b,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen .bookmarkSummary :is(.logo,svg){width:34px;height:34px;flex:none;box-shadow:none;transform:none}
+.screen .bookmarkSummary .logo img{width:100%;height:100%;object-fit:contain}
+.screen .bookmarkSummary .bookmark-icon-fallback{font-weight:600}
+.screen dialog .categoryField{display:grid;gap:6px;font-size:var(--pabu-text-body);min-width:0}
+.screen dialog .categoryChoice,.screen dialog .categoryOptions button{
+ display:flex;align-items:center;gap:8px;padding:8px 12px;min-height:var(--pabu-target);
+ font-size:var(--pabu-text-body);text-align:left;border-radius:var(--pabu-row-radius);overflow-wrap:anywhere
+}
+.screen dialog .categoryChoice{background:var(--highlight);border:1px solid var(--line32)}
+.screen dialog .categoryChoice span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen dialog .categoryChoice svg:last-child{rotate:90deg}
+.screen dialog .categoryChoice[aria-expanded=true] svg:last-child{rotate:-90deg}
+.screen dialog .categoryMenu{
+ display:grid;gap:4px;min-width:0;background:var(--pabu-pop-solid);padding:6px;
+ border-radius:var(--pabu-pop-radius);border:1px solid var(--line32)
+}
+.screen dialog .categoryOptions{max-height:min(200px,32dvh);overflow-y:auto;overscroll-behavior:contain}
+.screen dialog .categoryOptions button{width:100%;justify-content:space-between}
+.screen dialog .categoryOptions .newCategory{justify-content:flex-start;font-weight:600}
+.screen dialog .categoryOptions button:is(:hover,[aria-pressed=true]){background:var(--pabu-pop-down)}
+.screen[data-look=liquid] dialog .quietRemoval{background:transparent;border:none;font-size:var(--pabu-text-body)}
+@media(prefers-reduced-motion:no-preference){
+ .screen dialog .categoryMenu{animation:surface-in .18s ease-out}
+ .screen dialog .categoryChoice svg:last-child{transition:rotate .19s ease-out}
+}
+
+.screen dialog .engineRow button>svg{width:17px;height:17px;rotate:90deg}
+.screen dialog .iconDetails summary{
+ display:flex;align-items:center;gap:8px;min-height:var(--pabu-target);cursor:pointer;
+ font-size:var(--pabu-text-body);list-style:none;padding-inline:8px
+}
+.screen .iconDetails summary::-webkit-details-marker{display:none}
+.screen .iconDetails summary small{margin-left:auto}
+.screen .iconDetails svg{width:17px;height:17px}
+.screen .iconDetails[open] svg:last-child{rotate:90deg}
+.screen .iconDetails label{display:block;margin-top:8px}
+.screen dialog .iconDetails summary:focus-visible{outline:2px solid currentColor;border-radius:var(--pabu-row-radius)}
+@media(max-height:610px){
+ .screen dialog:not(.picker):is([aria-label$="书签"],[aria-label="外观与布局"]) article{padding:12px 16px}
+ .screen dialog:is([aria-label$="书签"],[aria-label="外观与布局"]) .stack{gap:6px}
+ .screen dialog .wallSetting{gap:6px}
+ .screen dialog .bookmarkSummary{padding-block:5px}
+ .screen dialog .wallSample{height:116px;padding:4px}
+ .screen dialog .sampleScene time{font-size:24px}
+}
+
+/* 目录折叠、拖动和改名分别保留独立操作区。 */
+.screen[data-look=liquid] main .directory>div{box-sizing:border-box;overflow-anchor:none}
+.screen[data-look=liquid] main .directory .catHead{
+ flex:1;min-width:0;border-radius:var(--pabu-row-radius);text-align:left
+}
+.screen .directory .catHead .label{
+ flex:1;min-width:0;overflow-wrap:anywhere;font-weight:650;
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+.screen .directory .catHead small{flex:none;font-variant-numeric:tabular-nums}
+.screen .directory .foldControl{
+ display:grid;place-items:center;width:var(--pabu-target);height:var(--pabu-target);
+ flex:none;cursor:pointer;border-radius:50%;color:inherit
+}
+.screen .foldControl svg{width:17px;height:17px}
+.screen .foldControl[aria-expanded=true] svg{rotate:90deg}
+.screen .directory .foldControl:hover{background:var(--pabu-pop-hover)}
+.screen[data-look=liquid] main .directory section{
+ display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px
+}
+.screen[data-look=liquid] main .directory .site{
+ display:flex;flex-direction:row;align-items:center;min-width:0;min-height:48px;
+ border-radius:var(--pabu-row-radius);gap:9px;text-align:left
+}
+.screen[data-look=liquid] main .directory .site .label{
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left
+}
+.screen[data-look=liquid] main .directory .site small{display:none}
+.screen[data-look=liquid] main .directory[data-text] section{row-gap:2px}
+.screen[data-look=liquid] main .directory[data-text] .site{
+ min-height:var(--pabu-target);padding-block:6px;font-size:var(--pabu-text-body)
+}
+.screen dialog .syncIntro{display:flex;align-items:center;gap:10px}
+.screen dialog .syncIntro svg{width:26px;height:26px}
+.screen dialog .syncIntro small{
+ background:var(--pabu-pop-hover);border-radius:var(--pabu-radius-pill);padding:5px 12px;color:inherit
+}
+@media(max-width:650px){
+ .screen[data-look=liquid] main .directory section{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:4px}
+ .screen[data-look=liquid] main .directory .site{gap:5px;padding-inline:6px}
+ .screen[data-look=liquid] main.editing .directory .site{padding-inline:4px 0}
+ .screen[data-look=liquid] main.editing .directory .catHead{padding-inline:2px;gap:4px}
+}
+@media(max-width:370px){
+ .screen[data-look=liquid] main.editing .directory .catHead{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px
+ }
+ .screen main.editing .directory .catHead .dragHandle{grid-row:1/3}
+ .screen main.editing .directory .catHead :is(.label,small){grid-column:2;justify-self:start}
+}
+@media(prefers-reduced-motion:no-preference){
+ .screen .directory .foldControl svg{transition:rotate .22s cubic-bezier(.2,.8,.3,1.3)}
+ .screen[data-look=liquid] main:not(.sorting) .directory .site{transition:background .16s ease-out,scale .2s ease-out}
+ .screen[data-look=liquid] main:not(.editing) .directory .site:active{scale:.97}
+}
+
+/* 导航备份、表单反馈和空状态 */
+.screen dialog[aria-label="导航备份"]{width:min(460px,calc(100vw - 28px));overscroll-behavior:contain}
+.screen dialog .backupTabs{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));position:relative;isolation:isolate;
+ padding:4px;background:var(--pabu-pop-hover);border-radius:var(--pabu-radius-pill)
+}
+.screen dialog .backupTabs::before{
+ content:"";position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);
+ background:var(--pabu-pop-ink);border-radius:inherit;translate:calc(var(--tab)*100%) 0;z-index:-1
+}
+.screen[data-look=liquid] dialog .backupTabs button{
+ background:none;border:0;box-shadow:none;color:inherit;min-width:0;min-height:var(--pabu-target);padding:6px
+}
+.screen[data-look=liquid] dialog .backupTabs button[aria-pressed=true]{color:var(--pabu-pop-solid);font-weight:600}
+.screen dialog .backupBody{display:grid;min-width:0;gap:12px}
+.screen[data-look=liquid] dialog .backupBody :is(.choose,.backupSummary){
+ display:flex;align-items:center;justify-content:center;gap:12px;background:var(--pabu-pop-hover);
+ padding:14px;border-radius:var(--pabu-row-radius);color:inherit;min-width:0
+}
+.screen[data-look=liquid] dialog .backupBody .choose{
+ flex-direction:column;gap:5px;border:1px dashed var(--pabu-pop-line);white-space:normal;text-align:center
+}
+.screen[data-look=liquid] dialog .backupBody .choose:is(:hover,:focus-visible){background:var(--pabu-pop-down);border-color:currentColor}
+.screen dialog .backupBody :is(.choose,.backupSummary) svg{width:24px;height:24px;flex:none}
+.screen dialog .backupSummary small{display:block}
+.screen dialog .backupBody .settingsRows{display:grid;gap:4px;min-width:0}
+.screen[data-look=liquid] dialog .backupBody .settingsRows button{
+ display:flex;align-items:center;text-align:left;gap:8px;min-height:64px;
+ padding:10px 12px;border-radius:var(--pabu-row-radius);background:var(--pabu-pop-picked)
+}
+.screen[data-look=liquid] dialog .backupBody .settingsRows button:hover{background:var(--pabu-pop-down)}
+.screen[data-look=liquid] dialog .stack p[role=alert]{
+ padding:10px 12px;background:light-dark(#a21c380d,#ffbacc12);border-radius:var(--pabu-row-radius);overflow-wrap:anywhere
+}
+.screen dialog .discardPrompt .title h2{overflow-wrap:anywhere}
+.screen[data-look=liquid] main .homeEmpty{
+ display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;
+ width:fit-content;max-width:100%;margin:24px auto;padding:20px 28px;border-radius:var(--pabu-pop-radius);
+ background:var(--paper);border:1px solid var(--rim);color:var(--paper-ink);text-shadow:none;opacity:1
+}
+.screen .homeEmpty svg{width:24px;height:24px}
+.screen .homeEmpty p{font-size:var(--pabu-text-body);margin:0}
+.screen .homeEmpty button{font-size:var(--pabu-text-body);min-height:var(--pabu-target);padding:6px 18px;border-radius:var(--pabu-radius-pill);background:var(--pabu-pop-down)}
+@media(prefers-reduced-motion:no-preference){
+ .screen dialog .backupTabs::before{transition:translate .29s cubic-bezier(.2,.82,.24,1.1)}
+ .screen dialog .backupTabs button{transition:color .16s}
+ .screen .backupBody,.screen dialog .discardPrompt,.screen .homeEmpty{animation:surface-in .18s ease-out}
+}
+@media(max-height:620px){
+ .screen dialog .stack.backupPanel,.screen dialog .backupBody{gap:6px}
+ .screen[data-look=liquid] dialog .backupBody :is(.choose,.backupSummary){padding:9px}
+}

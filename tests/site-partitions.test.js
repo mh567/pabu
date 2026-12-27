@@ -810,7 +810,7 @@ test('隔离 HTTP 两种后台入口均从根加载脚本样式且跳过首页�
         const assets=[...markup.matchAll(/(?:src|href)="([^"]+\.(?:js|css)(?:\?v=\d+)?)"/g)].map(m=>m[1]);
         const batch=JSON.parse(markup.match(/const coreBatch = (.*);$/m)[1]);
         assets.push(...batch.map(item=>item.src));
-        assert.ok(assets.includes('core/app.js?v=328'));
+        assert.ok(assets.includes('core/app.js?v=484'));
         for(const asset of [...assets,'admin.js']){
             const url=new URL(asset,baseUrl);
             assert.equal(url.pathname+url.search,'/'+asset);
@@ -4483,6 +4483,9 @@ test('新版方向键及概览链接聚焦标签时保持分区滚动位置',()=
     const handler=read('admin.js').match(/#overviewLinks'\).onclick = (event => \{[\s\S]*?\n +\});/)[1];
     vm.runInNewContext('('+handler+')({target:{dataset:{overviewPanel:"settings"}}})',Object.assign(app,{$:s=>nodes.get(s)}));
     assert.equal(scroll,320);
+    scroll=0;
+    vm.runInNewContext('('+handler+')({target:{dataset:{},closest:()=>({dataset:{overviewPanel:"settings"}})}})',app);
+    assert.equal(scroll,320,'点击快捷入口内的图标也应保留分区滚动位置');
     ctx.window.matchMedia=()=>({matches:false});
     keydown({key:'ArrowRight',preventDefault(){}});
     assert.equal(scroll,0,'桌面标签栏仍可跟随焦点独立滚动');

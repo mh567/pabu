@@ -83,6 +83,8 @@ export type GlassSearchProps = {
   /** The layer the field looks in alone at first (its `value`). Default: every layer. */
   defaultLayer?: string | null
   onLayerChange?: (layer: string | null) => void
+  /** Let the parent draw the field and give its results a separate surface. */
+  detachedResults?: boolean
   /** Show layer shortcuts beside an empty field. */
   showDroplets?: boolean
   /** How long the empty field waits, under focus or the pointer, before its layers bud off, in ms. Default 2000. */
@@ -127,6 +129,12 @@ export const SEARCH_QUICK = {
   closing: { mass: 1, stiffness: 841, damping: 58 },
   rowMs: 250,
   rowBackMs: 200,
+}
+
+const PANEL_MOTION = {
+  ...SEARCH_QUICK,
+  opening: { mass: 1, stiffness: 420, damping: 31 },
+  closing: { mass: 1, stiffness: 640, damping: 51 },
 }
 
 export const SEARCH = {
@@ -245,6 +253,7 @@ export function GlassSearch({
   onQueryChange,
   defaultLayer = null,
   onLayerChange,
+  detachedResults = false,
   showDroplets = true,
   layersAfter = 2000,
   arrive = false,
@@ -260,7 +269,7 @@ export function GlassSearch({
 }: GlassSearchProps) {
   const { gap: GAP, bodyMin: BODY_MIN, meltMs: MELT_MS } = SEARCH
   const quick = useGlassTempo(tempo) === 'quick'
-  const time = quick ? SEARCH_QUICK : SEARCH
+  const time = detachedResults ? PANEL_MOTION : quick ? SEARCH_QUICK : SEARCH
   // Yours over the field's own.
   const glass = useMemo<GlassOptics>(() => ({ ...OPTICS, ...optics, dark: { ...OPTICS.dark, ...optics?.dark } }), [optics])
   const [controller] = useState(createCommandController)
@@ -342,7 +351,8 @@ export function GlassSearch({
   const completion = top && query && query.length < 32 && top.item.label.length > query.length && fold(top.item.label.slice(0, query.length)) === fold(query) ? top.item.label.slice(query.length) : ''
 
   const loading = waiting > 0
-  const open = active && (rows.length > 0 || !loading)
+  const [focused, setFocused] = useState(false)
+  const open = active && (!detachedResults || focused) && (rows.length > 0 || !loading)
   // Closing, the results stay in the glass until it has shut over them: the edge cuts them, they do not fade.
   const [was, setWas] = useState(open)
   const [leaving, setLeaving] = useState(false)
@@ -372,7 +382,6 @@ export function GlassSearch({
   }, [])
 
   // The layers bud off once the empty field has been waited on, under focus or the pointer.
-  const [focused, setFocused] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [rested, setRested] = useState(false)
   // As many droplets as leave the field room to type in; fewer than two are none (the chips still name every layer).
@@ -429,14 +438,20 @@ export function GlassSearch({
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return land()
     // Already open and at rest, or open and the results are gone: the new height at once.
     const growing = Math.abs(spring.v) > 0.5
-    if (open && !growing && spring.x > HEIGHT + 0.5) return land()
+    if (!detachedResults && open && !growing && spring.x > HEIGHT + 0.5) return land()
+    const expanding = goal > spring.x
     const advance = (dt: number) => {
       const { mass, stiffness, damping } = open ? time.opening : time.closing
       const m = Math.max(0.05, mass)
       const k = Math.max(1, stiffness)
       const moving = stepSpring(spring, goal, { omega: Math.sqrt(k / m), zeta: Math.max(0.05, damping) / (2 * Math.sqrt(k * m)) }, Math.min(dt, 1 / 30))
-      // What cuts the results stays a frame behind the host, so they never show past the glass
-      // on a frame the glass is late for.
+      if (detachedResults) {
+        const height = Math.max(HEIGHT, Math.min(spring.x, expanding ? goal + 6 : Infinity))
+        inside.style.height = el.style.height = `${height.toFixed(2)}px`
+        if (!moving) land()
+        return moving
+      }
+      // Clip a frame behind WebGL so results cannot outrun the glass.
       inside.style.height = el.style.height
       // A swing past the shut field is held just short of it: the field never thins to a line.
       el.style.height = `${Math.max(HEIGHT * 0.85, spring.x).toFixed(2)}px`
@@ -463,7 +478,7 @@ export function GlassSearch({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [goal, open, time])
+  }, [goal, open, time, detachedResults])
 
   // The placeholder is the field's own text (not the input's), so one too long for the field can
   // flow through it: measured against the room the text has, which narrows as the droplets come out.
@@ -513,7 +528,7 @@ export function GlassSearch({
         <span className="block truncate text-[15px] leading-5 font-medium">{row.item.label}</span>
         {row.item.description && <span className="block truncate text-xs leading-4 opacity-60">{row.item.description}</span>}
       </span>
-      {rootList && <span className="shrink-0 pr-1 text-xs opacity-50">{row.layer.label}</span>}
+      {rootList && <span data-search-source="" className="shrink-0 pr-1 text-xs opacity-50">{row.layer.label}</span>}
     </>
   )
   const rowClass =
@@ -562,8 +577,8 @@ export function GlassSearch({
         className={`group/glass absolute inset-x-0 top-0 h-12 cursor-text rounded-[24px] text-[16px] ${fallback[material]}`}
       >
         {/* The glass layer must be the host's first child. It is shaded for the field's height, however far it has opened. */}
-        <GlassLayer material={material} backdrop={backdrop} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />
-        <div ref={clip} className="absolute inset-x-0 top-0 h-12 overflow-hidden rounded-[inherit]">
+        {!detachedResults && <GlassLayer material={material} backdrop={backdrop} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />}
+        <div ref={clip} data-search-clip="" className="absolute inset-x-0 top-0 h-12 overflow-hidden rounded-[inherit]">
           <div className="flex h-12 items-center gap-2.5 pl-4 transition-[padding] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none" style={{ paddingRight: apart ? room + 8 : 14, transitionDuration: `${apart ? time.rowMs : time.rowBackMs}ms` }}>
             <Lens />
             {chosen && (
@@ -625,11 +640,12 @@ export function GlassSearch({
               </span>
             )}
           </div>
-          <div ref={body}>
+          <div data-search-results="" hidden={detachedResults && !open && !leaving}>
+            <div ref={body}>
             {/* The line under the field goes with the last letter: it fades, it does not wait for the glass to shut. */}
-            {(open || leaving) && <div aria-hidden className={`mx-4 h-px bg-current/10 transition-opacity duration-200 ease-out ${open ? 'opacity-100' : 'opacity-0'}`} />}
+            {!detachedResults && (open || leaving) && <div aria-hidden className={`mx-4 h-px bg-current/10 transition-opacity duration-200 ease-out ${open ? 'opacity-100' : 'opacity-0'}`} />}
             {(open || leaving) && shown.chips.length > 1 && (
-              <div className="flex gap-1.5 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none]">
+              <div data-search-filters="" className="flex gap-1.5 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none]">
                 {shown.chips.map((l) => (
                   <button
                     key={l.value}
@@ -667,6 +683,7 @@ export function GlassSearch({
             {open && !loading && rows.length === 0 && (
               <CommandEmpty className="px-4 py-6 text-center text-sm opacity-60">{empty}</CommandEmpty>
             )}
+            </div>
           </div>
         </div>
         {/* The layers, as droplets at the field's end. The glass draws them (they are the host's

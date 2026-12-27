@@ -351,6 +351,18 @@
     color: #fff;
 }
 
+/* Both text and file receipts use the same document-level container. */
+:root[data-theme-style=liquid] body > .container {
+    color-scheme:dark;
+    --text:var(--pabu-pop-ink);--text-muted:var(--pabu-pop-sub);--text-secondary:var(--text-muted);
+    background:var(--pabu-pop-sheen),var(--pabu-dialog-base);color:var(--text);
+    border:1px solid var(--pabu-pop-rim);border-radius:var(--pabu-dialog-radius);
+    box-shadow:var(--pabu-dialog-shadow);backdrop-filter:var(--pabu-dialog-blur);-webkit-backdrop-filter:var(--pabu-dialog-blur);
+}
+:root[data-theme-style=liquid][data-wall-light] body > .container {color-scheme:light}
+:root[data-theme-style=liquid] body > .container :is(.title,.status,.notice,.pin-input,.file-meta){color:var(--text);background:transparent}
+:root[data-theme-style=liquid] body > .container .btn {background:var(--text);color:var(--pabu-pop-solid);border-color:var(--border)}
+
 /* home controls */
 :root[data-theme-style="liquid"] .liquid-find {
     width: min(100%, 20rem); min-height: 44px; padding: 0 16px; border-radius: 24px;

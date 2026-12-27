@@ -1,3 +1,5 @@
+import {startPreview} from './drag-preview.mjs'
+
 export const SYNC_FRESH_MS = 60000
 
 // 只向界面返回固定文案。恢复的连接及磁盘指纹本身不证明云端仍然一致。
@@ -22,20 +24,18 @@ export function syncBadge(app, online, now) {
     return {state:'unknown',label:'尚未确认同步'}
 }
 
-// 在原按钮捕获指针，实际落点通过同一个 ShadowRoot 命中。拖动取消也要清理高亮。
+// 只有松手会触发排序。取消、切换布局和失去捕获共用清理路径。
 export function sortProps(root, drag, kind, id, move) {
     function finish(event, commit) {
         const state = drag.current
-        if (!state || state.pointer !== event.pointerId) return
-        state.target?.classList.remove('dropTarget')
-        state.source.classList.remove('moving')
+        if (!state || state.pointer !== event.pointerId || state.source!==event.currentTarget) return
         drag.current = null
-        if (!state.moved || state.scrolling) return
-        const target = hit(event)
-        if (commit && target && target !== state.source) move(target.dataset.sortId,target.dataset.appendGroup)
-    }
-    function hit(event) {
-        return root.elementFromPoint(event.clientX,event.clientY)?.closest('[data-sort-kind="'+kind+'"]')
+        state.listeners?.abort()
+        const target = state.preview?.finish(event,commit)
+        if (!commit && state.source.hasPointerCapture?.(state.pointer)) state.source.releasePointerCapture(state.pointer)
+        if (!target) return
+        if (kind==='bookmark' && target.dataset.dropCategory!=null) move(undefined,target.dataset.dropCategory)
+        else move(target.dataset.sortId,target.dataset.appendGroup)
     }
     return {
         'data-sort-kind':kind, 'data-sort-id':id,
@@ -44,8 +44,10 @@ export function sortProps(root, drag, kind, id, move) {
             const source = event.currentTarget
             source.removeAttribute('data-dragged')
             if (event.pointerType === 'touch' && event.target && !event.target.closest?.('.dragHandle')) return
-            source.setPointerCapture(event.pointerId)
-            drag.current = {source,pointer:event.pointerId,x:event.clientX,y:event.clientY,
+            const pointerId=event.pointerId
+            source.setPointerCapture(pointerId)
+            const cancel=()=>finish({pointerId,currentTarget:source},false)
+            drag.current = {source,cancel,pointer:pointerId,x:event.clientX,y:event.clientY,
                 holdUntil:event.pointerType==='touch'?event.timeStamp+220:0}
         },
         onPointerMove(event) {
@@ -60,23 +62,28 @@ export function sortProps(root, drag, kind, id, move) {
             state.source.dataset.dragged = 'true'
             if (state.scrolling) {
                 if (state.scrolling === 'x') box.scrollLeft += state.x-event.clientX
-                else window.scrollBy(0,state.y-event.clientY)
+                else (state.source.closest('.engineListEditor')||window).scrollBy(0,state.y-event.clientY)
                 state.x = event.clientX
                 state.y = event.clientY
                 return
             }
-            state.source.classList.add('moving')
-            if (box) {
-                const rect = box.getBoundingClientRect()
-                if (event.clientX<rect.left+24) box.scrollLeft-=16
-                if (event.clientX>rect.right-24) box.scrollLeft+=16
-            } else if (event.clientY<56 || event.clientY>innerHeight-56) {
-                window.scrollBy(0,event.clientY<56 ? -24 : 24)
+            if (!state.preview) {
+                state.preview=startPreview(root,state,kind)
+                state.listeners=new AbortController()
+                const options={capture:true,signal:state.listeners.signal}
+                window.addEventListener('keydown',e=>{
+                    if (e.key!=='Escape') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    state.cancel()
+                },options)
+                window.addEventListener('blur',state.cancel,{signal:options.signal})
+                window.addEventListener('resize',state.cancel,options)
+                document.addEventListener('visibilitychange',state.cancel,options)
             }
-            state.target?.classList.remove('dropTarget')
-            state.target = hit(event)
-            if (state.target!==state.source) state.target?.classList.add('dropTarget')
+            state.preview.update(event)
         },
+        onDragStart:event=>event.preventDefault(),
         onPointerUp:event=>finish(event,true),
         onPointerCancel:event=>finish(event,false),
         onLostPointerCapture:event=>finish(event,false),

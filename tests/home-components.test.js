@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v328');
+            assert.equal((await res.json()).cache,'pabu-v484');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -204,6 +204,19 @@ test('PAB12 仅末尾单个 {q} 在保存候选中还原前缀，保留编辑输
         engine.url=url;
         assert.throws(()=>window.NavigationSchema.validate(app.localNavigationCandidate()),/前缀/);
     }
+});
+
+test('导入损坏的 JSON 不在提示中回显文件片段，原导航不变',async()=>{
+    const {app}=home();
+    const saved=structuredClone(app.config);
+    const notices=[];
+    app.showToast=(message,state)=>notices.push([message,state]);
+    await app.importLocalNavigation({name:'broken.json',size:18,text:async()=>'private-sample'});
+    assert.equal(notices.length,1);
+    assert.equal(notices[0][1],'error');
+    assert.match(notices[0][0],/导入失败.*JSON/);
+    assert.doesNotMatch(notices[0][0],/private-sample/);
+    assert.deepEqual(app.config,saved);
 });
 
 for(const shadow of [false,true])test('PAB13 帮助按需加载 200 项，普通点击只提示，关闭归还焦点 shadow='+shadow,()=>{
@@ -772,6 +785,18 @@ test('新版设备管理区分本机撤销和全设备重连，旧版保持原�
         assert.match(body.innerHTML,/id="syncStop"/);
         assert.match(body.innerHTML,/id="syncResetDevices"/);
     }
+    app.syncStatus='synced';
+    app.syncBusy=true;
+    app.renderSyncDialog();
+    assert.match(body.innerHTML,/data-mark="busy">同步中/);
+    app.syncBusy=false;
+    app.renderSyncDialog();
+    assert.match(body.innerHTML,/data-mark="done">上次同步成功/);
+    app.syncStatus='conflict';
+    app.syncConflict={local:{config:app.config},cloud:{config:app.config}};
+    app.renderSyncDialog();
+    assert.match(body.innerHTML,/class="sync-compare"/);
+    assert.equal((body.innerHTML.match(/data-sync-side=/g)||[]).length,4);
     app.syncState='confirm_stop';
     app.revokeCurrent=true;
     app.renderSyncDialog();
@@ -953,8 +978,51 @@ test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
     assert.match(prefs,/分类目录/);
     assert.doesNotMatch(homeSource,/返回旧版首页|设置网站图标/);
     assert.doesNotMatch(homeSource.split('className="engineOptions"')[1].split('</>')[0],/管理搜索引擎/);
-    assert.match(homeSource,/d\.style\.width=Math\.max\(r\.width,120\)/);
+    assert.match(homeSource,/d\.style\.width=Math\.min\(Math\.max\(196,r\.width\),right-left\)/);
     assert.match(homeSource,/showDroplets=\{false\}/);
+});
+
+test('偏好独立暂存引擎，写入失败可重试，失权或并发变更时保留原配置',async()=>{
+    const functions=homeSource.slice(homeSource.indexOf('function engineKey('),homeSource.indexOf('const [,redraw]',homeSource.indexOf('function engineKey(')));
+    for(const scenario of ['retry','conflict','permission','connection','pending']){
+        let session,issue,panel,writes=0,canEdit=true;
+        const app={
+            config:{searchEngine:'a',searchEngines:[{id:'a',name:'A'}],categories:[]},
+            canEditHome:()=>canEdit,renderEngines(){},
+            saveLocalNavigation(candidate){
+                assert.equal(candidate.categories,this.config.categories);
+                assert.equal(candidate.searchEngines[0].name,'B');
+                return this.localQueue=Promise.resolve(++writes>1);
+            }
+        };
+        const context={app,structuredClone,iconBusy:false,engineBusy:false,engineSession:null,
+            window:{NavigationSchema:{validate(){}}},setEngineBusy(){},setIssue(value){issue=value;},
+            setEngineSession(value){session=value;},show(value){panel=value;}};
+        const render=()=>vm.runInNewContext('(()=>{'+functions+';return {openEngines,saveEngines}})()',{
+            ...context,engineSession:session,engineDraft:session?.draft
+        });
+        render().openEngines();
+        assert.equal(panel,'管理引擎');
+        session.draft.searchEngines[0].name='B';
+        assert.equal(app.config.searchEngines[0].name,'A');
+        app.config.categories.push({id:'latest'});
+        if(scenario==='conflict')app.config.searchEngine='other';
+        if(scenario==='permission')canEdit=false;
+        if(scenario==='connection')app.syncConnEpoch=1;
+        if(scenario==='pending')app.localPending=1;
+        await render().saveEngines();
+        assert.ok(issue);
+        assert.equal(session.draft.searchEngines[0].name,'B');
+        assert.equal(app.config.searchEngines[0].name,'A');
+        assert.equal(app.editLayout,undefined);
+        if(scenario==='retry'){
+            await render().saveEngines();
+            assert.equal(app.config.searchEngines[0].name,'B');
+            assert.equal(panel,'偏好设置');
+            assert.equal(session,null);
+            assert.equal(writes,2);
+        }else assert.equal(writes,0);
+    }
 });
 
 function iconToggle(app){
@@ -1146,7 +1214,7 @@ test('等待引擎回滚期间连续打开编辑面板，共用草稿并保留�
     assert.equal(writes,3);
 });
 
-test('长引擎列表只读时聚焦顶部关闭按钮，编辑时聚焦首行',()=>{
+test('长引擎列表从偏好或编辑入口均聚焦首行',()=>{
     const effect=homeSource.slice(homeSource.indexOf('const d=modal.current\n        root.host.toggleAttribute'),homeSource.indexOf('},[panel,editing])'));
     for(const editing of [false,true]){
         let focused;
@@ -1154,7 +1222,7 @@ test('长引擎列表只读时聚焦顶部关闭按钮，编辑时聚焦首行',
         vm.runInNewContext(effect,{editing,panel:'管理引擎',modal:{current:dialog},root:{host:{toggleAttribute(){}}},
             originalFields:{},fields(){},setIssue(){},confirmRemoval(){},returns:{current:new Map()}});
         assert.equal(dialog.scrollTop,0);
-        assert.equal(focused,editing?'.rows button':'.title button');
+        assert.equal(focused,'.rows button');
     }
 });
 
@@ -1230,6 +1298,46 @@ test('编辑分类焦点优先展示完整组，组过宽时保住焦点按钮',
     target.getBoundingClientRect=()=>({left:2,right:46});
     reveal(box,target);
     assert.equal(box.scrollLeft,115);
+});
+
+test('拖拽让位按原始槽位计算，跨行及不同尺寸的分类可正反移动',async()=>{
+    const {offsets}=await import('../src/v3/drag-preview.mjs');
+    const slot=(node,left,top,width=80,height=40)=>({node,rect:{left,top,width,height,right:left+width,bottom:top+height}});
+    const tiles=[slot('a',0,0),slot('b',90,0),slot('c',0,50)];
+    assert.deepEqual(Object.fromEntries(offsets(tiles,0,2)),{a:[0,50],b:[-90,0],c:[90,-50]});
+    assert.deepEqual(Object.fromEntries(offsets(tiles,2,0)),{a:[90,0],b:[-90,50],c:[0,-50]});
+    assert.equal(offsets(tiles,1,1).size,0);
+    const tabs=[slot('a',0,0),slot('b',84,0,132)];
+    assert.deepEqual(Object.fromEntries(offsets(tabs,0,1,'x')),{a:[136,0],b:[-84,0]});
+    const groups=[slot('a',0,0,200,120),slot('b',0,136,200,200)];
+    assert.deepEqual(Object.fromEntries(offsets(groups,1,0,'y')),{a:[0,216],b:[0,-136]});
+});
+
+test('目录跨组拖动在书签边缘、间隙和留白保持落点稳定，避开标题操作按钮',async()=>{
+    const {directoryHit}=await import('../src/v3/drag-preview.mjs');
+    const rect=(left,top,right,bottom)=>({left,top,right,bottom});
+    const first={rect:rect(10,60,100,110)},second={rect:rect(106,60,196,110)};
+    const end={category:true};
+    const group={rect:rect(0,0,300,150),title:rect(8,4,292,48),heading:rect(8,4,210,48),
+        items:[first,second],destination:end};
+    const hit=(x,y,prev)=>directoryHit([group],x,y,prev);
+    let previous=end;
+    for(const y of [59.5,60.5,59,60,58,61]){
+        previous=hit(50,y,previous);
+        assert.equal(previous,first);
+    }
+    assert.equal(hit(104,80,first),first);
+    assert.equal(hit(106,80,first),second);
+    assert.equal(hit(102,80,second),second);
+    assert.equal(hit(209,80,second),second);
+    assert.equal(hit(220,80,second),end);
+    assert.equal(hit(206,80,end),end);
+    assert.equal(hit(50,20,first),end);
+    assert.equal(hit(255,20,first),null);
+    assert.equal(hit(50,155,first),null);
+    group.destination=null;
+    assert.equal(hit(50,20),null);
+    assert.equal(hit(240,80),null);
 });
 
 test('触摸仅手柄捕获指针，鼠标和键盘排序独立',async()=>{

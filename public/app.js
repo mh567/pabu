@@ -896,7 +896,7 @@
                 syncRevision: this.syncRecordRevision, cloud: null
             };
             const lines = [
-                detail, '当前  ' + this.navigationCounts(this.localSaved), '操作后  ' + this.navigationCounts(config),
+                detail, ...(this.v3 ? [] : ['当前  ' + this.navigationCounts(this.localSaved), '操作后  ' + this.navigationCounts(config)]),
                 this.localSettingsChanged() ? '未保存的设置将被替换，请先导出需要保留的草稿。' : '',
                 undo ? '只撤销最近一次修改，本机恢复点不变。' : '会将当前已保存的导航保留为本机恢复点，并清空普通撤销。',
                 point ? '将更新以下恢复点，可先下载旧版本。\n' + this.checkpointLabel(point) : '',
@@ -904,6 +904,7 @@
             ];
             if (!await this.showUiDialog({
                 title, message: lines.filter(Boolean).join('\n'), preview: config, previewLabel: '查看操作后的书签',
+                compareWith: this.v3 ? this.localSaved : null,
                 checkpoint: point, confirmText: undo ? '确认撤销' : '确认' + title, danger: true
             })) return;
             if (connection) {
@@ -940,11 +941,13 @@
                     await import('./bookmark-backup.js');
                     const { config, added, invalid, duplicates } = window.BookmarkBackup.mergeHtml(text, this.localSaved);
                     const summary = `新增 ${added}，无效 ${invalid}，重复 ${duplicates}`;
-                    if (!added) { this.showToast('没有可合并的书签。' + summary); return; }
+                    if (!added) { this.showToast('没有可合并的书签。' + summary, invalid ? 'warning' : 'info'); return; }
                     await this.previewLocalChange(config, revision, '合并书签', summary);
                     return;
                 }
-                const data = JSON.parse(text);
+                let data;
+                try { data = JSON.parse(text); }
+                catch { throw new Error('无法读取 JSON，请检查文件格式或重新导出备份'); }
                 if (data?.schemaVersion !== 1 || !data.config || typeof data.config !== 'object' || Array.isArray(data.config) || Object.keys(data).some(k => !['schemaVersion', 'config', 'direction', 'savedAt', 'modules'].includes(k))) {
                     throw new Error('配置文件版本或字段无效');
                 }
@@ -2545,11 +2548,12 @@
                 }).join('');
                 const differences = this.syncDiffSummary(conflict.local.config, conflict.cloud.config);
                 body.innerHTML = `
-                    <p class="sync-state">${this.esc(SYNC_STATUS_TEXT.conflict)}</p>
+                    <p class="sync-state" role="status">${this.esc(SYNC_STATUS_TEXT.conflict)}</p>
                     <p class="sync-note">${review ? '请核对本机与云端配置' : '本机与云端不一致'} · 最近更新 ${this.esc(conflict.updatedAt ? this.syncRelTime(conflict.updatedAt) : '—')} · 本机有一份未上传的修改</p>
                     <p class="sync-hint">两份都完整保留，选择其中一份覆盖另一份。选之前可以先导出。</p>
+                    ${this.v3 ? '<strong class="sync-direction">云端与本机的差异（以本机为基准）</strong>' : ''}
                     <ul class="sync-diff-list">${differences.map(item => `<li>${this.esc(item)}</li>`).join('')}</ul>
-                    ${sides}
+                    ${this.v3 ? '<div class="sync-compare">'+sides+'</div>' : sides}
                     ${review}${recovery}
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
@@ -2563,8 +2567,14 @@
             if (this.syncState === 'connected') {
                 const space = this.syncConnection || {};
                 const cloud = this.syncCloud || {};
+                const status = this.syncConnection ? this.syncStatus : 'local';
+                const mark = status === 'synced' && !this.syncError && !this.syncBusy ? 'done'
+                    : this.syncBusy || status === 'syncing' ? 'busy' : 'idle';
+                const label = this.v3 && mark === 'busy' ? '同步中'
+                    : this.v3 && status === 'synced' ? (this.syncError ? '需要检查同步' : '上次同步成功')
+                    : SYNC_STATUS_TEXT[status] || '已连接';
                 body.innerHTML = `
-                    <p class="sync-state">${this.esc(SYNC_STATUS_TEXT[this.syncConnection ? this.syncStatus : 'local'] || '已连接')}</p>
+                    <p class="sync-state" role="status" data-mark="${mark}">${this.esc(label)}</p>
                     <p class="sync-note">云端空间 <code>${this.esc(String(space.spaceId || '').slice(0, 8))}</code> · 最近更新 ${this.esc(cloud.updatedAt ? this.syncRelTime(cloud.updatedAt) : '—')}</p>
                     ${review}${recovery}
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
@@ -2575,6 +2585,7 @@
                         <button type="button" class="btn" id="syncNow" ${this.syncBusy ? 'disabled' : ''} aria-busy="${this.syncBusy ? 'true' : 'false'}">${this.syncBusy ? '<span class="sync-spinner" aria-hidden="true"></span>同步中…' : '立即同步'}</button>
                     </div>
                     ${this.v3 ? `<details class="sync-devices" ${dialog.querySelector('.sync-devices')?.open ? 'open' : ''}><summary>设备管理</summary>
+                        <div class="sync-device"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8m-4-4v4"/></svg>当前设备</div>
                         <button type="button" class="sync-link" id="syncRevokeCurrent" ${this.syncBusy ? 'disabled' : ''}>撤销本设备</button>
                         <p class="sync-note">仅停止这台设备的同步，保留本机导航和云端空间。</p>` : ''}
                     <p class="sync-note sync-danger-zone"><button type="button" class="sync-link" id="syncResetDevices" ${this.syncBusy ? 'disabled' : ''}>撤销全部旧设备并重新连接</button><br>其他设备会立刻停止同步，需要重新输入口令才能再连；本机导航与云端内容都不动。</p>${this.v3 ? '</details>' : ''}`;
@@ -7098,8 +7109,40 @@
                 const find = selector => $(selector, root);
                 if (this.v3) {
                     root.classList.add('v3-share');
+                    const icons = {
+                        text:'M5 5h14M5 12h14M5 19h9',
+                        file:'M4 6a2 2 0 0 1 2-2h4l3 3h5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z',
+                        receive:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'
+                    };
+                    for (const btn of $$('[data-tab]', root)) {
+                        btn.insertAdjacentHTML('afterbegin', `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[btn.dataset.tab]}"/></svg>`);
+                    }
+                    find('nav').onkeydown = event => {
+                        if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey) return;
+                        const tabs = Array.from($$('[data-tab]', root));
+                        const i = tabs.indexOf(event.target);
+                        if (i < 0) return;
+                        event.preventDefault();
+                        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 :
+                            (i + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+                        tabs[next].click();
+                        tabs[next].focus({preventScroll:true});
+                    };
+                    const fileButton = find('[data-file]');
+                    fileButton.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>');
+                    find('[data-panel="file"] p').textContent = '优先使用实时直连。需要中转时，将先征求确认，再在本机加密上传。';
+                    const receive = find('form input');
+                    receive.autocapitalize = 'off';
+                    receive.spellcheck = false;
+                    receive.setAttribute('aria-describedby','pickupHint pickupError');
+                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">可粘贴取件码、直连配对码或完整的本站分享链接。</small><small id="pickupError" role="alert" hidden></small>');
+                    receive.oninput = () => {
+                        receive.removeAttribute('aria-invalid');
+                        find('#pickupError').hidden = true;
+                    };
                     const text = find('[data-panel="text"]');
-                    text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="4"></textarea></label>
+                    text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError" placeholder="输入要分享的文本" rows="4"></textarea></label>
+                        <small id="shareTextError" role="alert" hidden>请输入要分享的文本</small>
                         <div class="protection"><label>有效期<select data-ttl>
                             <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
                             <option value="60">1 小时</option><option value="1440">1 天</option></select></label>
@@ -7115,8 +7158,12 @@
                         if (enabled) find('[data-pin]').focus();
                         else find('[data-pin]').value = '';
                     };
+                    find('textarea').oninput = () => {
+                        find('#shareTextError').hidden = true;
+                        find('textarea').removeAttribute('aria-invalid');
+                    };
+                    find('[data-pin]').oninput = () => { find('[data-pin-error]').hidden = true; };
                     if (this.shareOnly) {
-                        find('.share-desk > header').insertAdjacentHTML('afterend', '<small>文本在本机加密，文件按所选方式传输。</small>');
                         const bar = document.createElement('header');
                         bar.innerHTML = '<b>Pabu　/　收发</b>';
                         bar.append(find('[data-close]'));
@@ -7133,7 +7180,13 @@
                 for (const btn of $$('[data-tab]', root)) btn.onclick = () => this.openShareWorkspace(btn.dataset.tab);
                 find('[data-send]').onclick = async event => {
                     const value = find('textarea').value.trim();
-                    if (!value) return find('textarea').focus();
+                    if (!value) {
+                        if (this.v3) {
+                            find('#shareTextError').hidden = false;
+                            find('textarea').setAttribute('aria-invalid','true');
+                        }
+                        return find('textarea').focus();
+                    }
                     const button = event.currentTarget;
                     button.disabled = true;
                     button.setAttribute('aria-busy', 'true');
@@ -7155,6 +7208,13 @@
                 find('form').onsubmit = event => {
                     event.preventDefault();
                     const parsed = this.parsePickup(find('form input').value);
+                    if (this.v3 && !parsed) {
+                        const error = find('#pickupError');
+                        error.textContent = '请输入有效取件码或完整本站链接';
+                        error.hidden = false;
+                        find('form input').setAttribute('aria-invalid','true');
+                        return find('form input').focus();
+                    }
                     if (!parsed) return this.showToast('请输入有效取件码或完整本站链接', 'error');
                     this.openShareWorkspace('receive', parsed);
                 };
@@ -7493,7 +7553,10 @@
                 const form = this.workspace && $('form', this.workspace);
                 if (!form || form.hidden) return;
                 const input = $('input', form);
-                if (!input.value.trim()) input.value = code;
+                if (!input.value.trim()) {
+                    input.value = code;
+                    if (this.v3) input.oninput?.();
+                }
                 input.focus();
             };
             const actions = document.createElement('div');
@@ -7872,20 +7935,39 @@
             const overlay = html(`<div class="help-overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
                 <div class="help-content"><button class="help-close" type="button">关闭</button>
                     <h3 id="helpTitle">Pabu 导航使用说明</h3>
+                    ${this.v3 ? `
+                    <div class="help-topics">
+                        <details open><summary>搜索与分类</summary>
+                            <p>按 <kbd>/</kbd> 聚焦搜索框，输入名称、分类或网址筛选书签。按 <kbd>Esc</kbd> 清空筛选。</p>
+                            <p>关闭「记住选择」后，切换引擎仅下次网页搜索有效。打开书签会保留本次选择。</p>
+                        </details>
+                        <details><summary>编辑与排序</summary>
+                            <p>点击「编辑导航」，拖动书签或分类。触屏上长按拖动手柄。在目录中，拖到折叠分类上稍停即可展开。</p>
+                            <p>聚焦书签或分类后，按 <kbd>Alt</kbd> 和方向键调整顺序。按 <kbd>F2</kbd> 重命名分类。完成后点击「保存」。</p>
+                        </details>
+                        <details><summary>备份与同步</summary>
+                            <p>在「偏好设置」中打开「导入、导出与恢复」。JSON 保留导航设置，HTML 仅包含分类和链接。</p>
+                            <p>在其他设备用同一口令连接同步空间。有冲突时，先对比或导出两份配置，再选择保留哪一份。</p>
+                        </details>
+                        <details><summary>分享与取件</summary>
+                            <p>在搜索框输入 <kbd>&gt;</kbd> 分享文本，输入 <kbd>》</kbd> 选择文件。输入取件码或本站分享链接即可取件。</p>
+                            <p>直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p>
+                        </details>
+                    </div>` : `
                     <div class="help-section"><strong>搜索与分类</strong>
                         <p>按 / 聚焦搜索框，回车搜索网页。关闭「记住选择」后，切换引擎仅下次网页搜索有效。打开书签会保留本次选择。</p>
                         <p>液态玻璃下输入名称、分类或网址可筛选全部书签。按 Esc 清空筛选，恢复原分类。切换到分类目录后可折叠分组。</p></div>
                     <div class="help-section"><strong>编辑与同步</strong>
                         <p>点击「编辑」后可拖动分类名和书签，或用箭头调整分类。点书签可修改所属分类、顺序和图标。更换默认引擎后才能删除原引擎。</p>
-                        <p>${this.v3 ? '编辑分类和书签后点击「保存」。' : '分类和书签调整自动保存到本机。修改设置后点击「保存配置」。'}在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
+                        <p>分类和书签调整自动保存到本机。修改设置后点击「保存配置」。在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
                     <div class="help-section"><strong>分享与取件</strong>
                         <p>输入 &gt; 写文本，输入 》 选文件。输入取件码或本站分享链接取件。直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p></div>
-                    ${this.v3 ? '' : `<details><summary>加载 200 项示例书签</summary>
+                    <details><summary>加载 200 项示例书签</summary>
                         <p role="status">示例仅供浏览，点击查看目标地址。</p><div class="grid"></div>
                     </details>`}
                 </div>
             </div>`);
-            const sample = overlay.querySelector('details');
+            const sample = this.v3 ? null : overlay.querySelector('details');
             if (sample) sample.ontoggle = () => {
                 if (!sample.open) return;
                 sample.ontoggle = null;
@@ -7917,7 +7999,7 @@
                 } else if (event.key === 'Tab') {
                     const first = overlay.querySelector('.help-close');
                     const lastLink = sample?.open && sample.querySelector('.category:last-child a:last-child');
-                    const last = lastLink || sample?.querySelector('summary') || first;
+                    const last = lastLink || sample?.querySelector('summary') || overlay.querySelector('.help-topics details:last-child summary') || first;
                     if (document.activeElement === (event.shiftKey ? first : last)) {
                         event.preventDefault();
                         (event.shiftKey ? last : first).focus();
@@ -7986,10 +8068,20 @@
             toast.textContent = message;
             toast.dataset.state = state;
             toast.hidden = false;
+            if (this.v3 && toast.animate) {
+                this.toastMotion?.cancel();
+                if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    this.toastMotion = toast.animate([
+                        { opacity: 0, translate: '0 10px', scale: .97 },
+                        { opacity: 1, translate: '0 -2px', scale: 1.01, offset: .64 },
+                        { opacity: 1, translate: '0 0', scale: 1 }
+                    ], { duration: 240, easing: 'ease-out' });
+                }
+            }
             this.toastTimer = setTimeout(() => { toast.hidden = true; }, duration);
         }
 
-        showUiDialog({ loginSignal, title, message = '', preview = null, sitePreview = false, previewLabel = '预览站点导航', checkpoint = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
+        showUiDialog({ loginSignal, title, message = '', preview = null, compareWith = null, sitePreview = false, previewLabel = '预览站点导航', checkpoint = null, fields = [], options = [], groups = [], reveal = null, confirmText = '确定', cancelText = '取消', danger = false, notice = false, closeOnBackdrop = true, validate }) {
             const previousFocus = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
             // 分组内的选项同样计入取值与焦点流转，否则 choices.ttl 会永远读不到。
             // 顺序必须与模板渲染顺序一致（options 先、groups 后），allOptions 依赖这一点。
@@ -8007,6 +8099,17 @@
                 <div class="ui-dialog-overlay">
                     <div class="ui-dialog" role="${danger ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-label="${this.esc(title)}">
                         <h3>${this.esc(title)}</h3>
+                        ${compareWith && preview ? `<table class="backup-compare" aria-label="导航变更预览">
+                            <thead><tr><th scope="col">项目</th><th scope="col">当前已保存</th><th scope="col">操作后</th></tr></thead>
+                            <tbody>${[
+                                ['分类', config => config.categories.length],
+                                ['书签', config => config.categories.reduce((sum, group) => sum + group.bookmarks.length, 0)],
+                                ['引擎', config => config.searchEngines.length]
+                            ].map(([label, count]) => {
+                                const before = count(compareWith), after = count(preview);
+                                return `<tr><th scope="row">${label}</th><td>${before}</td><td>${before === after ? after : '<strong>'+after+'</strong>'}</td></tr>`;
+                            }).join('')}</tbody>
+                        </table>` : ''}
                         ${message ? `<p class="ui-dialog-message">${this.esc(message)}</p>` : ''}
                         <form class="ui-dialog-form">
                             ${fields.map((field, index) => `<label class="ui-dialog-field">

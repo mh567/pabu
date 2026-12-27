@@ -249,8 +249,10 @@ for(const wall of ['white','ivory'])test('浅色按钮 '+wall,async t=>{
     assert.ok(await footer.first().evaluate(b=>b.matches(':hover')));
     await check(footer.first(),'hover');
     await page.mouse.move(2,2);
-    await footer.last().focus();
+    assert.deepEqual(await footer.allTextContents(),['使用说明']);
+    await footer.focus();
     await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
     assert.ok(await footer.first().evaluate(b=>b.matches(':focus-visible')));
     await check(footer.first(),'focus');
     await page.evaluate(()=>scrollTo(0,0));

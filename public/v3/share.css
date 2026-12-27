@@ -10,7 +10,7 @@
 .share-shell .share-desk :is(nav,header) button {
     border:1px solid #deedff44; background:#ffffff12; border-radius:var(--pabu-radius-pill); padding:10px 16px; min-height:var(--pabu-target); color:inherit;
 }
-.share-shell .share-desk nav button[aria-pressed=true] { background:#dceeff35; }
+.share-shell .share-desk nav button[aria-pressed=true] { background:var(--pabu-pop-picked); }
 .share-shell .share-desk > [data-panel] > textarea,
 .share-shell .share-desk > [data-panel] > form > input {
     padding:var(--pabu-space-3); color:white; background:#07172bbd; border:1px solid #d8eaff44; border-radius:var(--pabu-radius-control); font:inherit;
@@ -20,7 +20,7 @@
 }
 
 .share-shell.v3-share {
-    background:#03102750; backdrop-filter:blur(4px); color-scheme:dark;
+    background:#00000021; color-scheme:light;
     --panel32:var(--pabu-glass-panel);
 }
 .share-shell.v3-share.standalone {
@@ -40,12 +40,12 @@
 .v3-share .share-desk > header strong { font-size:var(--pabu-text-title); }
 .v3-share .share-desk > nav { margin:14px 0 18px; padding:var(--pabu-space-1); gap:0; background:#0a193551; border:1px solid #e3f1ff24; }
 .v3-share .share-desk > nav button { background:none; border:0; min-height:38px; padding:var(--pabu-space-2); }
-.v3-share .share-desk > nav [aria-pressed=true] { background:#dceeff35; }
+.v3-share .share-desk > nav [aria-pressed=true] { background:var(--pabu-pop-picked); }
 .v3-share [data-panel=text], .v3-share label { display:grid; gap:var(--pabu-space-3); min-width:0; }
 .v3-share label { gap:6px; font-weight:500; }
 .v3-share .protection {
     display:grid; gap:var(--pabu-space-2); border:1px solid var(--pabu-glass-rim);
-    padding:var(--pabu-space-3); border-radius:var(--pabu-radius-control); background:#06193338;
+    padding:var(--pabu-space-3); border-radius:var(--pabu-radius-control); background:var(--pabu-pop-hover);
 }
 .v3-share .protection label {
     display:flex; align-items:center; justify-content:space-between; min-height:var(--pabu-target);
@@ -56,7 +56,7 @@
 .v3-share .share-desk .protection label select { width:min(65%,12em); min-height:var(--pabu-target); cursor:pointer; }
 .v3-share .share-desk label :is(textarea,select,input) {
     width:100%; min-width:0; min-height:var(--pabu-field); margin:0; padding:10px 12px;
-    border-radius:var(--pabu-radius-control); border:1px solid var(--pabu-glass-rim); background:#0a193551; color:var(--pabu-glass-ink); font:inherit;
+    border-radius:var(--pabu-radius-control); border:1px solid var(--pabu-glass-rim); background:var(--pabu-pop-hover); color:var(--pabu-glass-ink); font:inherit;
 }
 .v3-share .share-desk label textarea { min-height:110px; }
 .v3-share .share-desk label [data-protect] {
@@ -64,8 +64,8 @@
     padding:3px; background:var(--pabu-glass-rim); border:none; cursor:pointer;
 }
 .v3-share [data-protect]::before { content:''; display:block; height:14px; width:14px; background:white; border-radius:50%; }
-.v3-share .share-desk label [data-protect]:checked { background:#367df5; }
-.v3-share [data-protect]:checked::before { margin-left:auto; }
+.v3-share .share-desk label [data-protect]:checked { background:var(--pabu-pop-ink); }
+.v3-share [data-protect]:checked::before { transform:translateX(14px); }
 .v3-share small { color:var(--pabu-glass-sub); font-size:var(--pabu-text-small); }
 .v3-share [role=alert] { color:#ffc6cc; }
 @media(max-width:560px) {
@@ -96,14 +96,14 @@
     .v3-share select option:focus-visible { outline:2px solid #addaff; outline-offset:-2px; }
 }
 
-.v3-share .share-desk nav [aria-pressed=true] { box-shadow:inset 0 -3px #b7dcff; font-weight:650; }
+.v3-share .share-desk nav [aria-pressed=true] { font-weight:650; }
 .v3-share .share-desk label textarea { margin-bottom:0; }
 .v3-share .share-desk :is(button,input,select,textarea) { box-sizing:border-box; }
 .v3-share .share-desk :is(button,.paste-code) { min-height:var(--pabu-target); min-width:var(--pabu-target); }
-.v3-share .share-desk :is(input,select,textarea):focus-visible { outline:2px solid #b8e3ff; outline-offset:2px; }
-.v3-share .share-desk .paste-result { color:var(--pabu-glass-ink); background:#132542; border-radius:var(--pabu-radius-panel); }
+.v3-share .share-desk :is(input,select,textarea):focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.v3-share .share-desk .paste-result { color:var(--pabu-glass-ink); background:var(--pabu-pop-solid); border-radius:var(--pabu-radius-panel); }
 .v3-share .paste-result :is(.paste-label,.paste-expiry,.paste-url,.paste-file-info,.paste-secret-note,.paste-pin-info) { color:var(--pabu-glass-sub); overflow-wrap:anywhere; }
-.v3-share .paste-result .paste-code { color:#cae7ff; user-select:text; }
+.v3-share .paste-result .paste-code { color:var(--pabu-pop-ink); user-select:text; }
 .v3-share .share-desk :is(button[disabled],[aria-busy=true]) { opacity:.65; cursor:wait; }
 .v3-share .share-desk button:enabled:active { filter:brightness(.85); }
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) {
@@ -119,9 +119,9 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary { color:#10284a; ba
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-danger { color:#812138; background:#ffe1e6; }
 body:has(.v3-share) :is(.rtc-hint,.rtc-stats,.rtc-file,.ui-dialog-hint) { color:var(--pabu-glass-sub); }
 body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error) { color:#ffced4; }
-body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px solid #b8e3ff; outline-offset:2px; }
-@media (max-width:360px) { .v3-share .share-desk form { flex-wrap:wrap; } .v3-share .share-desk form input { min-width:8em; } }
-@media (prefers-reduced-transparency:reduce) { body:has(.v3-share) :is(.rtc-dialog,.ui-dialog,.share-desk) { background:#132542; backdrop-filter:none; } }
+body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+
+@media (prefers-reduced-transparency:reduce) { body:has(.v3-share) :is(.rtc-dialog,.ui-dialog,.share-desk) { background:var(--pabu-pop-solid); backdrop-filter:none; } }
 @media (forced-colors:active) { .v3-share .share-desk label [data-protect]{appearance:auto} .v3-share [data-protect]::before{display:none} }
 
 .v3-share .share-desk .paste-revoke { color:#812138; background:#ffe1e6; border-color:#ffc3cb; }
@@ -140,4 +140,192 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     .v3-share .protection { padding-block:var(--pabu-space-1); }
     .v3-share .protection label:last-child { padding-top:0; }
     .v3-share .share-desk label textarea { height:72px; min-height:var(--pabu-target); }
+}
+
+/* Standalone and embedded share the same panel and top-layer picker. */
+:root .share-shell.v3-share:not(.standalone){background:#00000021;backdrop-filter:none}
+:root .share-shell.v3-share.standalone{background:linear-gradient(#0002,#0005),url(/v3/sky.webp) center/cover fixed;backdrop-filter:none}
+:root .share-shell.v3-share .share-desk,
+:root[data-edition=v3]:not(.admin-page) :is(.ui-dialog-overlay .ui-dialog,.help-overlay .help-content,.fav-dialog-overlay .fav-dialog),
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) {
+    color-scheme:light;
+    --text:var(--pabu-pop-ink); --text-secondary:var(--pabu-pop-sub); --text-muted:var(--text-secondary);
+    --accent:var(--text); --border:var(--pabu-pop-line); --focus:var(--text);
+    /* 壁纸规则从玻璃变量读取正文和边框，避免反向引用。 */
+    --pabu-glass-ink:var(--pabu-pop-ink); --pabu-glass-sub:var(--pabu-pop-sub); --pabu-glass-rim:var(--pabu-pop-line);
+    color:var(--text); background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
+    border-radius:var(--pabu-dialog-radius); border:1px solid var(--border);
+    backdrop-filter:var(--pabu-dialog-blur); box-shadow:var(--pabu-dialog-shadow);
+}
+:root[data-tinted]:not([data-wall-light]) :is(.v3-share .share-desk,.ui-dialog-overlay .ui-dialog,.help-overlay .help-content,.rtc-dialog){
+    color-scheme:dark;
+}
+:root body .share-shell.v3-share .share-desk :is(.paste-result,button) {
+    color:var(--text); background:var(--pabu-pop-hover); border-color:var(--border); box-shadow:none;
+}
+:root body .share-shell.v3-share .share-desk [data-protect]:checked {
+    background:var(--text);color:var(--pabu-pop-solid);
+}
+:root body .share-shell.v3-share .share-desk :is(input,textarea)::placeholder { color:var(--text-secondary); }
+:root body .share-shell.v3-share .share-desk :is(.paste-code,.paste-url,.paste-label,.paste-expiry,.paste-file-info,.paste-pin-info,.paste-secret-note) {color:var(--text)}
+:root .share-shell.v3-share .share-desk :focus-visible { outline:2px solid var(--text);outline-offset:2px }
+:root .share-shell.v3-share .share-desk select::picker(select){
+    background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--text);
+    padding:6px;border-radius:var(--pabu-pop-radius);border-color:var(--pabu-pop-rim);
+    backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow);
+}
+:root .share-shell.v3-share select option {border-radius:var(--pabu-row-radius);color:var(--text)}
+:root .share-shell.v3-share select option:hover{background:var(--pabu-pop-hover)}
+:root .share-shell.v3-share select option:checked{background:var(--pabu-pop-picked);font-weight:600}
+:root .share-shell.v3-share select option:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+@media(forced-colors:active){:root .share-shell.v3-share select option:checked{background:Highlight;color:HighlightText}}
+
+:root body:has(.v3-share) :is(.rtc-overlay,.ui-dialog-overlay) {
+    background:#00000021;backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file,.ui-dialog-option,.btn,.ui-dialog-reveal input) {
+    background:var(--pabu-pop-hover);color:var(--text);border-color:var(--border);
+}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file strong,.ui-dialog-choice,.ui-dialog-group-label) {color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file span,.ui-dialog-hint,.ui-dialog-message) {color:var(--text-secondary)}
+:root body:has(.v3-share) .ui-dialog .ui-dialog-option:has(input:checked) {background:var(--pabu-pop-picked);border-color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary {background:var(--text);color:var(--pabu-pop-solid)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible {outline-color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error,.v3-share [role=alert]) {color:light-dark(#81152a,#ffd2d9)}
+
+/* 直开失效取件时，独立错误卡也使用同一对实色前景和背景。 */
+:root body .share-shell.v3-share .share-desk [data-output] .container .error {
+    background:var(--pabu-pop-solid);
+    color:var(--pabu-pop-ink);
+    border-radius:22px;
+    padding:20px;
+}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error p {color:inherit}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
+    background:var(--pabu-pop-ink);
+    color:var(--pabu-pop-solid);
+    border:1px solid currentColor;
+}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn:focus-visible {
+    outline:2px solid var(--pabu-pop-ink);
+    outline-offset:2px;
+}
+@media (forced-colors: active) {
+    :root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
+        forced-color-adjust:none;
+        background:ButtonFace;
+        color:ButtonText;
+        outline-color:Highlight;
+    }
+}
+
+/* 高度由内容决定，切换方式时标题和分段控件保持在同一位置。 */
+:root .share-shell.v3-share:not(.standalone){
+    --desk-top:max(12px,env(safe-area-inset-top),calc((100dvh - 570px)/2));
+    align-items:start;padding-top:var(--desk-top);grid-template-columns:minmax(0,1fr);
+}
+:root .v3-share:not(.standalone) .share-desk{
+    margin:0 auto;max-height:calc(100dvh - var(--desk-top) - max(12px,env(safe-area-inset-bottom)));
+    overscroll-behavior:contain;
+}
+:root .v3-share.standalone>header{
+    color-scheme:light;color:var(--pabu-pop-ink);padding:0 var(--pabu-space-3);
+    border-radius:var(--pabu-pop-radius);background:var(--pabu-dialog-base);box-sizing:border-box
+}
+:root .v3-share.standalone>header button{min-height:var(--pabu-target);padding-inline:10px}
+:root .v3-share .share-desk>header strong{font-size:20px;letter-spacing:.02em}
+:root .v3-share .share-desk>header [data-close]{padding:0 14px;border:none;font-weight:500}
+:root body .share-shell.v3-share .share-desk>nav{
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));isolation:isolate;
+    position:relative;gap:0;border:none;padding:4px;background:var(--pabu-pop-hover)
+}
+.v3-share .share-desk>nav::before{
+    content:"";position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);
+    background:var(--text);border-radius:var(--pabu-radius-pill);z-index:-1
+}
+.v3-share nav:has([data-tab=file][aria-pressed=true])::before{translate:100%}
+.v3-share nav:has([data-tab=receive][aria-pressed=true])::before{translate:200%}
+:root body .share-shell.v3-share .share-desk nav button[data-tab]{
+    display:flex;justify-content:center;align-items:center;gap:6px;min-height:var(--pabu-target);
+    background:transparent;padding:0 4px;border:none;font-weight:600
+}
+:root body .share-shell.v3-share .share-desk nav button[aria-pressed=true]{color:var(--pabu-pop-solid)}
+.v3-share :is([data-tab],[data-file]) svg{
+    width:18px;height:18px;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round
+}
+:root body .share-shell.v3-share .share-desk :is(textarea,select,form input,[data-pin]){
+    border:1px solid var(--border);background:var(--pabu-pop-picked);border-radius:var(--pabu-row-radius);
+    color:var(--text);min-width:0;font-size:var(--pabu-text-input)
+}
+:root .v3-share .share-desk textarea{padding:14px;line-height:1.5;max-height:40dvh}
+:root body .share-shell.v3-share .share-desk .protection{
+    border:none;background:var(--pabu-pop-hover);padding:2px 14px;gap:0;border-radius:var(--pabu-row-radius)
+}
+.v3-share .protection label{padding:6px 2px;font-size:var(--pabu-text-label)}
+.v3-share .protection label:last-child{border-color:var(--border)}
+:root body .share-shell.v3-share .share-desk .protection select{width:8em;font-size:var(--pabu-text-label)}
+:root .v3-share .share-desk label [data-protect]{
+    width:40px;min-width:40px;height:26px;min-height:26px;background:var(--pabu-pop-line)
+}
+.v3-share [data-protect]::before{width:20px;height:20px;box-shadow:0 1px 3px #0003}
+.v3-share [data-protect]:checked::before{background:var(--pabu-pop-solid)}
+.v3-share [data-pin]{letter-spacing:.4em;font-variant-numeric:tabular-nums}
+:root body .share-shell.v3-share .share-desk :is([data-send],[data-file],[data-next],form button,.paste-link){
+    display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;
+    padding:10px 18px;border:0;border-radius:var(--pabu-radius-pill);font-size:var(--pabu-text-label);
+    background:var(--text);color:var(--pabu-pop-solid);font-weight:600
+}
+.v3-share [data-panel=file]{
+    display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 18px;
+    border-radius:var(--pabu-pop-radius);border:1px dashed var(--border);background:var(--pabu-pop-hover)
+}
+.v3-share .share-desk [data-panel=file] p{margin:0;max-width:25em;text-align:center;color:var(--text-secondary);line-height:1.7}
+.v3-share .share-desk [data-file]{width:auto;min-width:154px}
+.v3-share .share-desk [data-file] svg{width:20px;height:20px}
+.v3-share .share-desk [data-panel=receive]>form{
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 8px;padding-block:4px
+}
+.v3-share [data-panel=receive]>form input{width:100%;min-height:46px}
+.v3-share [data-panel=receive]>form small{grid-column:1/-1}
+.v3-share .share-desk [data-output]:empty{display:none}
+.v3-share .share-desk [data-next]{width:100%}
+.v3-share .share-desk small{line-height:1.6}
+:root body .share-shell.v3-share .share-desk [role=alert]{color:light-dark(#93203b,#ffcad7)}
+:root body .share-shell.v3-share .share-desk [aria-invalid=true]{outline:2px solid light-dark(#93203b,#ffcad7)}
+:root body .share-shell.v3-share .share-desk .paste-result{
+    border:1px solid var(--border);border-radius:var(--pabu-pop-radius);background:var(--pabu-pop-solid);padding:16px
+}
+.v3-share .paste-code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.v3-share .paste-result .paste-link{margin-inline:auto}
+.v3-share .paste-result .paste-actions button{border-radius:var(--pabu-radius-pill)}
+:root body .share-shell.v3-share .share-desk .paste-revoke{color:light-dark(#90203c,#ffcad7)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn{border-radius:var(--pabu-radius-pill)}
+:root body:has(.v3-share) .rtc-progress span{background:var(--pabu-pop-ink)}
+@media(max-width:420px){
+    .v3-share .share-desk [data-panel=receive]>form{grid-template-columns:minmax(0,1fr)}
+    .v3-share [data-panel=receive]>form button{grid-row:3}
+    .v3-share .share-desk [data-panel=file]{padding:24px 12px}
+}
+@media(max-height:640px){
+    .v3-share .share-desk [data-panel=text]{gap:6px}
+    .v3-share .share-desk .protection label{padding-block:4px}
+}
+@media(prefers-reduced-motion:no-preference){
+    .v3-share .share-desk>nav::before{transition:translate .29s cubic-bezier(.21,.82,.3,1.1)}
+    .v3-share .share-desk [data-panel]:not([hidden]),.v3-share [data-pin-row]:not([hidden]),.v3-share .paste-result{
+        animation:share-panel-in .21s cubic-bezier(.22,.84,.3,1)
+    }
+    .v3-share [data-protect]::before{transition:transform .22s cubic-bezier(.24,.9,.36,1.25)}
+    .v3-share .share-desk :is(button,[data-protect]){transition:background-color .18s,color .16s,scale .16s}
+    .v3-share .share-desk button:enabled:active{scale:.97}
+}
+@keyframes share-panel-in{from{opacity:0;translate:0 5px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-transparency:reduce){
+    :root body .share-shell.v3-share .share-desk,:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog){
+        background:var(--pabu-pop-solid);backdrop-filter:none
+    }
+}
+@media(forced-colors:active){
+    .v3-share .share-desk nav::before{display:none}
+    .v3-share .share-desk nav button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-4px}
 }

@@ -39,7 +39,17 @@ async function open(t,width,path,classicScrollbars=false) {
 }
 
 const focused=locator=>locator.evaluate(el=>el.getRootNode().activeElement===el);
-const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(scrollY)))));
+async function settle(page) {
+    // 布局提交后，网格和后台面板的入场位移仍可持续多帧。
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await page.waitForFunction(()=>{
+        const grid=document.querySelector('#v3Home')?.shadowRoot?.querySelector('main>section');
+        const panels=document.querySelectorAll('.admin-panel:not([hidden])');
+        return [grid,...panels].every(el=>!el || el.getAnimations().every(a=>
+            a.effect.getTiming().iterations===Infinity || a.playState==='finished'));
+    });
+    return page.evaluate(()=>scrollY);
+}
 
 // 短页无滑块。对照同一视口的覆盖模式，直接比较书签右侧到轨道末端的实际像素。
 async function checkWallpaperEdge(page,home) {
@@ -224,7 +234,7 @@ test('引擎取消删除还原按钮，确认后编辑下一项从首字段开�
     const home=page.locator('#v3Home'),dialog=home.locator('dialog');
     await home.locator('[aria-label="偏好设置"]').click();
     await dialog.getByText('搜索引擎',{exact:true}).click();
-    await dialog.getByText('编辑搜索引擎').click();
+    assert.equal(await home.locator('.editActions').count(),0);
     await page.setViewportSize({width:390,height:320});
     await dialog.locator('[data-return-key="engine:testA"]').click();
     const remove=dialog.locator('[data-return-key="delete-engine"]');
@@ -242,9 +252,12 @@ test('引擎取消删除还原按钮，确认后编辑下一项从首字段开�
     assert.ok(await focused(dialog.locator('input[name=name]')));
     assert.equal(await top(),0);
     await page.keyboard.press('Escape');
-    await dialog.getByText('返回编辑').click();
-    await home.locator('.editActions').getByText('取消').click();
-    await page.locator('.ui-dialog button[type=submit]').click();
+    await dialog.getByText('取消',{exact:true}).click();
+    await dialog.getByText('放弃修改').click();
+    await dialog.getByText('搜索引擎',{exact:true}).click();
+    await dialog.locator('[data-return-key="engine:testA"]').waitFor();
+    assert.equal(await home.locator('.editActions').count(),0);
+    await page.keyboard.press('Escape');
     await home.locator('[aria-label="编辑导航"]').waitFor();
 });
 

@@ -744,6 +744,7 @@
 
 /* home */
 @media (prefers-reduced-motion: reduce) {
+    .modal .toggle-slider, .modal .toggle-slider::before { transition: none; }
     .modal .btn,
     .fav-dialog .btn,
     .ui-dialog .btn { transition-duration: .01ms; }

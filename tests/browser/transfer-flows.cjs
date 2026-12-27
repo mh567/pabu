@@ -289,11 +289,46 @@ function suite(app, b, name) {
         oldChunk: () => legacy('chunk'),
         oldFinish: () => legacy('finish')
     };
+    // 业务超时会先释放连接。只保留状态变化，不记录信令正文、地址或核码。
+    function watchPairing() {
+        const start = performance.now();
+        const changes = [];
+        let previous;
+        function sample() {
+            const transfer = window.RtcTransfer;
+            const pc = transfer?.pc;
+            const state = [
+                pc?.signalingState, pc?.iceGatheringState, pc?.iceConnectionState,
+                pc?.connectionState, transfer?.dc?.readyState, transfer?.pendingCandidates?.length,
+                !!document.querySelector('.rtc-verify strong'), !!document.querySelector('[data-action=send]')
+            ];
+            const key = JSON.stringify(state);
+            if (key === previous || changes.length >= 64) return;
+            previous = key;
+            changes.push({ ms: Math.round(performance.now() - start), state });
+        }
+        sample();
+        const timer = setInterval(sample, 100);
+        return () => {
+            clearInterval(timer);
+            sample();
+            return changes;
+        };
+    }
     async function paired(s, r, code, stand = false) {
-        await pickup(r, code, stand);
-        await r.locator('.rtc-file').waitFor();
-        await s.waitForSelector('[data-action=send]', { timeout: 30000 });
-        await r.waitForSelector('.rtc-verify strong', { timeout: 20000 });
+        const observers = await Promise.all([s, r].map(p => p.evaluateHandle(watchPairing)));
+        try {
+            await pickup(r, code, stand);
+            await r.locator('.rtc-file').waitFor();
+            await s.waitForSelector('[data-action=send]', { timeout: 30000 });
+            await r.waitForSelector('.rtc-verify strong', { timeout: 20000 });
+        } finally {
+            await Promise.all(observers.map(async (observer, index) => {
+                const changes = await observer.evaluate(stop => stop()).catch(() => null);
+                log('pairing states', { name, side: index ? 'receiver' : 'sender', changes });
+                await observer.dispose().catch(() => {});
+            }));
+        }
         const sas = await s.innerText('.rtc-verify strong');
         assert.ok(
             /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/.test(sas) &&

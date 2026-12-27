@@ -43,7 +43,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.locator('.picker .engineList').waitFor();
     const picker=await home.locator('.picker').boundingBox();
     const engine=await home.locator('.engine').boundingBox();
-    assert.ok(Math.abs(picker.width-Math.max(engine.width,120))<1&&Math.abs(picker.x-engine.x)<1);
+    assert.ok(Math.abs(picker.width-Math.max(engine.width,196))<1&&Math.abs(picker.x-engine.x)<1);
     assert.equal(await home.locator('.picker').getByText('管理搜索引擎').count(),0);
     await page.keyboard.press('End');
     assert.ok(await home.locator('.engineList button:last-child').evaluate(el=>el.getRootNode().activeElement===el));
@@ -54,11 +54,17 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     const dialog=home.locator('dialog');
     assert.equal(await dialog.getByText(/多端同步|使用说明/).count(),0);
     await dialog.getByRole('button',{name:/^搜索引擎/}).press('Enter');
-    await dialog.locator('.engineSummary').waitFor();
-    assert.ok(await dialog.locator('.title button').evaluate(el=>{
+    await dialog.locator('.engineListEditor').waitFor();
+    assert.ok(await dialog.locator('.engineRow button').first().evaluate(el=>{
         const box=el.getBoundingClientRect(), bounds=el.closest('dialog').getBoundingClientRect();
         return el.getRootNode().activeElement===el && box.top>=bounds.top && box.bottom<=bounds.bottom;
     }));
+    const engineLabels=dialog.locator('.engineRow .label');
+    const engineOrder=await engineLabels.allTextContents();
+    await dialog.locator('.engineRow button').first().press('Alt+ArrowDown');
+    assert.equal(await engineLabels.nth(1).textContent(),engineOrder[0]);
+    await dialog.locator('.engineRow').nth(1).locator('button').first().press('Alt+ArrowUp');
+    assert.deepEqual(await engineLabels.allTextContents(),engineOrder);
     assert.equal(await home.locator('.editing').count(),0);
     await page.keyboard.press('Escape');
     const icons=dialog.getByRole('switch',{name:'显示网站图标'});
@@ -125,6 +131,12 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     assert.equal(await dialog.locator('select').count(),0);
     assert.equal(await dialog.locator('input[type=file]').count(),1);
     await dialog.getByText('晨山',{exact:true}).waitFor();
+    const views=dialog.locator('[aria-label="导航视图"] button');
+    await views.nth(1).click();
+    await dialog.locator('.sampleList').waitFor();
+    await home.locator('main .directory').first().waitFor();
+    await views.first().click();
+    assert.equal(await dialog.locator('.sampleList').count(),0);
     await dialog.getByRole('switch').uncheck();
     assert.equal(await home.locator('.homeIntro .clock').count(),0);
     await dialog.getByRole('switch').check();
@@ -140,10 +152,25 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     const share=home.getByRole('button',{name:'分享与取件'});
     await share.click();
     const desk=page.locator('.v3-share .share-desk');
+    const navTop=(await desk.locator('nav').boundingBox()).y;
     for(const tab of ['file','receive','text']){
         await desk.locator('[data-tab='+tab+']').click();
         await desk.locator('[data-panel='+tab+']').waitFor();
+        assert.ok(Math.abs((await desk.locator('nav').boundingBox()).y-navTop)<2);
+        assert.ok(await desk.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     }
+    await desk.locator('[data-send]').click();
+    await desk.locator('#shareTextError').waitFor();
+    await desk.locator('textarea').fill('测试');
+    assert.ok(await desk.locator('#shareTextError').isHidden());
+    await desk.locator('textarea').fill('');
+    await desk.locator('[data-tab=text]').press('End');
+    const pickupField=desk.locator('[data-panel=receive] form input');
+    await pickupField.fill('格式错误');
+    await pickupField.press('Enter');
+    await desk.locator('#pickupError').waitFor();
+    await pickupField.fill('');
+    assert.ok(await desk.locator('#pickupError').isHidden());
     await desk.locator('[data-close]').click();
     assert.ok(await focused(share));
     const input = home.locator('.find input');
@@ -151,9 +178,39 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.locator('.find input + span[aria-hidden]').waitFor();
     await input.click();
     assert.equal(await home.locator('.find [data-glass-drop]').count(),0);
-    assert.equal(await home.locator('.query').evaluate(el=>getComputedStyle(el).animationName),'query-rebound');
+    assert.equal(await home.locator('.query').evaluate(el=>getComputedStyle(el).animationName),'none');
+    const railBefore=(await home.locator('.rail').boundingBox()).y;
     await input.fill('没有匹配项XYZ');
     await home.locator('.empty').waitFor();
+    await home.locator('[data-search-results] [role=option]').first().waitFor();
+    const results=home.locator('[data-search-results]');
+    assert.equal(await results.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),'rgb(245, 245, 244)');
+    // 选项可见时面板仍在缩放，等最终几何稳定后再比较内缩和圆角。
+    await page.waitForFunction(()=>{
+        const panel=document.querySelector('#v3Home')?.shadowRoot?.querySelector('[data-search-results]');
+        return panel && panel.getAnimations({subtree:true}).every(a=>
+            a.effect.getTiming().iterations===Infinity || a.playState==='finished');
+    });
+    const result=await results.boundingBox();
+    const geometry=await results.evaluate(el=>{
+        const query=el.closest('.query'),ring=getComputedStyle(query);
+        const panel=getComputedStyle(el,'::before'),row=el.querySelector('[role=option]');
+        const bounds=el.getBoundingClientRect();
+        return {
+            gap:bounds.top+parseFloat(panel.top)-query.getBoundingClientRect().bottom
+                -parseFloat(ring.outlineWidth)-parseFloat(ring.outlineOffset),
+            inset:row.getBoundingClientRect().left-bounds.left,
+            radiusDelta:parseFloat(panel.borderTopLeftRadius)-parseFloat(getComputedStyle(row).borderTopLeftRadius)
+        };
+    });
+    assert.ok(Math.abs(geometry.gap-8)<1);
+    assert.ok(Math.abs(geometry.inset-geometry.radiusDelta)<1);
+    const field=await home.locator('.find').boundingBox();
+    const engineBox=await home.locator('.query .engine').boundingBox();
+    assert.ok(result.x>=engineBox.x+engineBox.width-1);
+    assert.ok(Math.abs(result.x-field.x)<1 && Math.abs(result.width-field.width)<1);
+    assert.ok(Math.abs((await home.locator('.rail').boundingBox()).y-railBefore)<1);
+    assert.equal(await home.locator('.find [data-glass-host]').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
     await input.fill('');
     await page.keyboard.press('Escape');
     await first.waitFor();
@@ -179,7 +236,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await scroll(1600);
     const rail = home.locator('.rail.pinned');
     await rail.waitFor();
-    assert.equal(await rail.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),'rgb(18, 33, 58)');
+    assert.equal(await rail.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),'rgb(25, 25, 28)');
     assert.match(await rail.evaluate(el=>getComputedStyle(el,'::after').backgroundImage),/linear-gradient/);
     assert.equal(await progress(),1);
     await scroll(midpoint);
@@ -274,6 +331,13 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.getByText('＋ 添加书签').click();
     const title = home.locator('input[name=name]');
     await title.fill('临时草稿');
+    const categoryCount=await page.evaluate(()=>app.localSettingsDraft.categories.length);
+    await home.locator('.categoryChoice').click();
+    const searchCategory=home.getByLabel('搜索或新建分类');
+    await searchCategory.fill('临时未应用分类');
+    await searchCategory.press('Enter');
+    assert.equal(await home.locator('input[name=newCategory]').inputValue(),'临时未应用分类');
+    await title.focus();
     await page.keyboard.press('Escape');
     assert.ok(await focused(home.getByText('继续编辑')));
     await home.getByText('继续编辑').click();
@@ -284,13 +348,19 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     assert.ok(await focused(home.getByText('继续编辑')));
     assert.equal(await title.inputValue(),'临时草稿');
     await home.getByText('放弃输入').click();
+    assert.equal(await page.evaluate(()=>app.localSettingsDraft.categories.length),categoryCount);
     await home.locator('.editActions').getByText('保存',{exact:true}).click();
     await preferences.waitFor();
     await page.reload();
     await home.getByRole('radio',{name:'回归分类'}).waitFor();
     await home.getByText('使用说明',{exact:true}).click();
     await page.locator('.help-close').waitFor();
-    assert.equal(await page.locator('.help-content details').count(),0);
+    assert.equal(await page.locator('.help-content .grid').count(),0);
+    assert.equal(await page.locator('.help-topics summary').count(),4);
+    await page.getByText('编辑与排序',{exact:true}).click();
+    assert.ok(await page.locator('.help-topics kbd').getByText('F2').isVisible());
+    await page.locator('.help-topics summary').last().press('Tab');
+    assert.ok(await focused(page.locator('.help-close')));
     await page.keyboard.press('Escape');
     await page.locator('.help-close').waitFor({state:'hidden'});
     await preferences.waitFor();
@@ -404,23 +474,44 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
             const {x,y,width,height}=await el.boundingBox();
             return {x:x+width/2,y:y+height/2};
         };
+        await page.waitForTimeout(300);
         const a=await center(touch?from.locator('.dragHandle'):from),b=await center(to);
+        const start=await from.boundingBox();
+        const before=await page.evaluate(()=>JSON.stringify(app.localSettingsDraft));
+        const during=async()=>{
+            await home.locator('.dragPreview').waitFor();
+            const [x,y]=await home.locator('.dragPreview').evaluate(async el=>{
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                return el.style.translate.split(' ').map(parseFloat);
+            });
+            assert.ok(Math.abs(x-start.x-(b.x-a.x))<3);
+            assert.ok(Math.abs(y-start.y-(b.y-a.y))<3);
+            assert.equal(await page.evaluate(()=>JSON.stringify(app.localSettingsDraft)),before);
+            assert.equal(await home.locator('.moving').count(),1);
+            assert.equal(await from.evaluate(el=>getComputedStyle(el).cursor),'pointer');
+            if(await to.getAttribute('aria-expanded')==='false'){
+                await to.locator('..').locator('.foldControl[aria-expanded=true]').waitFor();
+                assert.equal(await page.evaluate(()=>JSON.stringify(app.localSettingsDraft)),before);
+            }
+        };
         if(touch){
             const cdp=await context.newCDPSession(page);
             try{
                 await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
                 await page.waitForTimeout(260);
                 await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[b]});
+                await during();
                 await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
             }finally{await cdp.detach();}
         }else{
             await page.mouse.move(a.x,a.y);
             await page.mouse.down();
             await page.mouse.move(b.x,b.y,{steps:8});
+            await during();
             await page.mouse.up();
         }
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-        assert.equal(await home.locator('dialog[open]').count(),0);
+        assert.equal(await home.locator('dialog[open],.moving,.dragPreview,.dropTarget,.receiving,.dragDestination').count(),0);
     };
     await edit.click();
     const sites=home.locator('.site'),tabs=home.locator('.editTab [role=radio]');
@@ -429,6 +520,15 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
     const expected=['标题00','标题10','标题01','标题11'];
     assert.deepEqual(await labels(),expected);
     assert.deepEqual(await page.evaluate(()=>app.localSettingsDraft.categories.map(c=>c.bookmarks.map(b=>b.id))),[['b00','b01'],['b10','b11'],[]]);
+    // 全部视图中，拖到分类与拖到书签的语义不同。移回后保留已排好的全部顺序。
+    const membership=()=>page.evaluate(()=>app.localSettingsDraft.categories.map(c=>c.bookmarks.map(b=>b.id)));
+    await drag(sites.nth(2),tabs.nth(1));
+    assert.deepEqual(await membership(),[['b00'],['b10','b11','b01'],[]]);
+    assert.deepEqual(await labels(),expected);
+    await tabs.nth(1).click();
+    await drag(sites.last(),tabs.first());
+    assert.deepEqual(await membership(),[['b00','b01'],['b10','b11'],[]]);
+    await home.locator('.editTabs>button').click();
     await drag(tabs.first(),tabs.nth(1));
     assert.deepEqual(await tabs.allTextContents(),['分类1','分类0','分类2']);
     assert.deepEqual(await labels(),expected);
@@ -439,6 +539,12 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
     await sites.first().press('Alt+ArrowRight');
     await sites.first().filter({hasText:'标题01'}).waitFor();
     assert.deepEqual(await labels(),['标题01','标题00','标题10','标题11']);
+    await home.locator('.foldControl').last().click();
+    assert.equal(await heads.last().getAttribute('aria-expanded'),'false');
+    await drag(sites.last(),heads.last());
+    assert.equal(await heads.last().getAttribute('aria-expanded'),'true');
+    assert.deepEqual(await membership(),[['b01','b00'],['b10'],['b11']]);
+    await drag(sites.last(),heads.nth(1));
     await drag(sites.last(),home.locator('.addBookmark').last());
     assert.deepEqual(await page.evaluate(()=>app.localSettingsDraft.categories.map(c=>c.bookmarks.length)),[2,1,1]);
     await heads.first().dblclick();
@@ -446,6 +552,7 @@ for(const touch of [false,true])test('V3 独立排序、删除回滚和保存重
     await page.keyboard.press('Escape');
     await bar.getByText('切换网格').click();
     assert.deepEqual(await labels(),expected);
+    await tabs.nth(1).click();
     await home.getByLabel('删除分类 分类1').click();
     assert.match(await dialog.innerText(),/1 个书签/);
     await dialog.getByText('确认删除').click();
@@ -589,7 +696,8 @@ test('粗指针分享按钮的实际命中区与半透明彩色图标', async t 
         const home = page.locator('#v3Home');
         await home.locator('.site img[data-icon-state=loaded]').nth(1).waitFor();
         assert.deepEqual(await home.locator('.site img').evaluateAll(images =>
-            images.map(img => getComputedStyle(img).filter.includes('invert'))), [false, true]);
+            images.map(img => [getComputedStyle(img).filter.includes('invert'),
+                getComputedStyle(img).backgroundColor!=='rgba(0, 0, 0, 0)'])), [[false,false],[false,true]]);
         const hit = await home.locator('.shareAction').evaluate(button => {
             const { x, y, width, height } = button.getBoundingClientRect();
             const root = button.getRootNode();

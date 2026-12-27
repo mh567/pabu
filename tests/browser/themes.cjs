@@ -111,31 +111,61 @@ test('browser: classic entry uses classic and the top dropdown persists explicit
     await page.locator('#localCancelBtn').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     assert.equal(await trigger.isEnabled(), true);
-    const context = await browser.newContext({
-        viewport: { width: 1440, height: 900 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce'
-    });
-    const tablet = await context.newPage();
-    await tablet.goto(page.url());
-    await appearance(tablet, 'classic', 'auto');
-    const button = tablet.locator('#homeThemeSwitcherTrigger');
-    for (const width of [1023,1024,1025,1440]) {
-        await tablet.setViewportSize({ width, height: 900 });
-        await button.waitFor();
-        // 等断点重排和背板过渡结束，在同一帧取两个边界。
-        await tablet.waitForFunction(w => innerWidth === w, width);
-        const metrics = await button.evaluate(async el => {
-            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-            await Promise.all(el.closest('.backboard').getAnimations().map(a => a.finished));
-            const rect = el.getBoundingClientRect();
-            return { height: rect.height, bottom: rect.bottom, search: document.querySelector('#searchForm').getBoundingClientRect().top };
+    const failures = [];
+    for (const reducedMotion of ['reduce', 'no-preference']) {
+        const context = await browser.newContext({
+            viewport: { width: 1440, height: 900 }, hasTouch: true, isMobile: true, reducedMotion
         });
-        console.log('触控主题入口', width, metrics);
-        assert.ok(metrics.height >= 44 && metrics.bottom <= metrics.search, '触控主题入口与搜索框 ' + width);
+        const tablet = await context.newPage();
+        await tablet.goto(page.url());
+        await appearance(tablet, 'classic', 'auto');
+        const button = tablet.locator('#homeThemeSwitcherTrigger');
+        await button.waitFor();
+        assert.ok(await tablet.evaluate(motion =>
+            matchMedia('(pointer: coarse)').matches &&
+            matchMedia('(prefers-reduced-motion: ' + motion + ')').matches, reducedMotion));
+        // 先监听重排及每一帧。仅等待动画结束会遗漏旧内边距。
+        await tablet.evaluate(async () => {
+            await document.fonts.ready;
+            const button = document.querySelector('#homeThemeSwitcherTrigger');
+            const search = document.querySelector('#searchForm');
+            const samples = window.themeFrames = [];
+            function read(event) {
+                const { height, bottom } = button.getBoundingClientRect();
+                const { top } = search.getBoundingClientRect();
+                samples.push({ event, width: innerWidth, height, bottom, top, gap: top - bottom });
+            }
+            addEventListener('resize', () => read('resize'));
+            requestAnimationFrame(function frame() {
+                read('frame');
+                requestAnimationFrame(frame);
+            });
+        });
+        for (const rapid of [false, true]) {
+            const widths = [1023, 1024, 1023, 1024, 1025, 1440, 1023, 1440];
+            for (const width of widths) {
+                await tablet.setViewportSize({ width, height: 900 });
+                await tablet.waitForFunction(([w, count]) => {
+                    const frames = window.themeFrames.filter(s => s.width === w && s.event === 'frame');
+                    return innerWidth === w && frames.length >= count;
+                }, [width, rapid ? 1 : 4]);
+                const samples = await tablet.evaluate(() => window.themeFrames.splice(0));
+                console.log('themeFrames', JSON.stringify({ reducedMotion, rapid, width, samples }));
+                for (const sample of samples) {
+                    if (sample.height < 44 || sample.gap < 8) {
+                        const reason = sample.gap < 0 ? '重叠' : sample.gap === 0 ? '贴边' : '尺寸或间距不足';
+                        failures.push({ reducedMotion, rapid, reason, ...sample });
+                    }
+                }
+            }
+        }
+        await button.tap();
+        await tablet.locator('#homeThemeSwitcherMenu').waitFor();
+        await tablet.keyboard.press('Escape');
+        await tablet.locator('#homeThemeSwitcherMenu').waitFor({state:'hidden'});
+        await context.close();
     }
-    await button.tap();
-    await tablet.locator('#homeThemeSwitcherMenu').waitFor();
-    await tablet.keyboard.press('Escape');
-    await tablet.locator('#homeThemeSwitcherMenu').waitFor({state:'hidden'});
+    assert.deepEqual(failures, [], '逐帧检查触控主题入口与搜索框间距');
 });
 
 test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', async t => {
@@ -168,12 +198,20 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.equal(await links.count(), 0);
     await home.getByRole('button',{name:'编辑导航'}).click();
     await home.locator('.editActions').waitFor();
+    // 编辑模式保留筛选前的折叠状态。只有展开的分类显示添加入口。
+    const fold = home.locator('.foldControl').first();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    assert.equal(await home.locator('.foldControl[aria-expanded=false]').count(), 1);
+    assert.equal(await home.locator('.addBookmark').count(), await home.locator('.catHead').count() - 1);
+    await fold.click();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
     assert.equal(await home.locator('.addBookmark').count(),await home.locator('.catHead').count());
     assert.equal(await home.locator('button.site').count(),total);
     assert.ok(await toggle.getAttribute('data-sort-id'));
     await home.getByRole('button',{name:'取消'}).click();
-    await home.getByRole('button',{name:'外观与布局'}).click();
-    await home.getByText('壁纸设置',{exact:true}).waitFor();
+    await home.getByRole('button',{name:'偏好设置'}).click();
+    await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
+    await home.getByRole('group',{name:'壁纸设置'}).waitFor();
     assert.equal(await home.getByRole('button',{name:'打开旧版首页'}).count(),0);
     await page.keyboard.press('Escape');
     await page.goto(new URL('/classic/',page.url()).href);
@@ -195,6 +233,13 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
         const dialog=host.getByRole('dialog',{name:'导航备份'});
         await dialog.waitFor();
         await page.waitForFunction(()=>document.querySelector('#v3Home').shadowRoot.activeElement?.matches('.choose'));
+        for(const tab of ['导出','恢复','导入']){
+            const action=dialog.getByRole('button',{name:tab,exact:true});
+            await action.click();
+            assert.equal(await action.getAttribute('aria-pressed'),'true');
+            assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        }
+        assert.ok(await dialog.getByText('选择文件',{exact:true}).isVisible());
         const rect=await dialog.boundingBox();
         assert.ok(rect.y>=0 && rect.y+rect.height<=viewport.height);
         assert.equal(await page.evaluate(()=>window.app.editLayout),false);

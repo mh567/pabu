@@ -5,6 +5,11 @@ import {railPosition} from './rail.mjs'
 import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 const glyph={
+importFile:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+history:'M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l3 2',
+grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
+type:'M4 7V4h16v3M12 4v16m-4 0h8',
 search:'M17 17l5 5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
 settings:'M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
 share:'M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2',
@@ -28,7 +33,7 @@ function Clock({compact=false,preview=false}){
         <p>{now.getMonth()+1}月{now.getDate()}日 · 星期{'日一二三四五六'[now.getDay()]}</p>
     </div>
 }
-import {watchWallpaper} from '../../public/wallpaper.js'
+import {watchWallpaper,surfaceTone} from '../../public/wallpaper.js'
 import {GlassTabs} from '../components/liquid-glass/glass-tabs'
 import {GlassSearch} from '../components/liquid-glass/glass-search'
 
@@ -104,7 +109,7 @@ function revealEditControl(box,button){
     else if(rect.right>viewport.right-4)box.scrollLeft+=rect.right-viewport.right+4
 }
 
-function EditRailTools({children}){
+function EditRailTools({children,actions}){
     const bar=useRef(null)
     const [edges,setEdges]=useState(0)
     useLayoutEffect(()=>{
@@ -129,9 +134,10 @@ function EditRailTools({children}){
     return <div className="editRailTools" ref={bar}>
         {!!edges&&<>
             <button aria-label="向左滚动分类" disabled={!(edges&1)} onClick={()=>scroll(-1)}><Icon id="left"/></button>
-            <small>左右滑动分类</small>
             <button aria-label="向右滚动分类" disabled={!(edges&2)} onClick={()=>scroll(1)}><Icon id="right"/></button>
         </>}
+        <small>拖到分类可移动书签</small>
+        {actions}
         {children}
     </div>
 }
@@ -142,11 +148,201 @@ function Brand() {
     </svg>Pabu</div>
 }
 
+function LayoutChoices({label,options,value,onChange,disabled=false}){
+    return <div className="layoutChoices" role="group" aria-label={label}>
+        {options.map(([icon,name],i)=><button key={icon} type="button" aria-pressed={value===!!i}
+            disabled={disabled} onClick={()=>{if(value!==!!i)onChange(!!i)}}>
+            <Icon id={icon}/>{name}{value===!!i&&<Icon id="check"/>}
+        </button>)}
+    </div>
+}
+
+function LayoutSample({wall,custom,clock,directory,icons}){
+    return <div className="wallSample" style={{background:wall.background}}>
+        <span>{custom?'自定义壁纸':'晨山'}</span>
+        <div className="sampleScene" aria-hidden="true">
+            {clock&&<Clock compact preview/>}
+            <div className="sampleQuery"><Icon id="search"/></div>
+            <div key={String(directory)+icons} className={directory?'sampleList':'sampleGrid'}>
+                {['book','web','image','edit','sync','share'].map(icon=><i key={icon}>
+                    {icons&&<Icon id={icon}/>}<b/>
+                </i>)}
+            </div>
+        </div>
+    </div>
+}
+
+// 切换面板时先按新内容排版，再从上一个面板的高度展开，保留原有焦点和滚动恢复。
+function usePanelMotion(modal,panel){
+    const last=useRef(null)
+    useLayoutEffect(()=>{
+        const depth={'多端同步':1,'新建同步空间':2,'偏好设置':1,'外观与布局':2,'管理引擎':2,'导航备份':2,'添加引擎':3,'编辑引擎':3,'删除引擎':4}
+        const d=modal.current,previous=last.current
+        if(!depth[panel]||matchMedia('(prefers-reduced-motion:reduce)').matches){
+            last.current=null
+            return
+        }
+        const height=d.offsetHeight
+        last.current={depth:depth[panel],height}
+        if(!previous)return
+        const offset=previous.depth>depth[panel]?-18:18
+        const slide=d.querySelector('article').animate([{opacity:.4,translate:offset+'px 0'},{opacity:1,translate:'0 0'}],
+            {duration:210,easing:'cubic-bezier(.2,.8,.25,1)'})
+        const size=d.animate([{height:previous.height+'px'},{height:height+'px'}],
+            {duration:235,easing:'cubic-bezier(.2,.85,.25,1)'})
+        return ()=>{
+            // 快速返回时，从屏幕上实际显示的高度反向过渡。
+            if(size.playState==='running')last.current.height=d.offsetHeight
+            size.cancel()
+            slide.cancel()
+        }
+    },[panel])
+}
+
+function CategoryField({categories,initial}){
+    const [selected,setSelected]=useState(initial)
+    const [created,setCreated]=useState('')
+    const [open,setOpen]=useState(false)
+    const [search,setSearch]=useState('')
+    const trigger=useRef(null)
+    const query=search.trim()
+    const choices=categories.filter(c=>c.name.toLowerCase().includes(query.toLowerCase()))
+    const canCreate=query && query!=='全部' && categories.length<100 && !categories.some(c=>c.name.trim()===query)
+    function close(){
+        setOpen(false)
+        setSearch('')
+        trigger.current.focus({preventScroll:true})
+    }
+    function choose(id,name=''){
+        setSelected(id)
+        setCreated(name)
+        close()
+    }
+    return <div className="categoryField" onBlur={e=>{
+        if(!e.currentTarget.contains(e.relatedTarget)){setOpen(false);setSearch('')}
+    }} onKeyDown={e=>{
+        if(!open||e.nativeEvent.isComposing)return
+        if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
+        const controls=[...e.currentTarget.querySelectorAll('.categoryMenu button')]
+        const index=controls.indexOf(e.target)
+        if(e.key==='Enter'&&e.target.type==='search'){
+            e.preventDefault()
+            controls[0]?.click()
+        }else if(controls.length&&['ArrowDown','ArrowUp'].includes(e.key)){
+            e.preventDefault()
+            const next=e.key==='ArrowDown'?index+1:index<0?controls.length-1:index-1
+            controls[(next+controls.length)%controls.length].focus()
+        }
+    }}>
+        <input type="hidden" name="category" value={selected}/>
+        {created&&<input type="hidden" name="newCategory" value={created}/>}
+        分类
+        <button type="button" className="categoryChoice" aria-label={'分类，'+(created||categories.find(c=>c.id===selected)?.name||'请选择')} ref={trigger} aria-expanded={open}
+            onClick={()=>open?close():setOpen(true)}>
+            <Icon id="list"/><span>{created?'新建 · '+created:categories.find(c=>c.id===selected)?.name}</span><Icon id="right"/>
+        </button>
+        {open&&<div className="categoryMenu">
+            <input autoFocus type="search" maxLength={200} value={search} aria-label="搜索或新建分类"
+                placeholder="搜索或新建分类" onChange={e=>setSearch(e.target.value)}/>
+            <div className="categoryOptions" onMouseDown={e=>{if(e.target.closest('button'))e.preventDefault()}}>
+                {choices.map(c=><button key={c.id} type="button" aria-pressed={selected===c.id}
+                    onClick={()=>choose(c.id)}>{c.name}{selected===c.id&&<Icon id="check"/>}</button>)}
+                {canCreate&&<button type="button" className="newCategory" onClick={()=>choose('',query)}><Icon id="plus"/>新建「{query}」</button>}
+                {!choices.length&&!canCreate&&<small>没有匹配的分类，请更换名称</small>}
+            </div>
+        </div>}
+    </div>
+}
+
+function BookmarkFields({app,current,config,categoryId}){
+    const [name,setName]=useState(current?.name??'')
+    const [url,setUrl]=useState(current?.url??'')
+    const [icon,setIcon]=useState(current?.iconUrl??'')
+    const [preview,setPreview]=useState(null)
+    const address=url.trim(),iconUrl=icon.trim()
+    const valid=address&&!app.bookmarkFieldError(['预览',address,iconUrl])
+    const host=valid?new URL(address).hostname:''
+    useEffect(()=>{
+        if(!valid||!config.showBookmarkIcons){setPreview(null);return}
+        // 自动发现只需站点源，输入框中的路径、查询和片段不参与预览。
+        const timer=setTimeout(()=>setPreview({address,url:new URL(address).origin,iconUrl,title:host}),420)
+        return ()=>clearTimeout(timer)
+    },[address,iconUrl,config.showBookmarkIcons,valid])
+    return <>
+        <div className="bookmarkSummary" aria-hidden="true">
+            {config.showBookmarkIcons&&preview?.address===address&&preview.iconUrl===iconUrl
+                ?<Logo app={app} site={preview}/>:<Icon id="book"/>}
+            <div><b>{name.trim()||host||'新书签'}</b><small>{host||'输入网址后预览'}</small></div>
+        </div>
+        <label>名称<input name="name" required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
+        <label>网址<input name="url" required maxLength={4096} inputMode="url" placeholder="https://example.com" value={url} onChange={e=>setUrl(e.target.value)}/></label>
+        <CategoryField categories={config.categories} initial={current?.category??categoryId??config.categories[0]?.id??''}/>
+        <details className="iconDetails">
+            <summary><Icon id="image"/>图标设置<small>{iconUrl?'自定义':'自动发现'}</small><Icon id="right"/></summary>
+            <label>图标地址（可选）<input name="icon" placeholder="留空自动发现" maxLength={2048} value={icon} onChange={e=>setIcon(e.target.value)}/></label>
+            {current&&config.showBookmarkIcons&&<label className="tick">应用并刷新图标<input type="checkbox" name="refresh" role="switch"/></label>}
+        </details>
+    </>
+}
+
+function BackupPanel({app,config,editing,dismiss,back,fromSync}){
+    const [tab,setTab]=useState(0)
+    const file=useRef(null)
+    const point=app.localCheckpoint
+    const actions=[
+        [['恢复 JSON','预览配置或同步恢复包，再确认替换','.json'],
+         ['合并 HTML','追加浏览器书签，跳过重复和无效链接','.html,.htm']],
+        [['导出 JSON','保留分类、链接、搜索引擎和主题偏好','localExportBtn'],
+         ['导出 HTML','仅保留分类和链接，适合迁移到浏览器','localHtmlBtn']],
+        [...(point?[['恢复此版本','查看恢复后的书签','localCheckpointRestore'],
+                    ['导出恢复点','保存为独立的 JSON 文件','localCheckpointExport']]:[]),
+         ...(app.localPrevious?[['撤销上一操作','预览最近一次保存前的导航','localUndoBtn']]:[]),
+         ['恢复站点默认导航','预览站点配置后再替换本机导航','localResetBtn']]
+    ]
+    function choose(accept){
+        if(!app.canEditHome())return
+        file.current.accept=accept
+        file.current.click()
+    }
+    return <div className="stack backupPanel">
+        <div className="backupTabs" role="group" aria-label="备份操作" style={{'--tab':tab}}>
+            {['导入','导出','恢复'].map((name,i)=><button key={name} aria-pressed={tab===i}
+                onClick={()=>setTab(i)}>{name}</button>)}
+        </div>
+        <input type="file" hidden ref={file} onChange={e=>{
+            const source=e.target.files?.[0]
+            e.target.value=''
+            if(source&&app.canEditHome()){dismiss();app.importLocalNavigation(source)}
+        }}/>
+        <div className="backupBody" key={tab}>
+            {tab===0?<button className="choose" onClick={()=>choose('.json,.html,.htm')}>
+                <Icon id="importFile"/><b>选择文件</b><small>JSON、恢复包或 HTML · 上限 1 MiB</small>
+            </button>:<div className="backupSummary">
+                <Icon id={tab===1?'share':'history'}/>
+                <div>{tab===1?<><b>{editing?'当前草稿':'本机导航'}</b><small>{app.navigationCounts(config)}</small></>
+                    :point?<><b>本机恢复点</b><small>{new Date(point.savedAt).toLocaleString('zh-CN')}</small>
+                        <small>{app.navigationCounts(point.config)}</small></>
+                    :<><b>暂无本机恢复点</b><small>确认导入或恢复默认导航时，会保留此前的版本。</small></>}</div>
+            </div>}
+            <div className="rows settingsRows">{actions[tab].map(([label,sub,id])=>
+                <button key={id} onClick={()=>{
+                    if(!app.canEditHome())return
+                    if(id.startsWith('.'))return choose(id)
+                    dismiss()
+                    byId(id).click()
+                }}><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
+        </div>
+        <button className="plain" onClick={back}>{editing?'返回编辑':fromSync?'返回同步':'返回设置'}</button>
+    </div>
+}
+
 function Home({app,root,revision,onReady}) {
     const [panel,setPanel] = useState('')
+    const backupFromSync=useRef(false)
     const returns=useRef(new Map())
     const editRequest=useRef({sequence:0})
     function show(next,source){
+        if(next==='导航备份')backupFromSync.current=panel==='多端同步'
         editRequest.current={sequence:0}
         if(panel&&next&&panel!==next){
             const trigger=(source?.element||root.activeElement)?.dataset.returnKey
@@ -182,7 +378,7 @@ function Home({app,root,revision,onReady}) {
             // Opposite inks crossfade, with local halos inside the transition.
             const middle=upper.light===lower.light ? tint(upper.opacity>lower.opacity?upper:lower)+' 50%,' : ''
             const shade='linear-gradient('+tint(upper)+' 38%,'+middle+tint(lower)+' 62%)'
-            setCustom({ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
+            setCustom({pixels:record.pixels,ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
                 upper:record.upper.light,lower:record.lower.light})
         },setWallError)
         wallpaper.current=service
@@ -208,7 +404,6 @@ function Home({app,root,revision,onReady}) {
     const directory=editing ? draftDir??prefs.dir : prefs.dir
     const beforeEdit=useRef(null)
     useLayoutEffect(()=>{
-        drag.current=null
         if(editing)beforeEdit.current={group,fold,config:app.config}
         else {
             setDraftDir(null)
@@ -220,9 +415,7 @@ function Home({app,root,revision,onReady}) {
             fail('')
         }
     },[editing])
-    useLayoutEffect(()=>{
-        drag.current=null
-    },[directory,config])
+    useLayoutEffect(()=>()=>drag.current?.cancel(),[editing,directory,config,group,panel])
     useEffect(()=>{
         const refresh=()=>redraw(n=>n+1)
         const timer=sync.state==='synced'?setTimeout(refresh,Math.max(1,verifiedAt+SYNC_FRESH_MS-Date.now())):null
@@ -381,22 +574,31 @@ function Home({app,root,revision,onReady}) {
         input.current.querySelector('input')?.focus({preventScroll:true})
     }
     const [issue,setIssue]=useState('')
-    const file=useRef(null)
-    function chooseFile(accept){
-        file.current.accept=accept
-        file.current.click()
-    }
     const [leaveTarget,setLeaveTarget]=useState(null)
     const previousFocus=useRef(null)
     const originalFields=useRef('')
+    const closingPicker=useRef(null)
     function fields(){
         const form=modal.current.querySelector('form')
         return form ? JSON.stringify([...new FormData(form)]) : ''
+    }
+    function closePicker(){
+        const d=modal.current
+        if(closingPicker.current)return
+        if(matchMedia('(prefers-reduced-motion:reduce)').matches)return leaveForm()
+        const dy=d.hasAttribute('data-up')?3:-3
+        const exit=d.animate([{opacity:1},{opacity:0,translate:'0 '+dy+'px'}],{duration:100,easing:'ease-in'})
+        closingPicker.current=exit
+        exit.onfinish=()=>{
+            closingPicker.current=null
+            if(d.open&&d.classList.contains('picker'))leaveForm()
+        }
     }
     function cancelPanel(event){
         event.preventDefault()
         if(leaveTarget!==null)return setLeaveTarget(null)
         if(removing)return confirmRemoval(false)
+        if(panel==='切换引擎')return closePicker()
         const parent={
             '添加引擎':'管理引擎','编辑引擎':'管理引擎','删除引擎':'编辑引擎',
             '新建同步空间':'多端同步'
@@ -438,11 +640,87 @@ function Home({app,root,revision,onReady}) {
         }catch(error){setIssue(error.message)}
     }
     const [engineId,setEngineId]=useState(null)
-    const selected=config.searchEngines.find(item=>item.id===engineId)
+    // 偏好设置只暂存引擎，整页编辑继续使用原导航草稿。
+    const [engineSession,setEngineSession]=useState(null)
+    const [engineBusy,setEngineBusy]=useState(false)
+    const engineDraft=engineSession?.draft??(editing?config:null)
+    const selected=engineDraft?.searchEngines.find(item=>item.id===engineId)
+    function engineKey(value){
+        return JSON.stringify([value.searchEngine,value.searchEngines])
+    }
+    const engineDirty=!!engineSession&&engineKey(engineDraft)!==engineSession.base
+    function openEngines(){
+        if(!app.canEditHome()||app.localPending||app.localSettingsSaving||iconBusy)return
+        if(!app.editLayout){
+            const {searchEngine,searchEngines}=app.config
+            setEngineSession({
+                base:engineKey(app.config),connection:app.syncConnEpoch,reset:app.syncResetEpoch,
+                draft:{searchEngine,searchEngines:structuredClone(searchEngines)}
+            })
+        }
+        show('管理引擎')
+    }
+    function engineWritable(){
+        if(!engineDraft||engineBusy||app.localSettingsSaving||!app.canEditHome())return false
+        return engineSession?!app.editLayout:app.editLayout&&engineDraft===app.localSettingsDraft
+    }
+    function closeEngineList(next='偏好设置'){
+        if(engineBusy)return
+        if(!engineDirty)return finishEngines(next)
+        previousFocus.current={element:root.activeElement,top:modal.current.scrollTop}
+        setLeaveTarget(next)
+    }
+    function finishEngines(next='偏好设置'){
+        setEngineSession(null)
+        show(next)
+    }
+    function requestClose(event){
+        if(engineSession&&panel==='管理引擎'&&leaveTarget===null){
+            event?.preventDefault()
+            return closeEngineList('')
+        }
+        if(event)return cancelPanel(event)
+        leaveForm(engineSession?'管理引擎':'')
+    }
+    async function saveEngines(){
+        if(!engineWritable()||app.localPending||app.storagePaused){
+            setIssue('当前无法保存，请检查编辑权限和本机存储后重试')
+            return
+        }
+        if(!engineDirty)return finishEngines()
+        if(app.syncConnEpoch!==engineSession.connection||app.syncResetEpoch!==engineSession.reset){
+            setIssue('同步连接已变化，请取消后重新打开')
+            return
+        }
+        if(engineKey(app.config)!==engineSession.base){
+            setIssue('搜索引擎已在其他位置更改，请取消后重新打开')
+            return
+        }
+        const candidate={...app.config,...engineDraft}
+        setEngineBusy(true)
+        setIssue('')
+        try{
+            window.NavigationSchema.validate(candidate)
+            const saving=app.saveLocalNavigation(candidate)
+            if(!await saving)throw Error(app.localError||'搜索引擎未能保存')
+            if(app.localQueue!==saving||engineKey(app.config)!==engineSession.base){
+                setIssue('保存期间导航已变化，请重新打开核对引擎')
+                return
+            }
+            app.config={...app.config,...engineDraft}
+            if(!engineDraft.searchEngines.some(e=>e.id===app.nextSearchEngine))app.nextSearchEngine=null
+            app.renderEngines()
+            finishEngines()
+        }catch(error){
+            setIssue(error.message)
+        }finally{
+            setEngineBusy(false)
+        }
+    }
     const [,redraw]=useState(0)
     const [failure,fail]=useState('')
     const [iconBusy,setIconBusy]=useState(false)
-    const pendingSave=panel==='偏好设置'&&app.localPending ? app.localQueue : null
+    const pendingSave=(panel==='偏好设置'||panel==='外观与布局')&&app.localPending ? app.localQueue : null
     useEffect(()=>{
         // 普通写入结束时 localPending 递减，但成功路径不一定重新渲染首页。
         if(!pendingSave)return
@@ -496,25 +774,26 @@ function Home({app,root,revision,onReady}) {
     }
     function changeEngine(event){
         event.preventDefault()
-        if(!editing||app.localSettingsSaving||config!==app.localSettingsDraft)return
+        if(!engineWritable())return
         const form=new FormData(event.currentTarget)
         const name=String(form.get('name')).trim()
         const url=String(form.get('url')).trim().replace(/\{q\}$/,'')
-        if(!name||config.searchEngines.some(e=>e!==selected&&e.name.toLowerCase()===name.toLowerCase())){
+        if(!name||engineDraft.searchEngines.some(e=>e!==selected&&e.name.toLowerCase()===name.toLowerCase())){
             setIssue('引擎名称为空或重复');return
         }
         // Local engine IDs must also work with older cores on plain LAN HTTP.
         const id=selected?.id ?? crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
         const item={name,url,id}
-        const list=selected?config.searchEngines.map(e=>e===selected?item:e):[...config.searchEngines,item]
-        const next={...app.localNavigationCandidate(),searchEngines:list,searchEngine:form.has('defaultOn')?id:config.searchEngine}
+        const list=selected?engineDraft.searchEngines.map(e=>e===selected?item:e):[...engineDraft.searchEngines,item]
+        const next={...app.localNavigationCandidate(),searchEngines:list,searchEngine:form.has('defaultOn')?id:engineDraft.searchEngine}
         try{window.NavigationSchema.validate(next)}catch(error){setIssue(error.message);return}
-        config.searchEngines=list
-        config.searchEngine=next.searchEngine
+        engineDraft.searchEngines=list
+        engineDraft.searchEngine=next.searchEngine
         show('管理引擎')
     }
     function moveEngine(index,delta){
-        const items=config.searchEngines
+        if(!engineWritable())return
+        const items=engineDraft.searchEngines
         if(!items[index+delta])return
         const [item]=items.splice(index,1)
         items.splice(index+delta,0,item)
@@ -533,13 +812,14 @@ function Home({app,root,revision,onReady}) {
             const trigger=saved&&[...d.querySelectorAll('[data-return-key]')].find(
                 el=>!el.disabled&&el.dataset.returnKey===saved.trigger)
             const target=trigger||d.querySelector(panel==='导航备份'?'.choose':['新增分类','编辑分类','添加书签','修改书签','编辑引擎','添加引擎'].includes(panel)?'input':
-                panel==='管理引擎'&&editing?'.rows button':'.title button')
+                panel==='管理引擎'?'.rows button':'.title button')
             d.scrollTop=trigger?saved.top:0
             target?.focus({preventScroll:true})
             if(trigger)trigger.scrollIntoView({block:'nearest',inline:'nearest'})
         }
         else d.close()
     },[panel,editing])
+    usePanelMotion(modal,panel)
     const lastMode=useRef(editing)
     const railTop=useRef(0)
     const railMotion=useRef(null)
@@ -604,6 +884,21 @@ function Home({app,root,revision,onReady}) {
         field.focus({preventScroll:true})
         window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
     }
+    // 吸顶位置计算完成后再移动内容。只动画一个容器，避免逐个书签排队入场。
+    const gridGroup=useRef(active)
+    useLayoutEffect(()=>{
+        const previous=gridGroup.current
+        gridGroup.current=active
+        if(previous===active||directory||editing||match||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+        const grid=root.querySelector('main>section')
+        if(!grid?.childElementCount)return
+        const arrival=grid.animate([
+            {opacity:.62,translate:'0 6px'},
+            {opacity:1,translate:'0 -0.6px',offset:.72},
+            {opacity:1,translate:'0 0'}
+        ],{duration:230,easing:'cubic-bezier(.22,.78,.3,1)'})
+        return ()=>arrival.cancel()
+    },[active,directory,editing,match,root])
     useEffect(()=>{
         const rail=root.querySelector('.rail')
         const hero=root.querySelector('.homeIntro')
@@ -672,7 +967,7 @@ function Home({app,root,revision,onReady}) {
             focusSearch()
         }
         function protect(e){
-            if((modal.current?.open && fields()!==originalFields.current) ||
+            if(engineDirty||engineBusy||(modal.current?.open && fields()!==originalFields.current) ||
                 (input.current?.querySelector('input')?.value.startsWith('>') && match.length>1)){
                 e.preventDefault()
                 e.returnValue=''
@@ -681,40 +976,61 @@ function Home({app,root,revision,onReady}) {
         window.addEventListener('keydown',shortcut,true)
         window.addEventListener('beforeunload',protect)
         return ()=>{window.removeEventListener('keydown',shortcut,true);window.removeEventListener('beforeunload',protect)}
-    },[panel,match])
- useEffect(()=>{
- const list=input.current?.querySelector('[role=listbox]')
- const box=input.current?.closest('.query')
- if(!list||!box)return
- const place=()=>{
- const h=list.getBoundingClientRect()
- box.style.marginBottom=list.offsetHeight?Math.ceil(h.bottom-box.getBoundingClientRect().bottom+16)+'px':''
- }
- const observer=new ResizeObserver(place)
- window.addEventListener('resize',place)
- observer.observe(list)
- return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
- },[searchKey,app.editLayout])
- useLayoutEffect(()=>{
- if(panel!=='切换引擎')return
- const d=modal.current,trigger=root.querySelector('.query .engine')
- function place(){
- const r=trigger.getBoundingClientRect(), gap=8
- const above=r.top-gap-10,below=innerHeight-r.bottom-gap-10
- const up=below<Math.min(346,data.engines.length*44+88)&&above>below
- d.style.maxHeight=Math.max(80,Math.min(346,up?above:below))+'px'
- d.style.width=Math.max(r.width,120)+'px'
- d.style.transformOrigin=up?'bottom left':'top left'
- d.style.left=Math.max(10,Math.min(r.left,innerWidth-d.offsetWidth-10))+'px'
- d.style.top=(up?r.top-gap-d.offsetHeight:r.bottom+gap)+'px'
- }
- place()
- d.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
- d.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
- window.addEventListener('resize',place)
- window.addEventListener('scroll',place)
- return ()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place);for(const k of ['top','left','max-height','width','transform-origin'])d.style.removeProperty(k)}
- },[panel])
+    },[panel,match,engineDirty,engineBusy])
+    useLayoutEffect(()=>{
+        if(!panel)return
+        const d=modal.current, picker=panel==='切换引擎'
+        const trigger=root.querySelector('.query .engine')
+        const viewport=window.visualViewport
+        const selected=d.querySelector('.engineList [aria-pressed=true]')
+        function place(){
+            if(picker){
+                const r=trigger.getBoundingClientRect()
+                const safe=getComputedStyle(d)
+                const inset=edge=>12+(parseFloat(safe.getPropertyValue('--safe-'+edge))||0)
+                const left=(viewport?.offsetLeft||0)+inset('left')
+                const right=(viewport?.offsetLeft||0)+(viewport?.width||innerWidth)-inset('right')
+                const top=(viewport?.offsetTop||0)+inset('top')
+                const bottom=(viewport?.offsetTop||0)+(viewport?.height||innerHeight)-inset('bottom')
+                d.style.width=Math.min(Math.max(196,r.width),right-left)+'px'
+                d.style.left=Math.max(left,Math.min(r.left,right-d.offsetWidth))+'px'
+                const above=r.top-8-top, below=bottom-r.bottom-8
+                const list=d.querySelector('.engineList')
+                const desired=Math.min(346,14+list.scrollHeight+d.querySelector('.engineOptions').offsetHeight+5)
+                const up=below<desired&&above>below
+                const available=Math.min(346,bottom-top,Math.max(44,up?above:below))
+                d.toggleAttribute('data-short',available<114)
+                d.toggleAttribute('data-up',up)
+                d.style.maxHeight=available+'px'
+                d.style.setProperty('--picker-height',available+'px')
+                const y=up?r.top-8-d.offsetHeight:r.bottom+8
+                d.style.top=Math.max(top,Math.min(y,bottom-d.offsetHeight))+'px'
+                const active=root.activeElement
+                const target=d.contains(active)&&active!==d?active:selected
+                target?.scrollIntoView({block:'nearest',inline:'nearest'})
+            }
+            d.style.removeProperty('--surface-opacity')
+            d.dataset.tone=custom?surfaceTone(d,custom.pixels,d.dataset.tone):'light'
+            if(custom&&!custom.pixels)d.style.setProperty('--surface-opacity','.96')
+        }
+        if(picker)selected?.focus({preventScroll:true})
+        place()
+        window.addEventListener('resize',place)
+        if(picker)window.addEventListener('scroll',place)
+        viewport?.addEventListener('resize',place)
+        viewport?.addEventListener('scroll',place)
+        return ()=>{
+            window.removeEventListener('resize',place)
+            window.removeEventListener('scroll',place)
+            viewport?.removeEventListener('resize',place)
+            viewport?.removeEventListener('scroll',place)
+            closingPicker.current?.cancel()
+            closingPicker.current=null
+            delete d.dataset.tone
+            for(const attr of ['data-short','data-up'])d.removeAttribute(attr)
+            for(const k of ['top','left','max-height','width','--picker-height','--surface-opacity'])d.style.removeProperty(k)
+        }
+    },[panel,custom])
     const current=list.find(s=>s.id===pick)
     const cat=config.categories.findIndex(c=>c.id===current?.category)
     const pos=config.categories[cat]?.bookmarks.findIndex(b=>b.id===pick) ?? -1
@@ -722,12 +1038,12 @@ function Home({app,root,revision,onReady}) {
         return editing&&app.editLayout&&!app.localSettingsSaving&&config===app.localSettingsDraft&&!modal.current.open
     }
     function reorder(kind,id,target,appendGroup=null){
-        if(!editable()||id===target)return
+        if(!editable()||(appendGroup===null&&id===target))return
         const groups=config.categories
         if(kind==='category'){
             const from=groups.findIndex(c=>c.id===id),to=groups.findIndex(c=>c.id===target)
             if(from>=0&&to>=0)app.moveCategory(from,to)
-        }else if(!directory&&active===null){
+        }else if(appendGroup===null&&!directory&&active===null){
             window.NavigationSchema.moveAll(config,id,target)
             app.renderGrid(app.homeSurface)
             app.homeSurface.changed()
@@ -736,7 +1052,11 @@ function Home({app,root,revision,onReady}) {
             const to=groups.findIndex(c=>appendGroup!==null?c.id===appendGroup:c.bookmarks.some(b=>b.id===target))
             if(from<0||to<0)return
             const i=groups[from].bookmarks.findIndex(b=>b.id===id)
-            if(appendGroup!==null)return app.moveBookmark(from,i,to,groups[to].bookmarks.length)
+            if(appendGroup!==null){
+                app.moveBookmark(from,i,to,groups[to].bookmarks.length)
+                if(from!==to)app.showToast('已移至「'+groups[to].name+'」','success',1600)
+                return
+            }
             const j=groups[to].bookmarks.findIndex(b=>b.id===target)
             app.moveBookmark(from,i,to,j+Number(from===to&&i<j))
         }
@@ -752,11 +1072,23 @@ function Home({app,root,revision,onReady}) {
         if(target)reorder(kind,id,target.id)
         return true
     }
+    function toggleGroup(button,id){
+        const group=button.closest('.directory > div')
+        const from=group.getBoundingClientRect().height
+        group.getAnimations().filter(a=>a.id==='fold').forEach(a=>a.cancel())
+        flushSync(()=>collapse(ids=>ids.includes(id)?ids.filter(v=>v!==id):[...ids,id]))
+        if(drag.current||matchMedia('(prefers-reduced-motion:reduce)').matches)return
+        const to=group.getBoundingClientRect().height
+        group.animate([{height:from+'px',overflow:'clip'},{height:to+'px',overflow:'clip'}],
+            {id:'fold',duration:240,easing:'cubic-bezier(.22,.75,.25,1)'})
+    }
     function categoryActions(c){
         const open=panel=>{if(editable()){chooseCategory(c.id);show(panel)}}
         const props={
             ...sortable('category',c.id),
-            title:'双击或按 F2 改名，长按拖动或按 Alt 加方向键排序',
+            'data-drop-category':c.id,
+            'data-category-name':c.name,
+            title:c.name+' · 拖入书签可移至此分类，双击或按 F2 改名，Alt 加方向键排序',
             onDoubleClick:e=>{if(!e.currentTarget.dataset.dragged)open('编辑分类')},
             onKeyDown:e=>{
                 if(orderKey(e,config.categories,c.id,'category'))return
@@ -777,7 +1109,7 @@ function Home({app,root,revision,onReady}) {
         disabled={config.categories.length>=100} onClick={()=>{chooseCategory(null);show('新增分类')}}>
         <Icon id="plus"/>{directory&&'添加分类'}</button>
     function tile(s) {
-        if(editing)return <button key={s.id} title={s.name+' · 点击编辑，长按拖动或按 Alt 加方向键排序'} className="site"
+        if(editing)return <button key={s.id} data-owner={s.category} title={s.name+' · 点击编辑，长按拖动或按 Alt 加方向键排序'} className="site"
             {...sortable('bookmark',s.id)} onKeyDown={e=>orderKey(e,directory?grouped.get(s.category):list,s.id,'bookmark')}
             onClick={()=>{if(editable()){select(s.id);show('修改书签')}}}>
             {config.showBookmarkIcons&&<Logo app={app} site={s}/>}<span className="label">{s.name}</span><small>{s.group}</small>
@@ -789,19 +1121,20 @@ function Home({app,root,revision,onReady}) {
     }
     function view(name) {
         if(name==='多端同步'&&(app.syncConnection||app.syncRestoring||app.syncError||app.hasOrphanPending()||app.orphanDiscarded)) connect()
-        else if(name==='搜索引擎') show('管理引擎')
+        else if(name==='搜索引擎') openEngines()
         else if(name==='导入、导出与恢复') edit('localDataDetails')
         else if(name==='使用说明') { modal.current.close(); show(''); byId('helpBtn').click() }
         else show(name)
     }
     const rows=[
-        ['外观与布局','壁纸与时钟'],
-        ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 管理默认和自定义地址'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签']] : []),
+        ['外观与布局','壁纸、视图与时钟','image'],
+        ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 默认 '+engine.name,'search'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签','book']] : []),
     ]
     return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall={wallId}
         data-bright-top={custom?.upper||undefined} data-bright-bottom={custom?.lower||undefined}>
  <header><Brand/>
         {editing?<nav className="editActions" aria-label="编辑选项">
+            <span className="editingLabel"><Icon id="edit"/>编辑导航</span>
             <button className="editOption" onClick={()=>setDraftDir(!directory)}>{directory?'切换网格':'切换目录'}</button>
             <button className="editOption" onClick={()=>app.cancelEditSession()}>取消</button>
             <button className="editOption save" onClick={save}>保存</button>
@@ -831,7 +1164,7 @@ function Home({app,root,revision,onReady}) {
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)
             }}>
-                <GlassSearch showDroplets={false} key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder={compactHint?'搜索':'搜索书签或网页'} backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
+                <GlassSearch detachedResults showDroplets={false} key={searchKey} onQueryChange={query} label="搜索书签或网页" placeholder={compactHint?'搜索':'搜索书签或网页'} backdrop=".screen" tint={0.55} blur={8} empty="没有匹配项" layers={layers} limit={5} className="w-full!" onAction={action}/>
             </div>
         </div>
         </div>
@@ -860,28 +1193,29 @@ function Home({app,root,revision,onReady}) {
             }}>
                 <button role="radio" aria-checked={active===null} onClick={()=>switchGroup(null)}>全部</button>
                 {config.categories.map(c=>{
-                    const {props,remove}=categoryActions(c)
+                    const {props}=categoryActions(c)
                     return <div className="editTab" key={c.id}>
-                        <button role="radio" aria-checked={active===c.id} {...props} onClick={()=>switchGroup(c.id)}><span>{c.name}</span><span className="dragHandle" aria-hidden="true"/></button>
-                        {remove}
+                        <button role="radio" data-count={c.bookmarks.length} aria-checked={active===c.id} {...props} onClick={()=>switchGroup(c.id)}><span>{c.name}</span><span className="dragHandle" aria-hidden="true"/></button>
                     </div>
                 })}
             </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} foregroundLabels highlightClassName="categoryPill"/>}
-        </div>{editing&&<EditRailTools>{addCategory}</EditRailTools>}</div>}
-        {directory?<div className="directory">{categories.map(c=>{
+        </div>{editing&&<EditRailTools actions={active!==null&&categoryActions(categories[0]).remove}>{addCategory}</EditRailTools>}</div>}
+        {directory?<div className="directory" data-text={!config.showBookmarkIcons||undefined}>{categories.map(c=>{
             const links=grouped.get(c.id)??[]
             if(match&&!links.length)return null
-            const open=editing||!!match||!fold.includes(c.id)
+            const open=!!match||!fold.includes(c.id)
             const actions=editing?categoryActions(c):null
             return <div key={c.id}>
                 <div className="groupTitle">
+                    {editing&&<button className="foldControl" aria-label={(open?'收起':'展开')+c.name} aria-expanded={open}
+                        onClick={e=>toggleGroup(e.currentTarget,c.id)}><Icon id="right"/></button>}
                     <button {...actions?.props} className="catHead" disabled={!!match} aria-expanded={open}
                         onClick={e=>{
-                            if(!editing)collapse(open?[...fold,c.id]:fold.filter(id=>id!==c.id))
+                            if(!editing)toggleGroup(e.currentTarget,c.id)
                             else if(!e.detail)actions.rename()
                         }}>
-                        {editing&&<span className="dragHandle" aria-hidden="true"/>}{c.name}　<small>{links.length}</small>{!editing&&<span>{open?'−':'＋'}</span>}
+                        {editing&&<span className="dragHandle" aria-hidden="true"/>}{!editing&&!match&&<span aria-hidden="true"><Icon id="right"/></span>}<b className="label">{c.name}</b><small>{links.length}</small>
                     </button>{actions?.remove}
                 </div>
                 {open&&<section>{links.map(tile)}{editing&&addBookmark(c.id)}</section>}
@@ -889,55 +1223,87 @@ function Home({app,root,revision,onReady}) {
         })}{editing&&addCategory}</div>:<section className={active?'subset':''} aria-label="我的书签">
             {list.map(tile)}{editing&&config.categories.length>0&&addBookmark(active??config.categories[0].id)}
         </section>}
-        {!list.length&&!editing&&<p className="empty">{match?'没有匹配的书签':app.canEditHome()?'暂无书签，编辑时可以添加':'暂无书签'}</p>}
+        {!list.length&&!editing&&!hint&&<div className="empty homeEmpty">
+            <Icon id={match?'search':'book'}/>
+            <p role="status">{match?'没有匹配的书签':active?'这个分类还没有书签':'暂无书签'}</p>
+            {match?<button onClick={()=>{clear();requestAnimationFrame(()=>input.current?.querySelector('input')?.focus())}}>清空搜索</button>
+                :app.canEditHome()&&<button onClick={()=>edit()}>编辑并添加书签</button>}
+        </div>}
     </main>
-    {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button><button onClick={()=>show('外观与布局')}><Icon id="image"/>外观与布局</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={cancelPanel} onKeyDown={e=>{
+    {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={requestClose} onKeyDown={e=>{
             // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
             if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
             e.stopPropagation()
             if(e.target.closest('select') && (!CSS.supports('selector(select:open)') || e.target.closest('select').matches(':open')))return
             if(e.repeat)e.preventDefault()
-            else cancelPanel(e)
+            else requestClose(e)
         }} onClickCapture={e=>{
             const trigger=e.target.closest('[data-return-key]')
             if(trigger)trigger.focus({preventScroll:true})
-        }} onClick={e=>{if(e.target===modal.current)leaveForm()}}>
+        }} onClick={e=>{if(e.target===modal.current)panel==='切换引擎'?closePicker():requestClose()}}>
         {leaveTarget!==null&&<div className="stack discardPrompt" role="alert">
-            <div className="title"><h2>放弃本次表单输入？</h2></div>
-            <p>已应用到草稿的修改会保留。</p>
+            <div className="title"><h2>{panel==='管理引擎'?'放弃搜索引擎修改？':'放弃本次表单输入？'}</h2></div>
+            {panel==='管理引擎'?<p>未保存的引擎修改将丢失。</p>:<p>已应用到草稿的修改会保留。</p>}
             <button data-continue className="primary" onClick={()=>setLeaveTarget(null)}>继续编辑</button>
             <button className="danger" onClick={()=>{
-                show(leaveTarget,previousFocus.current)
+                if(panel==='管理引擎')finishEngines(leaveTarget)
+                else show(leaveTarget,previousFocus.current)
                 previousFocus.current=null
                 setLeaveTarget(null)
-            }}>放弃输入</button>
+            }}>{panel==='管理引擎'?'放弃修改':'放弃输入'}</button>
         </div>}
-        <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button onClick={()=>leaveForm()} aria-label="关闭"><Icon id="close"/></button></div>
+        <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button disabled={engineBusy} onClick={()=>requestClose()} aria-label="关闭"><Icon id="close"/></button></div>
         {editing&&(panel==='添加书签'||(panel==='修改书签'&&pos>=0))&&<form key={panel} className="stack" onSubmit={e=>{
             e.preventDefault()
             const form=new FormData(e.currentTarget)
             if(removing)return
             const fields=['name','url','icon','category'].map(key=>String(form.get(key)).trim())
             const issue=app.bookmarkFieldError(fields)
-            if(issue){setIssue(issue);return}
+            if(issue){
+                if(fields[2]&&!app.bookmarkFieldError(fields.slice(0,2))){
+                    e.currentTarget.querySelector('.iconDetails').open=true
+                    e.currentTarget.elements.namedItem('icon').focus()
+                }
+                setIssue(issue)
+                return
+            }
             if(!app.editLayout||app.localSettingsSaving||app.localSettingsDraft!==config)return
-            if(panel==='添加书签'){
-                try{select(app.addDraftBookmark(config,fields))}
-                catch(error){setIssue(error.message);return}
-            }else{
-                if(config.categories[cat]?.bookmarks[pos]?.id!==pick)return
-                app.editHomeBookmark(cat,pos,app.homeSurface,fields,form.has('refresh'))
+            const adding=panel==='添加书签'
+            if(!adding&&config.categories[cat]?.bookmarks[pos]?.id!==pick)return
+            const before=config.categories
+            let id=pick
+            try{
+                if(form.has('newCategory')){
+                    app.changeDraftCategory(config,null,String(form.get('newCategory')))
+                    fields[3]=config.categories.at(-1).id
+                }
+                if(adding){
+                    id=app.addDraftBookmark(config,fields)
+                    select(id)
+                }else app.editHomeBookmark(cat,pos,app.homeSurface,fields,form.has('refresh'))
+            }catch(error){
+                if(config.categories!==before){
+                    config.categories=before
+                    app.renderGrid(app.homeSurface)
+                }
+                setIssue(error.message)
+                return
             }
             if(active!==null)filter(fields[3])
             collapse(ids=>ids.filter(id=>id!==fields[3]))
             show('')
+            requestAnimationFrame(()=>{
+                const item=Array.from(root.querySelectorAll('.site[data-sort-id]')).find(el=>el.dataset.sortId===id)
+                if(!item||modal.current.open)return
+                item.focus({preventScroll:true})
+                item.scrollIntoView({block:'nearest'})
+                if(!matchMedia('(prefers-reduced-motion:reduce)').matches){
+                    item.animate([{scale:.94,opacity:.65},{scale:1.025,offset:.65},{scale:1,opacity:1}],{duration:280,easing:'ease-out'})
+                }
+            })
         }}>
-            <label>名称<input name="name" required maxLength={200} defaultValue={panel==='修改书签'?current.name:''}/></label>
-            <label>网址<input name="url" required maxLength={4096} placeholder="https://example.com" defaultValue={panel==='修改书签'?current.url:''}/></label>
-            <label>图标地址（可选）<input name="icon" placeholder="留空自动发现" maxLength={2048} defaultValue={panel==='修改书签'?current.iconUrl||'':''}/></label>
-            <label>分类<select name="category" defaultValue={panel==='修改书签'?current.category:categoryId??config.categories[0]?.id}>{config.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-            {panel==='修改书签'&&config.showBookmarkIcons&&<label className="tick">应用并刷新图标<input type="checkbox" name="refresh"/></label>}
+            <BookmarkFields app={app} current={panel==='修改书签'?current:null} config={config} categoryId={categoryId}/>
             {issue&&<p role="alert">{issue}</p>}
             {!removing&&<button className="primary" type="submit">应用到草稿</button>}
             {panel==='修改书签'&&(removing?<div className="stack">
@@ -950,14 +1316,14 @@ function Home({app,root,revision,onReady}) {
                     show('')
                 }}>确认移除</button>
                 <button type="button" className="plain" data-removal onClick={()=>confirmRemoval(false)}>取消</button>
-            </div>:<button className="danger" type="button" data-removal onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
+            </div>:<button className="danger quietRemoval" type="button" data-removal onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
         </form>}
         {panel==='多端同步'&&<div className="stack">
-            <small>本机导航 · 未连接</small><h3>在设备间同步导航</h3>
+            <div className="syncIntro"><Icon id="sync"/><small>本机导航 · 未连接</small></div><h3>在设备间同步导航</h3>
             <p>同步服务可读取导航数据。持有口令的人可读写此空间。</p>
             <button className="primary" onClick={connect}>使用口令连接</button>
             <div className="syncLinks"><button data-return-key="new-sync" className="softLink" onClick={()=>show('新建同步空间')}>新建同步空间</button>
-                {app.canEditHome()&&<button className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
+                {app.canEditHome()&&<button data-return-key="sync-backup" className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
         </div>}
         {panel==='新建同步空间'&&<div className="stack">
             <p>请设置新口令并重复输入。检查通过后，按站点要求填写邀请码，再确认上传本机导航。</p>
@@ -974,67 +1340,56 @@ function Home({app,root,revision,onReady}) {
             <button className="primary" onClick={save}>重试保存</button>
             <button className="plain" onClick={dismiss}>返回编辑</button>
         </div>}
-        {panel==='管理引擎'&&!editing&&<div className="stack">
-            <div className="rows engineSummary">{config.searchEngines.map(e=><p key={e.id}>
-                <b>{e.name}</b>{e.id===config.searchEngine?' · 默认':''}<small>{e.url}</small>
-            </p>)}</div>
-            <button className="primary" onClick={()=>edit('localEnginesDetails')}>编辑搜索引擎</button>
-            <button className="plain" onClick={()=>show('偏好设置')}>返回设置</button>
-        </div>}
-        {panel==='管理引擎'&&editing&&<div className="stack">
-            <div className="rows">{config.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
-                <button data-return-key={'engine:'+e.id} onClick={()=>{setEngineId(e.id);show('编辑引擎')}}><span><b>{e.name}</b><small>{e.url}</small></span>{e.id===config.searchEngine&&<em className="tag">默认</em>}</button>
-                <button disabled={!i} aria-label={'上移 '+e.name} onClick={()=>moveEngine(i,-1)}>↑</button>
-                <button disabled={i===config.searchEngines.length-1} aria-label={'下移 '+e.name} onClick={()=>moveEngine(i,1)}>↓</button>
+        {panel==='管理引擎'&&engineDraft&&<div className="stack">
+            <div className="rows engineListEditor" inert={engineBusy}>{engineDraft.searchEngines.map((e,i)=><div className="engineRow" key={e.id}>
+                <button data-return-key={'engine:'+e.id}
+                    {...sortProps(root,drag,'engine',e.id,target=>{
+                        const to=engineDraft.searchEngines.findIndex(item=>item.id===target)
+                        if(to>=0)moveEngine(i,to-i)
+                    })}
+                    onKeyDown={event=>{
+                        if(event.altKey&&['ArrowUp','ArrowDown'].includes(event.key)){
+                            event.preventDefault()
+                            moveEngine(i,event.key==='ArrowUp'?-1:1)
+                            requestAnimationFrame(()=>root.activeElement?.scrollIntoView({block:'nearest'}))
+                        }
+                    }}
+                    onClick={()=>{setEngineId(e.id);show('编辑引擎')}}>
+                    <span className="dragHandle" aria-hidden="true"><i>{Array.from(e.name)[0]?.toUpperCase()}</i></span>
+                    <span className="engineName"><b className="label">{e.name}</b><small>{e.url}</small></span>
+                    {e.id===engineDraft.searchEngine&&<em className="tag">默认</em>}
+                </button>
+                <button disabled={!i} aria-label={'上移 '+e.name} onClick={()=>moveEngine(i,-1)}><Icon id="left"/></button>
+                <button disabled={i===engineDraft.searchEngines.length-1} aria-label={'下移 '+e.name} onClick={()=>moveEngine(i,1)}><Icon id="right"/></button>
             </div>)}</div>
-            <button className="plain" data-return-key="add-engine" disabled={config.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
-            <div className="actions"><button className="plain" onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>
+            <small>拖动手柄排序，或按 Alt + ↑ / ↓。点击名称编辑。</small>
+            <button className="plain" data-return-key="add-engine" disabled={engineBusy||engineDraft.searchEngines.length>=50} onClick={()=>{setEngineId(null);show('添加引擎')}}>添加引擎</button>
+            {issue&&<p role="alert">{issue}</p>}
+            {engineSession?<div className="actions">
+                <button className="plain" disabled={engineBusy} onClick={()=>closeEngineList()}>{engineDirty?'取消':'返回设置'}</button>
+                <button className="primary" disabled={engineBusy||!engineDirty} onClick={saveEngines}>{engineBusy?'保存中…':'保存'}</button>
+            </div>:<div className="actions"><button className="plain" onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>}
         </div>}
-        {editing&&['添加引擎','编辑引擎'].includes(panel)&&<form className="stack" onSubmit={changeEngine}>
+        {engineDraft&&['添加引擎','编辑引擎'].includes(panel)&&<form className="stack" onSubmit={changeEngine}>
             <label>引擎名称<input name="name" required maxLength={200} defaultValue={selected?.name||''}/></label>
             <label>搜索地址<input name="url" required defaultValue={selected?selected.url+'{q}':''} placeholder="https://duckduckgo.com/?q={q}"/></label>
             <small>使用 HTTP 或 HTTPS 地址，末尾可用 {'{q}'} 标记关键词。</small>
-            {engineId===config.searchEngine&&<small>请先将其他引擎设为默认，再删除此引擎。</small>}
-            <label className="tick">设为默认引擎<input name="defaultOn" type="checkbox" role="switch" defaultChecked={engineId===config.searchEngine} disabled={engineId===config.searchEngine}/></label>
+            {engineId===engineDraft.searchEngine&&<small>请先将其他引擎设为默认，再删除此引擎。</small>}
+            <label className="tick">设为默认引擎<input name="defaultOn" type="checkbox" role="switch" defaultChecked={engineId===engineDraft.searchEngine} disabled={engineId===engineDraft.searchEngine}/></label>
             {issue&&<p role="alert">{issue}</p>}
             <button type="submit" className="primary">应用到草稿</button>
             <div className="actions"><button type="button" className="plain" onClick={()=>leaveForm('管理引擎')}>返回</button>
-                {selected&&<button type="button" className="danger" data-return-key="delete-engine" disabled={engineId===config.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
+                {selected&&<button type="button" className="danger" data-return-key="delete-engine" disabled={engineId===engineDraft.searchEngine} onClick={()=>leaveForm('删除引擎')}>删除引擎</button>}</div>
         </form>}
-        {panel==='删除引擎'&&editing&&selected&&<div className="stack">
+        {panel==='删除引擎'&&engineDraft&&selected&&<div className="stack">
             <p>从草稿中移除「{selected.name}」？</p>
             <button className="danger" onClick={()=>{
-                if(engineId!==config.searchEngine)config.searchEngines=config.searchEngines.filter(e=>e!==selected)
+                if(engineWritable()&&engineId!==engineDraft.searchEngine)engineDraft.searchEngines=engineDraft.searchEngines.filter(e=>e!==selected)
                 show('管理引擎')
             }}>确认删除</button><button className="plain" onClick={()=>show('编辑引擎')}>取消</button>
         </div>}
-        {panel==='导航备份'&&<div className="stack">
-            <small>文件上限 1 MiB。导入前可预览，确认覆盖后保留本机恢复点。</small>
-            <input type="file" hidden ref={file} onChange={e=>{
-                const source=e.target.files?.[0]
-                e.target.value=''
-                if(source&&app.canEditHome()){dismiss();app.importLocalNavigation(source)}
-            }}/>
-            <button className="choose plain" onClick={()=>chooseFile('.json,.html,.htm')}>＋ 选择 JSON、恢复包或 HTML 文件</button>
-            <div className="rows">{[
-                ['导出 JSON','分类、链接、搜索引擎和主题偏好','localExportBtn'],
-                ['导出 HTML','用于迁移到浏览器，仅保留分类与链接','localHtmlBtn'],
-                ['恢复 JSON','校验配置格式后预览覆盖范围','.json'],
-                ['合并 HTML','去重、跳过无效链接并追加','.html,.htm'],
-                ['恢复站点默认导航','以当前站点默认配置替换本机导航','localResetBtn'],
-                ...(app.localPrevious?[['撤销上一操作','预览最近一次保存前的导航','localUndoBtn']]:[]),
-                ...(app.localCheckpoint?[['导出恢复点',app.checkpointLabel(app.localCheckpoint),'localCheckpointExport'],
-                    ['恢复此版本','预览恢复点中的导航','localCheckpointRestore']]:[])
-            ].map(([label,sub,id])=><div className="backupItem" key={id}>
-                {id==='localExportBtn'&&<h3>导出</h3>}{id==='.json'&&<h3>导入</h3>}{id==='localResetBtn'&&<h3>恢复与撤销</h3>}
-                <button onClick={()=>{
-                if(!app.canEditHome())return
-                if(id.startsWith('.'))return chooseFile(id)
-                dismiss()
-                byId(id).click()
-            }}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button></div>)}</div>
-            <button className="plain" onClick={()=>show(editing?'':'偏好设置')}>{editing?'返回编辑':'返回设置'}</button>
-        </div>}
+        {panel==='导航备份'&&<BackupPanel app={app} config={config} editing={editing} dismiss={dismiss}
+            fromSync={backupFromSync.current} back={()=>show(editing?'':backupFromSync.current?'多端同步':'偏好设置')}/>}
         {panel==='删除分类'&&editing&&category&&<div className="stack">
             <p>删除「{category.name}」及其中的 {category.bookmarks.length} 个书签？保存后将从所有视图移除，已连接的设备也会同步此修改。</p>
             {config.categories.length<2?<p role="alert">至少保留一个分类</p>:
@@ -1055,23 +1410,36 @@ function Home({app,root,revision,onReady}) {
         </div>}
         {panel==='切换引擎'&&<>
  <div className="engineList" onKeyDown={e=>{
+ if(e.key==='Tab'&&!e.shiftKey){
+    e.preventDefault()
+    modal.current.querySelector('.engineOptions button').focus()
+    return
+ }
  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
  e.preventDefault()
  const items=Array.from(e.currentTarget.querySelectorAll('button'))
  const i=items.indexOf(e.target)
  items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
  }}>
- {data.engines.map(x=><button key={x.id} title={x.name} aria-pressed={x.id===engine.id} onClick={()=>pickEngine(x.id)}><span>{x.name}</span>{x.id===engine.id&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10l4 4 8-9"/></svg>}</button>)}
+ {data.engines.map(x=><button key={x.id} title={x.name} tabIndex={x.id===engine.id?0:-1} aria-pressed={x.id===engine.id} onClick={()=>pickEngine(x.id)}><span>{x.name}</span>{x.id===engine.id&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10l4 4 8-9"/></svg>}</button>)}
  </div>
  <div className="engineOptions">
             <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
         </div></>}
-        {panel==='偏好设置'&&<div className="stack">
-            <div className="rows">{rows.map(([label,sub])=><button key={label} disabled={iconBusy} data-return-key={label} onClick={()=>view(label)}><span><b>{label}</b><small>{sub}</small></span><em>›</em></button>)}</div>
-            <label className="tick">分类目录<input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
-            {app.canEditHome()&&<label className="tick">显示网站图标<input type="checkbox" role="switch" checked={config.showBookmarkIcons}
+        {panel==='偏好设置'&&<div className="stack preferences">
+            <div className="rows settingsRows">{rows.map(([label,sub,icon])=><button key={label} disabled={iconBusy||(label==='搜索引擎'&&(!!pendingSave||app.localSettingsSaving))} data-return-key={label} onClick={()=>view(label)}><Icon id={icon}/><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
+            <div className="quickSettings" role="group" aria-label="快捷设置">
+            <label className="tick viewSetting">
+                <Icon id={prefs.dir?'list':'grid'}/>
+                <span>分类目录<small aria-hidden="true">{prefs.dir?'按分类展开，可单独折叠':'网格排列，按分类筛选'}</small></span>
+                <input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
+            {app.canEditHome()&&<label className="tick viewSetting">
+                <Icon id={config.showBookmarkIcons?'image':'type'}/>
+                <span>显示网站图标<small aria-hidden="true">{config.showBookmarkIcons?'图标与名称':'仅显示书签名称'}</small></span>
+                <input type="checkbox" role="switch" checked={config.showBookmarkIcons}
                 disabled={iconBusy||!!pendingSave||app.localSettingsSaving} onChange={e=>toggleIcons(e.target.checked)}/></label>}
-            {app.canEditHome()&&config.showBookmarkIcons&&<button className="plain" disabled={iconBusy||!!pendingSave} onClick={async()=>{
+            </div>
+            {app.canEditHome()&&config.showBookmarkIcons&&<button className="plain clearIcons" disabled={iconBusy||!!pendingSave} onClick={async()=>{
                 try{
                     await app.ensureBookmarkIcons()
                     await app.clearBookmarkIconCache()
@@ -1082,10 +1450,7 @@ function Home({app,root,revision,onReady}) {
         </div>}
         {panel==='外观与布局'&&<div className="stack">
             <div className="wallSetting" role="group" aria-label="壁纸设置" aria-busy={wallBusy}>
-                <strong>壁纸设置</strong>
-                <div className="wallSample" style={{background:wall.background}}>
-                    <span>{custom?'自定义壁纸':'晨山'}</span>
-                </div>
+                <LayoutSample wall={wall} custom={custom} clock={prefs.clock} directory={directory} icons={config.showBookmarkIcons}/>
                 <small>仅保存在此浏览器，可存一张静态 JPG、PNG 或 WebP 图片，最大 5 MiB。</small>
                 <div className="actions">
                     <label className="importFile">{wallBusy?'处理中…':custom?'替换壁纸':'上传壁纸'}
@@ -1099,6 +1464,12 @@ function Home({app,root,revision,onReady}) {
                 </div>
                 {wallError&&<p role="alert">{wallError}</p>}
             </div>
+            <LayoutChoices label="导航视图" options={[['grid','网格视图'],['list','目录视图']]} value={directory}
+                onChange={value=>editing?setDraftDir(value):change('dir',value)}/>
+            {app.canEditHome()&&<LayoutChoices label="书签样式" options={[['type','仅文字'],['image','显示图标']]} value={config.showBookmarkIcons===true}
+                disabled={iconBusy||!!pendingSave||app.localSettingsSaving}
+                onChange={value=>{if(editing){config.showBookmarkIcons=value;redraw(n=>n+1)}else toggleIcons(value)}}/>}
+            {issue&&<p role="alert">{issue}</p>}
             <label className="tick">显示时钟与日期<input type="checkbox" role="switch" checked={prefs.clock} onChange={()=>change('clock',!prefs.clock)}/></label>
             {editing?<div className="actions"><button className="plain" onClick={dismiss}>返回编辑</button><button className="primary" onClick={save}>保存</button></div>:
                 <div className="actions"><button className="plain" onClick={()=>show('偏好设置')}>返回设置</button><button className="primary" onClick={dismiss}>完成</button></div>}
@@ -1115,7 +1486,7 @@ async function attachStyles(root,signal){
         return (await response.text()).replaceAll(':root',':host')
     }))
     const style=document.createElement('style')
-    style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:var(--pabu-text-label)/1.45 var(--pabu-font-ui);-webkit-font-smoothing:antialiased}.logo{background:#30517c}.logo img{width:70%;height:70%;object-fit:contain}'
+    style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:var(--pabu-text-label)/1.45 var(--pabu-font-ui);-webkit-font-smoothing:antialiased}.logo{background:var(--pabu-pop-hover)}.logo img{width:70%;height:70%;object-fit:contain}'
     root.append(style)
     style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
 }

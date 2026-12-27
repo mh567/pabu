@@ -91,6 +91,17 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
 
     assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'list');
     assert.equal(await page.locator('.pa-title h1').innerText(),'站点导航');
+    const filter=page.locator('#adminPanelSite .site-tools input');
+    const entries=page.locator('.site-rows .pa-link');
+    const address=await entries.first().locator('small').textContent();
+    await filter.fill(address);
+    assert.ok(await entries.first().isVisible());
+    await filter.fill('no-such-item.invalid/empty-result');
+    assert.equal(await page.locator('.site-rows .pa-link:not([hidden])').count(),0);
+    await page.locator('.site-results button').click();
+    assert.equal(await filter.inputValue(),'');
+    assert.ok(await filter.evaluate(el=>el===document.activeElement));
+    assert.equal(await page.locator('.site-rows .pa-link:not([hidden])').count(),await entries.count());
     await page.locator('[data-site-view="canvas"]').click();
     assert.equal(await page.locator('#siteCanvas').getAttribute('data-view'),'canvas');
     for (const width of [320, 390, 768, 1440]) {
@@ -106,32 +117,40 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     }
     await page.locator('#siteThemeSwitcherTrigger').click();
     await page.locator('#siteThemeSwitcher [data-site-theme="classic"]').click();
-    assert.equal(await page.locator('html').getAttribute('data-theme-style'),'liquid','站点草稿不改变新版后台的主题');
-    assert.equal(await page.locator('#themeStyleSelect').evaluate(el => el.value), 'classic', '画布主题与设置同步');
+    try {
+        assert.equal(await page.locator('html').getAttribute('data-theme-style'),'liquid','站点草稿不改变新版后台的主题');
+        assert.equal(await page.locator('#themeStyleSelect').evaluate(el => el.value), 'classic', '画布主题与设置同步');
 
-    assert.equal(await page.locator('#adminTabSettings').getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('#saveBtn').innerText(), '保存设置');
-    await page.locator('#themeStyleSelectButton').click();
-    await page.waitForSelector('#themeStyleSelectMenu', { state: 'visible' });
-    await page.locator('#themeStyleSelectMenu').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
-    const themeButtonBox = await page.locator('#themeStyleSelectButton').boundingBox();
-    const themeMenuBox = await page.locator('#themeStyleSelectMenu').boundingBox();
-    assert.ok(Math.abs(themeMenuBox.width - Math.max(themeButtonBox.width, 120)) <= 1,
-        `后台主题下拉宽度应取按钮宽度与 120px 的较大者，实际 ${themeMenuBox.width}`);
-    assert.equal(await page.locator('#themeStyleSelectMenu').evaluate(el => getComputedStyle(el).borderRadius), '12px', '后台下拉使用统一下拉材质');
-    await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#adminTabSettings').getAttribute('aria-selected'), 'true');
+        assert.equal(await page.locator('#saveBtn').innerText(), '保存设置');
+        await page.locator('#themeStyleSelectButton').click();
+        await page.waitForSelector('#themeStyleSelectMenu', { state: 'visible' });
+        await page.locator('#themeStyleSelectMenu').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
+        const themeButtonBox = await page.locator('#themeStyleSelectButton').boundingBox();
+        const themeMenuBox = await page.locator('#themeStyleSelectMenu').boundingBox();
+        assert.ok(Math.abs(themeMenuBox.width - Math.max(themeButtonBox.width, 120)) <= 1,
+            `后台主题下拉宽度应取按钮宽度与 120px 的较大者，实际 ${themeMenuBox.width}`);
+        const { radius, expected } = await page.locator('#themeStyleSelectMenu').evaluate(el => ({
+            radius: getComputedStyle(el).borderRadius,
+            expected: getComputedStyle(document.documentElement).getPropertyValue('--pabu-pop-radius').trim()
+        }));
+        assert.ok(expected, '缺少全局浮层圆角变量');
+        assert.equal(radius, expected, '后台下拉使用统一下拉材质');
+        await page.keyboard.press('Escape');
 
-    await page.locator('#adminTabSite').click();
-    assert.equal(await page.locator('#editHomepageBtn').count(), 0, '不再跳到首页编辑');
-    assert.equal(await page.locator('#adminTabSite').innerText(), '站点导航');
-    assert.equal(await page.locator('#adminTabSync').innerText(), '同步用户');
-    assert.equal(await page.locator('.pa-title button').innerText(), '预览发布 ↗');
-
-    // 仅本例切换了站点主题，经正式离开确认放弃。
-    assert.equal(await page.evaluate(() => window.app.configDirty), true);
-    await page.locator('#cancelBtn').click();
-    await page.getByRole('button', { name: '确认离开', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/');
-    await page.locator('#v3Home .rail').waitFor();
-    assert.ok(await page.evaluate(() => !app.configDirty && !app.originalSiteDraft));
+        await page.locator('#adminTabSite').click();
+        assert.equal(await page.locator('#editHomepageBtn').count(), 0, '不再跳到首页编辑');
+        assert.equal(await page.locator('#adminTabSite').innerText(), '站点导航');
+        assert.equal(await page.locator('#adminTabSync').innerText(), '同步用户');
+        assert.equal(await page.locator('.pa-title button').innerText(), '预览发布 ↗');
+        assert.equal(await page.evaluate(() => window.app.configDirty), true);
+    } finally {
+        // 仅放弃本例创建的临时主题草稿，失败时也走正式确认流程。
+        if (await page.locator('#themeStyleSelectMenu').isVisible()) await page.keyboard.press('Escape');
+        await page.locator('#cancelBtn').click();
+        await page.getByRole('button', { name: '确认离开', exact: true }).click();
+        await page.waitForURL(url => url.pathname === '/');
+        await page.locator('#v3Home .rail').waitFor();
+        assert.ok(await page.evaluate(() => !app.configDirty && !app.originalSiteDraft));
+    }
 });

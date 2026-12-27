@@ -97,7 +97,7 @@ export function palette(data) {
         linear:true,top:upper.average,bottom:lower.average,upper,lower}
 }
 
-function sample(image,aspect=image.width/image.height) {
+function sample(image,aspect=image.width/image.height,visible=false) {
     const canvas=document.createElement('canvas')
     canvas.width=canvas.height=48
     const ctx=canvas.getContext('2d')
@@ -106,7 +106,11 @@ function sample(image,aspect=image.width/image.height) {
     const w=Math.min(image.width,image.height*aspect)
     const h=Math.min(image.height,image.width/aspect)
     ctx.drawImage(image,(image.width-w)/2,(image.height-h)/2,w,h,0,0,48,48)
-    return palette(ctx.getImageData(0,0,48,48).data)
+    const pixels=ctx.getImageData(0,0,48,48).data
+    const result=palette(pixels)
+    // Keep the visible crop in memory only. The stored record has no pixel grid.
+    if (visible) result.pixels=pixels
+    return result
 }
 
 export async function validate(file) {
@@ -172,7 +176,7 @@ export function watchWallpaper(render,report=()=>{}) {
         try {
             const image=await createImageBitmap(source.blob)
             try {
-                if (!disposed && current===source) render({...source,...sample(image,innerWidth/innerHeight)},url)
+                if (!disposed && current===source) render({...source,...sample(image,innerWidth/innerHeight,true)},url)
             } finally { image.close() }
         } catch { if (!disposed && current===source) report(invalid) }
     }
@@ -237,4 +241,32 @@ export function watchWallpaper(render,report=()=>{}) {
             root.style.removeProperty('--wall-hue')
         }
     }
+}
+
+// Use the same centre/cover crop as the private home. A flat tint or a
+// preview without a photograph never needs access to the original file.
+export function surfaceTone(el,pixels,previous) {
+    if (!pixels) return document.documentElement.hasAttribute('data-wall-light') ? 'light' : 'dark'
+    const box=el.getBoundingClientRect()
+    const samples=[]
+    const cell=(n,size)=>Math.min(47,Math.max(0,Math.floor(n*48/size)))
+    for (const y of [.1,.5,.9]) for (const x of [.1,.5,.9]) {
+        const i=4*(cell(box.top+box.height*y,innerHeight)*48+cell(box.left+box.width*x,innerWidth))
+        samples.push([pixels[i]/255,pixels[i+1]/255,pixels[i+2]/255])
+    }
+    const median=samples.map(rgb=>luminance(rgb)).sort((a,b)=>a-b)[4]
+    const tone=median>=.22?'light':median<=.16?'dark':previous||surfaceTone(el,null)
+    const light=tone==='light'
+    // Include a pressed row, the specular highlight and secondary text.
+    const menu=el.matches('.picker')
+    let alpha=menu ? (light ? .56 : .74) : (light ? .72 : .82)
+    const ink=light ? (menu ? .011 : .058) : (menu ? 1 : .68)
+    function safe(rgb) {
+        const bg=light?luminance(rgb,(1-alpha)*.89,alpha*.89):
+            luminance(rgb,(1-alpha)*.8*.86,(alpha*.067*.8+.2)*.86+.14)
+        return light?(bg+.05)/(ink+.05)>=4.5:(ink+.05)/(bg+.05)>=4.5
+    }
+    while(alpha<1 && !samples.every(safe)) alpha=Math.min(1,alpha+.08)
+    el.style.setProperty('--surface-opacity',String(alpha))
+    return tone
 }

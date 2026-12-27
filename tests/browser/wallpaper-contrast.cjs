@@ -18,7 +18,8 @@ async function pixels(page,locator,name){
     if(process.env.PABU_EVIDENCE)fs.writeFileSync(path.join(process.env.PABU_EVIDENCE,name+'.png'),shot);
     const original=await locator.evaluate(el=>{
         const style=el.getAttribute('style');
-        el.style.setProperty('-webkit-text-fill-color','transparent','important');
+        if(el.matches('.catHead span:has(svg)'))el.style.opacity='0';
+        else el.style.setProperty('-webkit-text-fill-color','transparent','important');
         return style;
     });
     let background;
@@ -282,13 +283,14 @@ test('缺少 randomUUID 的 HTTP 页面新增引擎后重载',async t=>{
     const click=name=>dialog.getByRole('button',{name}).click();
     await home.locator('[aria-label="偏好设置"]').click();
     await click(/^搜索引擎/);
-    await click('编辑搜索引擎');
+    assert.equal(await home.locator('.editActions').count(),0);
     await click('添加引擎');
     await dialog.locator('[name=name]').fill('局域搜索');
     await dialog.locator('[name=url]').fill(site.base+'/search?q={q}');
     await click('应用到草稿');
     await dialog.getByText('局域搜索',{exact:true}).waitFor();
     await dialog.locator('.actions .primary').click();
+    await dialog.getByText('偏好设置',{exact:true}).waitFor();
     await home.locator('[aria-label="编辑导航"]').waitFor();
     await page.reload();
     await home.locator('.screen .engine').click();
