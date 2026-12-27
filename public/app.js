@@ -7186,14 +7186,34 @@
                     const value = find('textarea').value.trim();
                     if (!value) return find('textarea').focus();
                     const button = event.currentTarget;
+                    const session = this.pasteSession;
+                    const keyboard = event.detail === 0 && document.activeElement === button;
+                    const watch = keyboard ? new AbortController() : null;
+                    if (watch) {
+                        // 经典保护框先接管焦点。请求发出后，用户移开再失焦也不应被拉回。
+                        const cancel = () => watch.abort();
+                        const options = { capture: true, signal: watch.signal };
+                        document.addEventListener('focusin', () => {
+                            if (this.pasteRequest) cancel();
+                        }, options);
+                        document.addEventListener('pointerdown', cancel, options);
+                        window.addEventListener('blur', cancel, { signal: watch.signal });
+                    }
                     button.disabled = true;
                     button.setAttribute('aria-busy', 'true');
+                    let failed = false;
                     try {
-                        if (this.v3) await this.sendProtectedText(root, value);
-                        else await this.showPasteOptions(value);
+                        const result = this.v3 ? await this.sendProtectedText(root, value) : await this.showPasteOptions(value);
+                        failed = result === false;
                     } finally {
                         button.disabled = false;
                         button.setAttribute('aria-busy', 'false');
+                        const retry = failed && watch && !watch.signal.aborted;
+                        watch?.abort();
+                        if (retry && this.workspace === root && this.pasteSession === session &&
+                            document.activeElement === document.body && document.hasFocus() && button.getClientRects().length) {
+                            button.focus({ preventScroll: true });
+                        }
                     }
                 };
                 const file = find('input[type=file]');
@@ -7356,7 +7376,7 @@
             $('[data-pin-error]', root).hidden = !invalid;
             if (invalid) return field.focus();
             field.value = '';
-            await this.createPaste(content, pin, { ttlMinutes });
+            return this.createPaste(content, pin, { ttlMinutes });
         }
 
         async showPasteOptions(content) {
@@ -7398,9 +7418,9 @@
 
             // 默认档位不传额外参数，保持既有 createPaste 两参数契约
             if (!pin && ttlMinutes === 5) {
-                await this.createPaste(content, null);
+                return this.createPaste(content, null);
             } else {
-                await this.createPaste(content, pin, { ttlMinutes });
+                return this.createPaste(content, pin, { ttlMinutes });
             }
         }
 
@@ -7457,9 +7477,12 @@
                     }, data.code === id ? data.revokeToken : null);
                 } else {
                     this.showToast((data && data.error) || '创建分享失败', 'error');
+                    return false;
                 }
             } catch (e) {
-                if (current()) this.showToast('创建分享失败: ' + e.message, 'error');
+                if (!current()) return;
+                this.showToast('创建分享失败: ' + e.message, 'error');
+                return false;
             } finally {
                 input?.removeEventListener?.('input', onInput);
                 if (current()) this.pasteRequest = null;

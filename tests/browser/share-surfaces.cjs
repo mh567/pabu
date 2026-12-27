@@ -334,3 +334,43 @@ for (const width of [1440,390]) test('壁纸收发与帮助浮层 '+width,async 
     }
     assert.ok(checks.every(Boolean),'壁纸下需解析全部颜色，文字最低对比度 4.5');
 });
+
+for(const route of ['/','/share','/classic/','/classic/share'])test('键盘重试 '+route,async t=>{
+    const {installation}=require('../helpers/installation');
+    const {chromium}=require('../helpers/browser-host.cjs');
+    const site=await installation(t);
+    await site.start();
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const ctx=await browser.newContext({serviceWorkers:'block'});
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(7000);
+    const desk=page.locator('.share-desk'),send=desk.locator('[data-send]'),editor=desk.locator('textarea');
+    let posts=0;
+    await page.route(site.base+'/api/p',r=>{
+        posts++;
+        return r.fulfill({status:503,json:{error:'模拟服务不可用'}});
+    });
+    await page.goto(site.base+route);
+    if(route==='/')await page.locator('#v3Home .shareAction').click();
+    if(route==='/classic/')await page.locator('#captionPickup').click();
+    await desk.locator('[data-tab=text]').click();
+    const text='重试草稿';
+    await editor.fill(text);
+    try{
+        await send.focus();
+        for(let attempt=1;attempt<=2;attempt++){
+            await page.keyboard.press('Enter');
+            if(route.includes('classic'))await page.locator('.ui-dialog:visible button[type=submit]').press('Enter');
+            await page.locator('#toast[data-state=error]').waitFor();
+            await desk.locator('[data-send]:enabled').waitFor();
+            assert.equal(posts,attempt);
+            assert.equal(await editor.inputValue(),text);
+            assert.ok(await send.evaluate(e=>e===document.activeElement),'键盘提交失败后应可直接重试');
+            if(attempt===1)await page.locator('#toast').waitFor({state:'hidden'});
+        }
+    }finally{
+        if(await editor.inputValue()===text)await editor.fill('');
+        await ctx.checkIdle();
+    }
+});
