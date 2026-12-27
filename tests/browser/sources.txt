@@ -114,6 +114,7 @@ tests/browser/engine-dropdown.cjs
 tests/browser/expanded.cjs
 tests/browser/group-layout.cjs
 tests/browser/local-navigation.cjs
+tests/browser/active-rollback.cjs
 tests/browser/receipt-targets.cjs
 tests/browser/rtc-fallback.cjs
 tests/browser/rtc-throughput.cjs
