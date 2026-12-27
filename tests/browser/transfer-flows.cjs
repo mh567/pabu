@@ -320,6 +320,11 @@ function suite(app, b, name) {
         try {
             await pickup(r, code, stand);
             await r.locator('.rtc-file').waitFor();
+            if (process.env.PABU_RTC_V2 === 'fixed') {
+                await r.locator('[data-action=download]').waitFor();
+                assert.equal(await s.locator('[data-action=send]').count(),0);
+                await r.click('[data-action=download]');
+            }
             await s.waitForSelector('[data-action=send]', { timeout: 30000 });
             await r.waitForSelector('.rtc-verify strong', { timeout: 20000 });
         } finally {
@@ -484,7 +489,7 @@ function suite(app, b, name) {
             });
             const v = await p.innerText('.rtc-stats');
             const percent = await p.locator('.rtc-progress span').evaluate((x) => parseFloat(x.style.width));
-            assert.ok(/局域网直连|NAT 打洞/.test(v) && /RTT/.test(v) && percent > 0 && percent < 100);
+            assert.ok(/设备直连|NAT 打洞/.test(v) && /RTT/.test(v) && percent > 0 && percent < 100);
             log('measured', { role: p === s ? 'send' : 'receive', percent, stats: v });
             await shot(p, p === s ? 'sending' : 'receiving');
         }
@@ -727,7 +732,7 @@ function suite(app, b, name) {
         const target = await r.locator('[data-action=save-target]').isVisible();
         const supports = await r.evaluate(() => typeof showSaveFilePicker === 'function' && isSecureContext);
         log('save picker offered', { supports, target });
-        assert.equal(target, supports);
+        assert.equal(target, process.env.PABU_RTC_V2 === 'fixed' ? false : supports);
         await download(r, { click: () => s.click('[data-action=send]') }, 'success.bin', data);
         await s.waitForFunction(() => RtcTransfer.finished);
         await finishDirect(r, code);

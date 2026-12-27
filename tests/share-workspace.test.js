@@ -1175,3 +1175,13 @@ test('无 PIN 文本临时失败允许主动重试，消耗后不能重试',asyn
     retry.onclick();
     assert.equal(calls,2);
 });
+
+test('C06 direct-only configuration failure cannot enter relay flow',async()=>{
+    const {app}=home();
+    const notices=[];
+    app.showToast=message=>notices.push(message);
+    app.ensureRtcTransfer=async()=>({directOnly:true,isSupported:()=>true,share:async()=>({reason:'config'})});
+    app.shareFileRelay=()=>assert.fail('unexpected relay');
+    await app.shareFile({size:1});
+    assert.match(notices[0],/配置/);
+});

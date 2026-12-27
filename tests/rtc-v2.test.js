@@ -154,3 +154,34 @@ test('B07 both mixed directions use legacy, signal2 alone accepts legacy receipt
         assert.equal((await post('send',{...ref,message:{type:'control',event:'received'}},b.token)).closed,true);
     }
 });
+
+test('R07 R08 concurrent HTTP cancellation, completion and replay bind one terminal',async t=>{
+    const site=await installation(t,{env:{PABU_RTC_V2:'fixed',PABU_RTC_POLL_TIMEOUT:'50'}});
+    await site.start();
+    const post=(route,body,token)=>site.request('/api/rtc/'+route,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+    for(const size of [0,268435457]){
+        assert.equal((await post('room',{size,caps})).status,size?413:400);
+    }
+    for(const reverse of [false,true]){
+        const a=await (await post('room',{size:268435456,caps})).json();
+        const {code}=a;
+        const b=await (await post('join',{code,caps})).json();
+        const ref={code,pairSeq:b.pairSeq,transferId,generation:0};
+        assert.equal((await post('send',{...ref,message:start},a.token)).status,200);
+        const finish=()=>post('send',{...ref,message:received},b.token);
+        const cancel=()=>post('send',{...ref,message:{type:'control',event:'cancel'}},a.token);
+        const replies=await Promise.all(reverse?[finish(),cancel()]:[cancel(),finish()]);
+        assert.equal(replies.filter(r=>r.ok).length,1);
+        const check=async(token,fields=ref)=>(await post('result',fields,token)).json();
+        const result=await check(a.token);
+        assert.equal(result.state,'finished');
+        assert.deepEqual(await check(b.token),result);
+        assert.equal((await check(b.token,{...ref,pairSeq:b.pairSeq+1})).state,'unknown');
+        assert.equal((await check('fixture')).state,'unknown');
+        assert.equal((await finish()).ok,result.reason==='received');
+        assert.equal(result.outcome,result.reason==='received'?'disk_closed':undefined);
+        const poll=await (await post('poll',{code,after:1},a.token)).json();
+        assert.equal(poll.messages.length,1);
+        assert.equal(poll.messages[0].event,result.reason);
+    }
+});

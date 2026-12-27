@@ -3073,3 +3073,257 @@ test('B03 short TTL cannot start and an expired binding ignores successful ICE',
         if(!late)assert.match(views.at(-1).status,/有效期/);
     }
 });
+
+const fixedId='0123456789abcdef0123456789abcdef';
+function fixedClient(mode,respond,size=1){
+    const ctx=client(mode,respond);
+    const {c}=ctx;
+    Object.assign(c,{dc:channel(),pc:{sctp:{maxMessageSize:16384},close(){}},sas:'ABCD',
+        pairSeq:1,room:{size},config:{maxFileBytes:268435456},incoming:{size},receivedBytes:0,expected:null,
+        receivedChunks:[],link:{enabled:true,fixed:true,policy:'direct-or-turn'}});
+    c.dc.bufferedAmount=0;
+    c.file.size=size;
+    c.file.slice=(start,end)=>({arrayBuffer:async()=>new ArrayBuffer(end-start)});
+    c.beginTrace();
+    c.openFixed(fixedId);
+    ctx.frame=(type,fields={})=>c.onChannelMessage(JSON.stringify({type,transferId:fixedId,...fields}));
+    if(mode==='receive')ctx.frame('prepare',{size});
+    return ctx;
+}
+
+test('C01 R03 zero reads until user action and confirmed start',async()=>{
+    const ack=gate();
+    const {c,frame,calls}=fixedClient('send',()=>ack.promise);
+    let reads=0;
+    c.file.slice=()=>({arrayBuffer:async()=>{reads++;return new ArrayBuffer(1);}});
+    await c.startSending();
+    assert.equal(calls.length,0);
+    frame('ready',{mode:'download',limit:1});
+    assert.equal(reads,0);
+    const run=c.startSending();
+    await tick();
+    assert.equal(reads,0);
+    ack.resolve(Response.json({ok:true,closed:false}));
+    await run;
+    assert.equal(reads,1);
+    assert.deepEqual(c.dc.sent.map(x=>typeof x==='string'?JSON.parse(x).type:'chunk'),['prepare','meta','chunk','done']);
+    assert.equal(c.finished,false);
+    c.close({keepRoom:true});
+});
+
+test('C02 R03 late start and duplicate done cannot repeat download or receipt',async()=>{
+    const {c,calls,frame}=fixedClient('receive',()=>Response.json({ok:true,closed:true}));
+    c.readyFixed('download');
+    frame('meta',{size:1});
+    c.handleControl({event:'start',transferId:fixedId});
+    c.onChannelMessage(new Uint8Array([42]));
+    frame('done');frame('done');
+    await c.termination;
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].message.outcome,'download_requested');
+    assert.equal(calls[0].message.transferId,fixedId);
+});
+
+test('C02 R06 disk result only after close, failures never download',async()=>{
+    for(const failure of ['write','close','none']){
+        const {c,calls,frame}=fixedClient('receive',()=>Response.json({ok:true,closed:true}));
+        const closing=gate();
+        c.writable={async write(){if(failure==='write')throw Error('full');},async close(){await closing.promise;if(failure==='close')throw Error('denied');},async abort(){}};
+        c.streaming=true;
+        c.readyFixed('disk');
+        frame('meta',{size:1});
+        c.onChannelMessage(new Uint8Array([42]));
+        frame('done');
+        await tick();
+        assert.equal(calls.length,0);
+        closing.resolve();
+        await tick();
+        assert.equal(calls.length,failure==='none'?1:0);
+        if(calls.length)assert.equal(calls[0].message.outcome,'disk_closed');
+    }
+});
+
+test('C04 R05 R14 stalled writer, full window, short tail and ordered drain',async()=>{
+    const budget=4194304;
+    const {c,calls,frame}=fixedClient('receive',()=>Response.json({ok:true,closed:true}),budget+1);
+    const write=gate();
+    let written=0;
+    c.writable={async write(data){await write.promise;written+=data.length;},async close(){},async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');
+    frame('meta',{size:budget+1});
+    for(let i=0;i<256;i++)c.onChannelMessage(new Uint8Array(16384));
+    assert.equal(c.diagnostics().peak,budget);
+    assert.equal(c.dc.sent.length,1);
+    write.resolve();await tick();
+    assert.equal(written,budget);
+    c.onChannelMessage(new Uint8Array([1]));
+    frame('done');await tick();
+    assert.equal(written,budget+1);
+    assert.equal(calls.length,1);
+});
+
+test('C04 invalid window, early binary and excess data stop',()=>{
+    for(const bad of ['ready','binary','zero','over']){
+        const {c,frame}=fixedClient(bad==='ready'?'send':'receive');
+        if(bad==='ready')frame('ready',{mode:'disk',limit:2});
+        else {
+            if(bad!=='binary'){c.readyFixed('download');frame('meta',{size:1});}
+            c.onChannelMessage(new Uint8Array(bad==='zero'?0:2));
+        }
+        assert.equal(c.dc,null);
+    }
+});
+
+test('C03 R07 result timeout never infers success and permits explicit query',async()=>{
+    let recovered=false;
+    const {c,frame,calls,advance,views}=fixedClient('send',call=>call.path.endsWith('/result') ?
+        Response.json(recovered?{state:'finished',reason:'received',outcome:'download_requested'}:{state:'unknown'}) :
+        Response.json({ok:true,closed:false}));
+    frame('ready',{mode:'download',limit:1});
+    await c.startSending();
+    await advance(120000);
+    assert.equal(c.finished,false);
+    assert.match(views.at(-1).status,/未知/);
+    recovered=true;
+    await c.verifyResult(c.flow);
+    assert.equal(c.finished,true);
+    assert.match(views.at(-1).status,/已发起浏览器下载/);
+    assert.equal(calls.filter(x=>x.message?.event==='start').length,1);
+});
+
+test('C03 R08 lost receipt response verifies local result with authenticated lookup',async()=>{
+    const {c,frame,views,calls}=fixedClient('receive',call=>{
+        if(call.path.endsWith('/result'))return Response.json({state:'finished',reason:'received',outcome:'download_requested'});
+        throw Error('lost');
+    });
+    c.overlay={};
+    c.readyFixed('download');
+    frame('meta',{size:1});
+    c.onChannelMessage(new Uint8Array([1]));
+    frame('done');
+    await c.termination;
+    assert.equal(calls.at(-1).path,'/api/rtc/result');
+    assert.match(views.at(-1).hint,/已核实/);
+});
+
+test('C05 R04 late picker stream is aborted on cancellation',async()=>{
+    const {c,win}=fixedClient('receive');
+    let aborted=0;
+    const stream=gate();
+    win.showSaveFilePicker=async()=>({createWritable:()=>stream.promise});
+    const picker=c.chooseSaveTarget();
+    await tick();
+    const dc=c.dc;
+    c.close({keepRoom:true});
+    stream.resolve({async abort(){aborted++;}});
+    await picker;
+    assert.equal(aborted,1);
+    assert.equal(dc.sent.length,0);
+});
+
+test('C05 no progress at 30 and 90 seconds',async()=>{
+    const {c,frame,advance,views}=fixedClient('receive');
+    c.readyFixed('download');frame('meta',{size:1});
+    c.progressStatus={};
+    c.flow.progress-=30001;
+    await advance(1000);
+    assert.match(c.progressStatus.textContent,/等待/);
+    c.flow.progress-=60001;
+    await advance(1000);
+    assert.equal(c.dc,null);
+    assert.match(views.at(-1).status,/停滞/);
+});
+
+test('C05 fingerprint change during start registration stops before body',async()=>{
+    const ack=gate();
+    const {c,frame}=fixedClient('send',()=>ack.promise);
+    const dc=c.dc;
+    frame('ready',{mode:'download',limit:1});
+    const sending=c.startSending();
+    c.pc.remoteDescription={sdp:'a=fingerprint:sha-256 00:AA'};
+    ack.resolve(Response.json({ok:true,closed:false}));
+    await sending;
+    assert.equal(c.dc,null);
+    assert.equal(dc.sent.length,1);
+});
+
+test('C04 one-byte remainder, smaller SCTP and wrong credit cannot increase budget',async()=>{
+    const {c,frame}=fixedClient('send',()=>Response.json({ok:true,closed:false}),1025);
+    c.pc.sctp.maxMessageSize=512;
+    frame('ready',{mode:'disk',limit:1025});
+    const dc=c.dc;
+    await c.startSending();
+    assert.deepEqual(dc.sent.filter(x=>typeof x!=='string').map(x=>x.byteLength),[512,512,1]);
+    c.close({keepRoom:true});
+    const ctx=fixedClient('send',undefined,5000000);
+    ctx.frame('ready',{mode:'disk',limit:4194304});
+    ctx.c.flow.phase='body';
+    ctx.frame('credit',{written:1,limit:4194305});
+    assert.equal(ctx.c.dc,null);
+});
+
+test('B03 refresh near expiry once even with simultaneous readiness checks',async()=>{
+    let now=0;
+    const {c,calls}=client('send',()=>Response.json({policy:'direct-or-turn',generation:0,
+        iceServers:[{urls:'turn:127.0.0.1:9'}],turnTtlMs:65000}),{now:()=>now});
+    c.pairSeq=1;
+    c.installPair({caps:['signal2'],generation:0,pairSeq:1,policy:'direct-or-turn'});
+    await c.link.config;
+    now=6000;
+    assert.deepEqual(await Promise.all([c.connectionReady(c.link),c.connectionReady(c.link)]),[true,true]);
+    assert.equal(calls.length,2);
+});
+
+test('C03 peer departure after done keeps outcome unknown and prevents a new transfer',async()=>{
+    const {c,frame,views}=fixedClient('send',call=>Response.json(call.message?{ok:true,closed:false}:{state:'unknown'}));
+    frame('ready',{mode:'download',limit:1});
+    await c.startSending();
+    c.handleControl({event:'peer-left'});
+    await tick();
+    assert.equal(c.sentBytes,1);
+    assert.match(views.at(-1).status,/未知/);
+    assert.equal(c.retryBinding??null,null);
+    assert.ok(c.started);
+    c.close({keepRoom:true});
+});
+
+test('R14 feedback congestion retains one update and advances only after send',async()=>{
+    const {c,frame,advance}=fixedClient('receive',undefined,4194305);
+    c.writable={async write(){},async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');frame('meta',{size:4194305});
+    c.dc.bufferedAmount=1048576;
+    for(let i=0;i<256;i++)c.onChannelMessage(new Uint8Array(16384));
+    await tick();
+    assert.equal(c.flow.limit,4194304);
+    assert.equal(c.dc.sent.length,1);
+    c.dc.bufferedAmount=0;
+    await advance(40);
+    assert.equal(c.dc.sent.length,2);
+    assert.equal(c.flow.limit,4194305);
+    assert.equal(JSON.parse(c.dc.sent[1]).written,4194304);
+    c.close({keepRoom:true});
+});
+
+test('C05 suspended file preparation revalidates pair and does not read',async()=>{
+    const {c,frame,events}=fixedClient('send',call=>Response.json({policy:'direct-or-turn',generation:0,iceServers:[]}));
+    frame('ready',{mode:'download',limit:1});
+    events.get('freeze')();
+    await c.startSending();
+    assert.equal(c.started,false);
+    await c.resumeFixed();
+    assert.equal(c.flow.phase,'ready');
+    assert.equal(c.sentBytes,0);
+    c.close({keepRoom:true});
+});
+
+test('C03 channel loss with pending save keeps independent receipt protection',async()=>{
+    const {c,frame}=fixedClient('send',call=>Response.json(call.message?{ok:true,closed:false}:{state:'pending'}));
+    frame('ready',{mode:'download',limit:1});
+    await c.startSending();
+    await c.onConnectionFailed('channel closed');
+    assert.equal(c.transferring,true);
+    assert.equal(c.finished,false);
+    c.close({keepRoom:true});
+});

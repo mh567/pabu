@@ -36,6 +36,7 @@ test('browser: relay fallback uploads and downloads after direct connection is a
     await ownedFill(receiver,'#searchInput',code);
     await receiver.locator('#searchInput').press('Enter');
     await receiver.locator('.rtc-file').waitFor({ state: 'visible' });
+    if(process.env.PABU_RTC_V2==='fixed')await receiver.locator('[data-action=download]').click();
     await sender.locator('button[data-action="send"]').waitFor({ state: 'visible', timeout: 30000 });
     await receiver.locator('.rtc-verify strong').waitFor({ state: 'visible', timeout: 20000 });
 

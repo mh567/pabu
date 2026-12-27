@@ -27,6 +27,16 @@ test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',a
     const receiver = await receiverContext.newPage();
     sender.setDefaultTimeout(20000);
     receiver.setDefaultTimeout(20000);
+    const oldSide=process.env.RTC_OLD_SIDE;
+    if(oldSide){
+        assert.ok(['sender','receiver'].includes(oldSide));
+        const body=require('node:child_process').execFileSync('git',
+            ['show','e1b48411bf457b1c67b6235b98793f4d255e9eb8:public/rtc-transfer.js'],
+            {cwd:process.env.PABU_GIT_ROOT});
+        const old=oldSide==='sender'?sender:receiver;
+        await old.addInitScript({content:body.toString()});
+        log('mixed',{oldSide});
+    }
     await Promise.all([sender.goto(app.base + '/classic/'), receiver.goto(app.base + '/classic/')]);
     await Promise.all([
         sender.locator('#searchInput').waitFor({ state: 'visible' }),
@@ -72,6 +82,12 @@ test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',a
     await ownedFill(receiver,'#searchInput',code);
     await receiver.locator('#searchInput').press('Enter');
     await receiver.locator('.rtc-file').waitFor({ state: 'visible' });
+    if (!oldSide && process.env.PABU_RTC_V2 === 'fixed') {
+        await receiver.locator('[data-action=download]').waitFor();
+        assert.equal(await sender.evaluate(()=>window.RtcTransfer.sentBytes),0);
+        assert.equal(await sender.locator('[data-action=send]').count(),0);
+        await receiver.locator('[data-action=download]').click();
+    }
     await sender.locator('button[data-action="send"]').waitFor({ state: 'visible', timeout: 30000 });
     await receiver.locator('.rtc-verify strong').waitFor({ state: 'visible', timeout: 60000 });
 
@@ -79,6 +95,13 @@ test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',a
     for(const p of [sender,receiver]) {
        const pair=await p.evaluate(()=>window.onlyLocalPair());
        log('pair',pair);assert.ok(pair.loop);
+    }
+    if(oldSide) {
+        const flags=await Promise.all([sender,receiver].map(p=>p.evaluate(()=>({
+            old:typeof window.RtcTransfer.installPair!=='function',fixed:!!window.RtcTransfer.link?.fixed
+        }))));
+        assert.deepEqual(flags.map(x=>x.old),[oldSide==='sender',oldSide==='receiver']);
+        assert.ok(flags.every(x=>!x.fixed));
     }
     const startedAt = Date.now();
     const downloadPromise = receiver.waitForEvent('download', { timeout: 60000 });
@@ -106,6 +129,12 @@ test('browser: 同机直连完成并保持内容一致', ()=>withSite('direct',a
     fs.copyFileSync(savePath,path.join(process.env.OUT,'benchmark.bin'));
     log('direct',{bytes:saved.length,sha256:crypto.createHash('sha256').update(saved).digest('hex')});
     assert.equal(saved.length, SIZE);
+    assert.ok(saved.equals(payload));
+    if(!oldSide && process.env.PABU_RTC_V2==='fixed'){
+        await sender.waitForFunction(()=>window.RtcTransfer.finished);
+        assert.equal(await sender.evaluate(()=>window.RtcTransfer.diagnostics().bytes),SIZE);
+        assert.equal(await receiver.evaluate(()=>window.RtcTransfer.expectedOutcome()),'download_requested');
+    }
     assert.equal(
         crypto.createHash('sha256').update(saved).digest('hex'),
         crypto.createHash('sha256').update(payload).digest('hex')

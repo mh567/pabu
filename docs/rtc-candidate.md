@@ -21,3 +21,25 @@
 缓存 640，恢复 641，合成切换 642 至 644。tests/rtc-v2.test.js 和 tests/rtc-review.test.js 的 B 组覆盖能力交集、代次、序号、确认丢失、临期、队列上限、取消与回执争用。隔离 HTTP 用人工时钟核实 61、119、121、179 秒后的结果与回执重提，181 秒为未知。旧页面用无能力的 HTTP 请求模拟，真实客户端用 PABU_RTC_V2=signal2 单独跑经典首页回环。保持旧传输流程，未对真实中继或运营商网络作验证。
 
 首轮构建误改历史夹具引用，另有旧控制与描述报文多发 generation。恢复原始对象号并仅向已协商的配对携带代次。存储回归加入缓存 628 和 634。不得批量替换 Git 对象内的数字。
+
+## C 首版复跑
+
+发布版本保持 0.10.18。开发缓存 646，恢复 647，合成切换 648 至 650。静态包用 node scripts/build-v3.mjs 和 node scripts/storage-shell.cjs 生成。项目默认不启用新能力。手动核对、接收准备及开始登记通过后才允许读文件。开发端仅在合成服务启用 fixed。
+
+按 docs/development-workflow.md 的白名单归档与授权隔离要求运行。先执行 run-transfer.sh 和独立审计，检查所有退出码、下载内容、事件与页面回收。追加场景复用 run-transfer.sh 的 env -i 参数、回环 ICE、独占宿主和白名单副本。每个场景重新创建 home、runtime、direct 空目录，OUT 指向 direct，TMPDIR 指向同级 runtime。下面的变量只传给该次测试进程。
+
+|命令|追加环境|检查|
+|---|---|---|
+|node --test tests/browser/rtc-throughput.cjs|PABU_RTC_V2=fixed|16 MiB 下载逐字节及结果|
+|同上|另传 RTC_OLD_SIDE=sender 或 receiver，PABU_GIT_ROOT 指向含基线对象的本地仓库|取基线 RTC 脚本与新端配对，检查实际实现及旧流程|
+|node --test tests/browser/rtc-fixed.cjs|PABU_RTC_V2=fixed，RTC_LAYOUT=1，RTC_DELAY=3，RTC_PAGE 取 /、/share、/classic/、/classic/share|两页核码、零提前读取、四档与断点、模拟选址、浏览器私有文件系统写入关闭及逐字节回读|
+|同上|PABU_RTC_V2=fixed，RTC_SIZE 分别取 1、16383、16384、16385、1048576、67108864、268435456|边界与峰值。未指定 RTC_DELAY 时不加延迟|
+|node --test tests/browser/rtc-recovery.cjs|PABU_RTC_V2=fixed，RTC_FAULT 分别取 disconnect、first、receipt|手动重配，首块错误，已登记后丢响应，延迟 start，回执丢响应再核实|
+|node --test --test-name-pattern='^transfer replace$' tests/browser/transfer-flows.cjs|PABU_RTC_V2=fixed|依次将 replace 换为 manual、consent、refuse、independent、cancelUpload、afterSuccess、senderCancel，每例单独核对回收|
+|node --test tests/browser/rtc-fallback.cjs|PABU_RTC_V2=fixed|配对暂存、领取与下载|
+
+RTC 私有文件系统用例通过测试替身返回本次合成 origin 的可写流，不能代表系统文件选择器或真机。普通兼容路径配置失败只查询容量，保留原二次确认。仅直连配置不可协商时停止。初轮 slow 场景沿用了局域网路径文案，在断言后未正常回收，原隔离宿主保留。改为匹配设备直连后，新副本先单例再整套复测。停滞、延迟回调、额度和丢响应另见 tests/rtc-review.test.js 与 tests/rtc-v2.test.js。
+
+### 退出和回退
+
+不向现网发布。隔离切换可按原版本、signal2、fixed 的顺序创建不同测试安装。问题出现时停止新配对启用相应能力，保留原服务处理现有房间及结果。当前开关在进程启动时读取，单进程重启会丢失房间和结果，需先排空，不能承诺热回退。入口、脚本、缓存清单与压缩件整包恢复。只读、兼容、恢复副本按开发流程重新生成，保留原页面及用户草稿。未验证真实中继、跨网、系统选址、其他浏览器与移动真机。D 和 E 不进入本候选。

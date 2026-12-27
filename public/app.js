@@ -7862,6 +7862,10 @@
                         onFallback: (pendingFile, notifyRelay) => this.shareFileRelay(pendingFile, notifyRelay)
                     });
                     if (started && started.ok) return;
+                    if (started?.reason === 'config' && rtc.directOnly) {
+                        this.showToast(started.error?.message || '实时传输配置读取失败，请稍后重试', 'error');
+                        return;
+                    }
                     if (started && started.reason === 'busy') {
                         this.showToast('已有实时传输正在进行', 'error');
                         return;

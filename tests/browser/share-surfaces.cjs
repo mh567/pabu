@@ -241,7 +241,7 @@ for (const width of [1440,390]) test('076 中转独立上限 '+width,()=>withSit
     const picker=page.locator('[data-panel=file] input');
     const sample={name:'five.txt',mimeType:'text/plain',buffer:Buffer.from('abcde')};
     // Independent relay without an RTC room, then real RTC to relay fallback.
-    await context.route(site.base+'/api/rtc/config',r=>r.fulfill({status:503,json:{error:'offline'}}),{times:1});
+    await context.route(site.base+'/api/rtc/config?v=2',r=>r.fulfill({status:503,json:{error:'offline'}}),{times:1});
     await picker.setInputFiles(sample);
     const error=page.locator('#toast').filter({hasText:/文件过大，单文件上限/});
     await error.waitFor();
