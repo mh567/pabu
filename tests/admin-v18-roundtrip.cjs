@@ -71,7 +71,12 @@ test('AE v17 写入、v18 升级、旧服务回退写入、再次升级', async 
     await check('旧版初写',17,first,initial);
     await site.stop();
     await swap(modern,old);
-    await check('升级',18,first,initial);
+    // 仅新版站点入口映射已淘汰的主题。旧服务和同步副本仍需逐字段保留原值。
+    const currentSite = record => {
+        assert.equal(record.config.themeStyle,'prism');
+        return {...record,config:{...record.config,themeStyle:'classic'}};
+    };
+    await check('升级',18,currentSite(first),initial);
     const changes = {displayName:'合成账户',guestEditing:false,showClock:false};
     const saved = await json(prefs,{cookie:a,body:{revision:1,changes}});
     assert.deepEqual(saved,{revision:2,...changes,canLogoutAll:true});
@@ -89,7 +94,7 @@ test('AE v17 写入、v18 升级、旧服务回退写入、再次升级', async 
     await check('旧版再写',18,second,updated);
     await site.stop();
     await swap(modern,old);
-    await check('再次升级',18,second,updated);
+    await check('再次升级',18,currentSite(second),updated);
     assert.deepEqual(await json(prefs,{cookie:b}),saved);
     assert.equal(await (await site.request('/site-defaults.css')).text(),':root{--pabu-show-clock:0;--pabu-guest-editing:0}');
 });

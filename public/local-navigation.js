@@ -125,6 +125,72 @@
 
         constructor(options = {}) {
             this.options = options;
+            this.pendingWrites = new Set();
+            this.worker = window.navigator?.serviceWorker;
+            this.modeEpoch = 0;
+            this.writeBlocked = false;
+            this.controllerSeen = !!this.worker?.controller;
+            this.worker?.addEventListener('controllerchange', () => {
+                this.modeEpoch++;
+                this.controllerSeen ||= !!this.worker.controller;
+                this.writeBlocked = this.controllerSeen;
+                this.modeRequest = null;
+                this.confirmedController = null;
+                if (this.writeBlocked) this.options.onModeChange?.(false);
+                for (const tx of this.pendingWrites) {
+                    try { tx.abort(); } catch { /* 已提交的事务无法撤销 */ }
+                }
+                Promise.resolve().then(() => this.refreshMode());
+            });
+            if (this.worker?.controller) this.refreshMode();
+        }
+        // 没有控制器的首次离线使用沿用本地模式。接管后的失联不能作为恢复凭据。
+        refreshMode() {
+            const controller = this.worker?.controller;
+            if (controller) this.checkMode(controller).catch(() => {});
+        }
+        assertMode(epoch) {
+            if (epoch !== this.modeEpoch || this.writeBlocked ||
+                (this.controllerSeen && !this.worker?.controller)) throw this.readOnlyError();
+        }
+        // 只向本页的控制器询问，不依赖网络或缓存列表（旧只读包可能仍被保留）。
+        checkMode(controller) {
+            this.controllerSeen = true;
+            if (this.modeRequest?.controller === controller) return this.modeRequest.promise;
+            const epoch = this.modeEpoch;
+            const request = { controller };
+            this.modeRequest = request;
+            request.promise = new Promise((resolve, reject) => {
+                const { port1, port2 } = new window.MessageChannel();
+                const finish = writable => {
+                    window.clearTimeout(timer);
+                    port1.close();
+                    if (epoch !== this.modeEpoch || controller !== this.worker?.controller ||
+                        request !== this.modeRequest) return reject(this.readOnlyError());
+                    this.modeRequest = null;
+                    this.confirmedController = writable ? controller : null;
+                    const wasBlocked = this.writeBlocked;
+                    this.writeBlocked = !writable;
+                    if (writable) resolve();
+                    else reject(this.readOnlyError());
+                    if (wasBlocked !== this.writeBlocked) this.options.onModeChange?.(writable);
+                };
+                const timer = window.setTimeout(() => finish(false), 4000);
+                port1.onmessage = event => finish(event.data?.readOnly === false);
+                try { controller.postMessage({ type: 'pabu-write-mode' }, [port2]); }
+                catch { finish(false); }
+            });
+            return request.promise;
+        }
+        readOnlyError() {
+            return Object.assign(new Error('只读恢复中或未能确认写入权限，请保留草稿，恢复后重试'), { code: 'readonly' });
+        }
+        beginWrite(db, controller, epoch) {
+            this.assertMode(epoch);
+            if (controller !== this.worker?.controller) throw this.readOnlyError();
+            const tx = db.transaction('navigation', 'readwrite');
+            this.pendingWrites.add(tx);
+            return tx;
         }
         async open() {
             if (this.options.version !== DB_VERSION) throw new Error('页面与存储版本不匹配，请保留站点数据');
@@ -187,9 +253,12 @@
         async write(config, revision, undo = false, replacement = null, owner = null, siteDefault = false) {
             window.NavigationSchema.normalizeLegacy?.(config);
             window.NavigationSchema.validate(config);
+            const epoch = this.modeEpoch;
             const db = await this.open();
+            const controller = this.worker?.controller;
+            if (controller) await this.checkMode(controller);
             return new Promise((resolve, reject) => {
-                const tx = db.transaction('navigation', 'readwrite');
+                const tx = this.beginWrite(db, controller, epoch);
                 const store = tx.objectStore('navigation');
                 let result, failure;
                 store.get('ordinary').onsuccess = event => {
@@ -249,8 +318,15 @@
                         store.put(result, 'ordinary');
                     } catch (e) { failure = e; tx.abort(); }
                 };
-                tx.oncomplete = () => resolve(result);
-                tx.onabort = () => reject(failure || tx.error || new Error('未能保存到本机'));
+                tx.oncomplete = () => {
+                    this.pendingWrites.delete(tx);
+                    resolve(result);
+                };
+                tx.onabort = () => {
+                    this.pendingWrites.delete(tx);
+                    if (controller !== this.worker?.controller) reject(this.readOnlyError());
+                    else reject(failure || tx.error || new Error('未能保存到本机'));
+                };
             });
         }
         /** 读同步连接记录。从未写过时返回 undefined。 */
@@ -287,9 +363,12 @@
          * 「已连接」再补写，用户会以为下一次打开还在，实际打开就是未连接。
          */
         async writeSync(patch, revision, expectedEpoch, network = null) {
+            const epoch = this.modeEpoch;
             const db = await this.open();
+            const controller = this.worker?.controller;
+            if (controller) await this.checkMode(controller);
             return new Promise((resolve, reject) => {
-                const tx = db.transaction('navigation', 'readwrite');
+                const tx = this.beginWrite(db, controller, epoch);
                 const store = tx.objectStore('navigation');
                 let result, failure;
                 const guard = patch?.guard;
@@ -382,8 +461,15 @@
                         commit(recent, other);
                     } catch (e) { failure = e; tx.abort(); }
                 };
-                tx.oncomplete = () => resolve(result);
-                tx.onabort = () => reject(failure || tx.error || new Error('未能保存到本机'));
+                tx.oncomplete = () => {
+                    this.pendingWrites.delete(tx);
+                    resolve(result);
+                };
+                tx.onabort = () => {
+                    this.pendingWrites.delete(tx);
+                    if (controller !== this.worker?.controller) reject(this.readOnlyError());
+                    else reject(failure || tx.error || new Error('未能保存到本机'));
+                };
             });
         }
     }

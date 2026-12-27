@@ -46,7 +46,7 @@ function setting(key, fallback) {
 // 图标请求、私网判定、失败回退和缓存仍由现有加载器负责。
 const release=document.querySelector('meta[name="pabu-version"]')?.content
 
-// 只取已加载的本地 Blob。透明深色单色标识在深背景上使用白色剪影。
+// 只取已加载的本地 Blob。透明深色单色标识在深背景上使用中性衬底。
 function measureMark({currentTarget:image}) {
     delete image.dataset.darkMark
     if (!image.src.startsWith('blob:')) return
@@ -596,6 +596,7 @@ function Home({app,root,revision,onReady}) {
     }
     function cancelPanel(event){
         event.preventDefault()
+        if(panel==='切换引擎')return closePicker()
         if(leaveTarget!==null)return setLeaveTarget(null)
         if(removing)return confirmRemoval(false)
         if(panel==='切换引擎')return closePicker()

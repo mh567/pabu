@@ -202,6 +202,13 @@
                     return await Promise.race([API.request(url, { ...options, signal: controller.signal }, binary), deadline]);
                 } finally { clearTimeout(timer); }
             }
+            const store = window.app?.localStore;
+            if (options.method === 'POST' && url.startsWith('/api/sync/') && store?.assertMode) {
+                const epoch = store.modeEpoch;
+                const controller = store.worker?.controller;
+                if (controller && store.confirmedController !== controller) await store.checkMode(controller);
+                store.assertMode(epoch);
+            }
             const adminRequest = url.startsWith('/api/admin/') || url === '/api/session';
             if (url.startsWith('/api/admin/') && !window.app?.authenticated) throw new Error('需要管理员登录');
             const sessionBound = adminRequest || ['/api/verify-password', '/api/change-password', '/api/logout', '/api/trust-device'].includes(url);
@@ -572,6 +579,7 @@
 
         async saveEditSession() {
             if (this.localSettingsSaving) return;
+            const editMode = this.localStore?.modeEpoch;
             this.localSettingsSaving = true;
             $('#localSettingsForm').inert = true;
             $('#grid').inert = true;
@@ -584,7 +592,7 @@
                 const candidate = window.NavigationSchema.normalizeLegacy(this.localNavigationCandidate());
                 window.NavigationSchema.validate(candidate);
                 if (JSON.stringify(candidate) !== JSON.stringify(this.localSaved) || this.localError) {
-                    if (!await this.saveLocalNavigation(candidate)) return;
+                    if (!await this.saveLocalNavigation(candidate, false, null, editMode)) return;
                 }
                 this.setLocalStatus('仅保存在本机');
                 this.config = candidate;
@@ -662,6 +670,16 @@
             if (window.LocalNavigation?.version !== 2) throw new Error('个人存储脚本版本不匹配');
             this.localStore = new window.LocalNavigation({
                 version: 2,
+                onModeChange: writable => {
+                    if (!writable) {
+                        this.syncVerified = null;
+                        this.syncChecking = false;
+                        this.stopSyncTimers();
+                    } else if (this.syncConnection && !this.storagePaused && !document.hidden) {
+                        this.watchPersonalPause();
+                        this.onSyncOnline('visible').catch(() => {});
+                    }
+                },
                 onBlocked: () => {
                     const loader = $('#loader');
                     loader.className = 'storage-notice';
@@ -680,6 +698,7 @@
             });
             this.localQueue = Promise.resolve();
             this.localPending = 0;
+            const initialMode = this.localStore.modeEpoch;
             let record = await this.localStore.read();
             if (retired) return;
             this.storagePaused = false;
@@ -691,6 +710,7 @@
                     window.NavigationSchema.validate(latest);
                     if (editing()) return;
                     if (JSON.stringify(latest) !== JSON.stringify(record.config)) {
+                        this.localStore.assertMode?.(initialMode);
                         record = await this.localStore.write(latest, record.revision, false, null, null, true);
                     }
                 } catch {
@@ -707,7 +727,10 @@
                 window.NavigationSchema.normalizeLegacy(config);
                 window.NavigationSchema.validate(config);
                 if (!this.localUnavailable) {
-                    try { record = await this.localStore.write(config, 0, false, null, null, siteDefault); }
+                    try {
+                        this.localStore.assertMode?.(initialMode);
+                        record = await this.localStore.write(config, 0, false, null, null, siteDefault);
+                    }
                     catch (error) {
                         // 另一个首次访问标签页可能已经建立了副本。
                         try { record = await this.localStore.read(); }
@@ -724,7 +747,7 @@
             this.updateLocalBackup(record);
         }
 
-        saveLocalNavigation(config = this.config, undo = false, replacement = null) {
+        saveLocalNavigation(config = this.config, undo = false, replacement = null, mode = this.localStore?.modeEpoch) {
             const candidate = window.NavigationSchema.normalizeLegacy(
                 window.NavigationSchema.publicConfig(structuredClone(config))
             );
@@ -736,6 +759,10 @@
             this.setLocalStatus('正在保存到本机');
             const task = this.localQueue.then(async () => {
                 try {
+                    if (this.localStore?.writeBlocked && this.localStore.worker?.controller) {
+                        await this.localStore.checkMode(this.localStore.worker.controller);
+                    }
+                    this.localStore?.assertMode?.(mode);
                     if (this.localUnavailable) throw new Error('本地存储不可用，请导出导航保留副本');
                     if (!owner) throw new Error(this.syncError || '本机同步归属尚未确认，请保留输入并稍后重试保存');
                     if (replacement && replacement.revision !== this.localRevision) throw new Error('导航已变化，请重新预览');
@@ -746,6 +773,7 @@
                         await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison } });
                     }
                     if (followsIcons) candidate.showBookmarkIcons = this.localSaved.showBookmarkIcons;
+                    this.localStore.assertMode?.(mode);
                     const record = await this.localStore.write(candidate, this.localRevision, undo, replacement, owner);
                     if (this.storagePaused) return false;
                     this.updateLocalBackup(record);
@@ -2109,7 +2137,9 @@
          * 断开时仅允许相同空间、设备和代次的修订冲突重试一次。
          */
         async writeSyncWithEpochRetry(patch, options = {}) {
+            const mode = this.localStore?.modeEpoch;
             for (let attempt = 0; attempt < 2; attempt++) {
+                this.localStore?.assertMode?.(mode);
                 // ⚠️ 代次要在**循环内**重算：`patch` 里的 `+1` 只在调用处求值一次，
                 // 而重试前刚做过一次重读，记录里的代次可能已经比它高——拿旧值写回去
                 // 会让「只增不减」的代次回退，之后内存代次更高的标签页每次落盘都被拒。
@@ -2743,7 +2773,9 @@
         // 仅绑定本次网络操作，不能混入持久化的设备、任务或重试身份。
         syncNetworkGuard() {
             const epoch = this.syncNetworkEpoch;
-            const current = () => epoch === this.syncNetworkEpoch && (!this.v3 || navigator.onLine !== false);
+            const mode = this.localStore?.modeEpoch;
+            const current = () => mode === this.localStore?.modeEpoch && !this.localStore?.writeBlocked &&
+                epoch === this.syncNetworkEpoch && (!this.v3 || navigator.onLine !== false);
             const check = () => {
                 if (!current()) throw new Error('网络已变化，请联网后重新核对');
             };
@@ -3085,6 +3117,7 @@
             let cloud = material.cloud || null;
             try {
                 if (direction === 'local') {
+                    network.check();
                     const written = await this.writeCloudConfig(material.deviceToken, connection.revision);
                     if (this.storagePaused) return;
                     network.check();
@@ -3582,6 +3615,8 @@
                     await this.refreshSyncRecord();
                     return;
                 }
+                // 普通离线仍须先记下待传任务。复网后核对云端再上传。
+                if (navigator.onLine === false) return this.setSyncStatus('pending');
                 this.setSyncStatus('syncing');
                 submitted = pending;
                 network.check();
@@ -4312,7 +4347,7 @@
          */
         startSyncPolling(intervalMs = SYNC_POLL_MS) {
             this.stopSyncPolling();
-            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection || this.syncConnection.personalPaused) return;
+            if (document.hidden || this.storagePaused || this.localStore?.writeBlocked || this.syncStopRetry || !this.syncConnection || this.syncConnection.personalPaused) return;
             if (this.syncHalted === 'disabled') return;
             if (this.syncHalted === 'paused') intervalMs = SYNC_PAUSED_POLL_MS;
             this.syncPollMs = intervalMs;
@@ -4323,7 +4358,7 @@
 
         // 暂停期间只查同库记录。广播缺失时由记录变化触发恢复核对。
         watchPersonalPause() {
-            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection?.personalPaused || this.syncPauseTimer) return;
+            if (document.hidden || this.storagePaused || this.localStore?.writeBlocked || this.syncStopRetry || !this.syncConnection?.personalPaused || this.syncPauseTimer) return;
             const context = this.syncContextSnapshot();
             const timer = this.syncPauseTimer = setTimeout(async () => {
                 if (this.syncPauseTimer !== timer) return;
@@ -4362,7 +4397,7 @@
          */
         canRunOrdinarySync(allowReset = false) {
             const attempt = this.syncResetAttempt;
-            return !this.identityPending && !this.syncRestoring && !this.storagePaused && !this.syncStopRetry &&
+            return !this.localStore?.writeBlocked && !this.identityPending && !this.syncRestoring && !this.storagePaused && !this.syncStopRetry &&
                 (allowReset || !(this.syncConnection?.personalPaused || attempt?.posting || attempt?.material));
         }
 
@@ -4393,6 +4428,7 @@
         /** 自动读取前先查同库暂停状态。定时轮询保留上传退避和原有轮询周期。 */
         async onSyncOnline(trigger = 'online') {
             const polling = trigger === 'poll';
+            if (!polling && this.localStore?.writeBlocked) this.localStore.refreshMode?.();
             if (!polling) {
                 this.syncBackoffMs = 0;
                 clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
@@ -4690,7 +4726,13 @@
                     const open = () => {
                         this.closeLocalSelects();
                         const rect = button.getBoundingClientRect();
-                        const width = Math.min(Math.max(rect.width, DROPDOWN_MIN_WIDTH), innerWidth - 24);
+                        // Sort labels may be longer than the compact toolbar trigger.
+                        const compact = select.id === 'syncSpaceSort' && wrapper.closest('.pa-admin');
+                        if (compact) {
+                            menu.style.width = 'max-content';
+                            menu.showPopover();
+                        }
+                        const width = Math.min(Math.max(compact ? menu.offsetWidth : rect.width, DROPDOWN_MIN_WIDTH), innerWidth - 24);
                         menu.style.width = `${width}px`;
                         menu.style.left = `${Math.max(12, Math.min(rect.right - width, innerWidth - width - 12))}px`;
                         const below = innerHeight - rect.bottom - 12;
@@ -4700,7 +4742,7 @@
                         menu.style.top = upward ? 'auto' : `${rect.bottom + 6}px`;
                         menu.style.bottom = upward ? `${innerHeight - rect.top + 6}px` : 'auto';
                         menu.dataset.openedAt = String(performance.now());
-                        menu.showPopover();
+                        if (!compact) menu.showPopover();
                         highlight(select.selectedIndex);
                     };
                     const choose = index => {
@@ -6898,6 +6940,15 @@
                 return { kind: 'short', key: 'short:' + code, code };
             }
 
+            // 提示与回车只接管本站链接，执行取件时仍独立校验。
+            if (/^https?:\/\//i.test(raw)) {
+                try {
+                    if (new URL(raw).origin !== location.origin) return null;
+                } catch {
+                    return null;
+                }
+            }
+
             const link = /^https?:\/\/[^\s/]+\/p\/([a-z2-7]{26})(?:[/?#]([^\s]*))?$/i.exec(raw);
             if (link) {
                 const id = link[1].toLowerCase();
@@ -7101,7 +7152,7 @@
                         <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
                         <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5"></textarea><button data-send>设置保护并分享</button></div>
                         <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
-                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form>
+                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
                             <div data-output></div><button data-next hidden>继续取件</button></div>
                         <div data-results></div>
                     </section>
@@ -7135,11 +7186,8 @@
                     receive.autocapitalize = 'off';
                     receive.spellcheck = false;
                     receive.setAttribute('aria-describedby','pickupHint pickupError');
-                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">可粘贴取件码、直连配对码或完整的本站分享链接。</small><small id="pickupError" role="alert" hidden></small>');
-                    receive.oninput = () => {
-                        receive.removeAttribute('aria-invalid');
-                        find('#pickupError').hidden = true;
-                    };
+                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">可粘贴取件码、直连配对码或完整的本站分享链接。</small>');
+                    find('[data-pickup-error]').id = 'pickupError';
                     const text = find('[data-panel="text"]');
                     text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError" placeholder="输入要分享的文本" rows="4"></textarea></label>
                         <small id="shareTextError" role="alert" hidden>请输入要分享的文本</small>
@@ -7188,14 +7236,34 @@
                         return find('textarea').focus();
                     }
                     const button = event.currentTarget;
+                    const session = this.pasteSession;
+                    const keyboard = event.detail === 0 && document.activeElement === button;
+                    const watch = keyboard ? new AbortController() : null;
+                    if (watch) {
+                        // 经典保护框先接管焦点。请求发出后，用户移开再失焦也不应被拉回。
+                        const cancel = () => watch.abort();
+                        const options = { capture: true, signal: watch.signal };
+                        document.addEventListener('focusin', () => {
+                            if (this.pasteRequest) cancel();
+                        }, options);
+                        document.addEventListener('pointerdown', cancel, options);
+                        window.addEventListener('blur', cancel, { signal: watch.signal });
+                    }
                     button.disabled = true;
                     button.setAttribute('aria-busy', 'true');
+                    let failed = false;
                     try {
-                        if (this.v3) await this.sendProtectedText(root, value);
-                        else await this.showPasteOptions(value);
+                        const result = this.v3 ? await this.sendProtectedText(root, value) : await this.showPasteOptions(value);
+                        failed = result === false;
                     } finally {
                         button.disabled = false;
                         button.setAttribute('aria-busy', 'false');
+                        const retry = failed && watch && !watch.signal.aborted;
+                        watch?.abort();
+                        if (retry && this.workspace === root && this.pasteSession === session &&
+                            document.activeElement === document.body && document.hasFocus() && button.getClientRects().length) {
+                            button.focus({ preventScroll: true });
+                        }
                     }
                 };
                 const file = find('input[type=file]');
@@ -7208,15 +7276,19 @@
                 find('form').onsubmit = event => {
                     event.preventDefault();
                     const parsed = this.parsePickup(find('form input').value);
-                    if (this.v3 && !parsed) {
-                        const error = find('#pickupError');
+                    const error = find('[data-pickup-error]');
+                    error.hidden = !!parsed;
+                    if (!parsed) {
                         error.textContent = '请输入有效取件码或完整本站链接';
-                        error.hidden = false;
                         find('form input').setAttribute('aria-invalid','true');
-                        return find('form input').focus();
+                        find('form input').focus();
+                        return;
                     }
-                    if (!parsed) return this.showToast('请输入有效取件码或完整本站链接', 'error');
                     this.openShareWorkspace('receive', parsed);
+                };
+                find('form input').oninput = event => {
+                    event.target.removeAttribute('aria-invalid');
+                    find('[data-pickup-error]').hidden = true;
                 };
                 if (receipt) find('[data-output]').append(receipt);
                 find('[data-close]').onclick = () => this.clearShareReceipt(true);
@@ -7234,6 +7306,8 @@
             for (const panel of $$('[data-panel]', root)) panel.hidden = panel.dataset.panel !== tab;
             const output = $('[data-output]', root);
             const form = $('form', root);
+            const pickupError = $('[data-pickup-error]', root);
+            if (pickupError) pickupError.hidden = true;
             form.hidden = !!output.firstChild;
             $('[data-next]', root).hidden = !form.hidden;
             const editor = $('textarea', root);
@@ -7356,7 +7430,7 @@
             $('[data-pin-error]', root).hidden = !invalid;
             if (invalid) return field.focus();
             field.value = '';
-            await this.createPaste(content, pin, { ttlMinutes });
+            return this.createPaste(content, pin, { ttlMinutes });
         }
 
         async showPasteOptions(content) {
@@ -7398,9 +7472,9 @@
 
             // 默认档位不传额外参数，保持既有 createPaste 两参数契约
             if (!pin && ttlMinutes === 5) {
-                await this.createPaste(content, null);
+                return this.createPaste(content, null);
             } else {
-                await this.createPaste(content, pin, { ttlMinutes });
+                return this.createPaste(content, pin, { ttlMinutes });
             }
         }
 
@@ -7457,9 +7531,12 @@
                     }, data.code === id ? data.revokeToken : null);
                 } else {
                     this.showToast((data && data.error) || '创建分享失败', 'error');
+                    return false;
                 }
             } catch (e) {
-                if (current()) this.showToast('创建分享失败: ' + e.message, 'error');
+                if (!current()) return;
+                this.showToast('创建分享失败: ' + e.message, 'error');
+                return false;
             } finally {
                 input?.removeEventListener?.('input', onInput);
                 if (current()) this.pasteRequest = null;
@@ -7568,8 +7645,15 @@
                     : '/api' + new URL(url).pathname;
                 this.bindShareRevocation(result, path, revokeToken);
             }
-            if (this.workspace) $('[data-results]', this.workspace).append(result);
-            else $('#searchForm').after(result);
+            if (this.workspace) {
+                $('[data-results]', this.workspace).append(result);
+                // Do not move focus if the sender switched tabs during the upload.
+                const tab = meta.kind === 'file' ? 'file' : 'text';
+                if (this.v3 && this.workspace.querySelector('[data-tab="' + tab + '"][aria-pressed=true]')) {
+                    codeEl.focus({ preventScroll: true });
+                    result.scrollIntoView({ block: 'start', behavior: 'instant' });
+                }
+            } else $('#searchForm').after(result);
         }
 
         pasteExpiryText(expiresAt) {
@@ -7681,9 +7765,9 @@
         async shareFileRelay(file, notifyRelay = null) {
             // 从实时直连回退过来时，任何没走到上传的出口都要告诉对端已取消，
             // 否则接收方会一直停在「等待取件码」。
-            const abortRelay = () => {
+            const abortRelay = notice => {
                 if (typeof notifyRelay === 'function') {
-                    try { notifyRelay(null); } catch {}
+                    try { if (notice) notifyRelay(null, notice); else notifyRelay(null); } catch {}
                 }
             };
             if (!file) return abortRelay();
@@ -7701,8 +7785,9 @@
             }
             if (notifyRelay?.current?.() === false) return;
             if (file.size > limits.maxFileBytes) {
-                this.showToast(`文件过大，单文件上限 ${this.formatBytes(limits.maxFileBytes)}`, 'error');
-                return abortRelay();
+                const notice = `文件过大，单文件上限 ${this.formatBytes(limits.maxFileBytes)}`;
+                this.showToast(notice, 'error');
+                return abortRelay(notice + '。');
             }
 
             const TTL_LABELS = { 5: '5 分钟', 15: '15 分钟', 60: '1 小时', 1440: '1 天' };

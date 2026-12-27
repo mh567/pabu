@@ -1380,6 +1380,7 @@
                         `<option value="${this.esc(engine.id)}" ${engine.id === config.searchEngine ? 'selected' : ''}>${this.esc(engine.name)}</option>`).join('');
                     engineSelect.onchange = event => {
                         config.searchEngine = event.target.value;
+                        if (this.v3) this.renderEnginesEditor();
                         this.renderSiteHeader();
                         this.markConfigDirty();
                     };

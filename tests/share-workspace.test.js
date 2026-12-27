@@ -28,6 +28,23 @@ test('PAB29 首页 Enter 进入嵌入取件，已忽略的相同码仍可搜索'
     await app.handleSearch();
     assert.deepEqual(opened,[['receive','short'],['receive','word'],['receive','word-link'],['receive','link'],'382615']);
 });
+test('070 仅同源链接可以触发取件，外站和无效输入仍走搜索',async()=>{
+    const {app,input}=home();
+    const searches=[];
+    app.search=()=>searches.push(input.value);
+    app.openShareWorkspace=()=>assert.fail('不应打开取件');
+    const text='/p/'+'a'.repeat(26)+'#382615';
+    for(const path of ['/f/test-123','/p/test-123',text]){
+        assert.ok(app.parsePickup(' HTTPS://EXAMPLE.TEST:443'+path+' '));
+        for(const host of ['https://outside.test','http://example.test','https://example.test:444','https://example.test@outside.test','https://[bad']){
+            input.value=host+path;
+            assert.equal(app.parsePickup(input.value),null);
+            await app.handleSearch();
+            assert.equal(searches.at(-1),input.value);
+        }
+    }
+    assert.equal(app.parsePickup('abc'),null);
+});
 test('PAB31 独立收发和两类取件路由加载同一收发入口',async t=>{
     const site=await installation(t); await site.start();
     for(const path of ['/share','/classic/share','/p/'+'a'.repeat(26),'/f/lake-317']){

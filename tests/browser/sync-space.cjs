@@ -227,7 +227,11 @@ test('browser: 停止同步只在同一事务里断开本设备，另一标签�
     await first.locator('#syncStopConfirm').click();
     await first.locator('#syncNow, #syncCheck').first().waitFor();
 
+    // 断开界面在冻结旧请求时已经出现，须等写入及撤销结果，失败也要立即报告。
+    await first.waitForFunction(() => window.app.syncStopResult || window.app.syncDisconnectFailed);
+    assert.equal(await first.evaluate(() => window.app.syncDisconnectFailed), false);
     const afterFirst = await state(first);
+    assert.equal(afterFirst.recordEpoch, afterFirst.epoch, '本机连接代次与持久化记录一致');
     assert.equal(afterFirst.connected, false, '停止后本设备未连接');
     assert.equal(afterFirst.label, '同步', '页脚回到「同步」');
     assert.ok(afterFirst.epoch > beforeSecond.epoch, `连接代次递增了（第二个标签页读到的 ${beforeSecond.epoch} → 停止后 ${afterFirst.epoch}）`);

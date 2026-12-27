@@ -648,6 +648,7 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 }
 #modalBody.pa-admin .policy-option:has(:checked){border-color:#19191c45;background:var(--pabu-pop-picked)}
 #modalBody.pa-admin .policy-option .sync-policy-item{
+    min-height:calc(var(--pabu-target) + 2px);
     display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:0;
     padding:0;margin:0;gap:6px;font-weight:600;cursor:pointer
 }

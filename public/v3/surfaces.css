@@ -656,7 +656,8 @@ dialog.guard33[open]{display:block}
  text-shadow:var(--outline),var(--outline),var(--outline),0 0 2px var(--halo)
 }
 .screen[data-wall=custom][data-bright-bottom] main .site .logo:not([data-ink]) img[data-dark-mark],
-.screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none}
+.screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none;background:none}
+.screen[data-wall=custom] .directory .logo[data-ink=light] img[data-dark-mark]{background:#ffffffd9;border-radius:22%}
 .screen[data-wall=custom] .directory .logo{background:none;box-shadow:none}
 .screen[data-wall=custom] .directory .catHead small{color:inherit}
 .screen[data-wall=custom] main.editing>section,

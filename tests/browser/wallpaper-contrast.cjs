@@ -297,3 +297,37 @@ test('缺少 randomUUID 的 HTTP 页面新增引擎后重载',async t=>{
     await home.locator('.engineList').getByText('局域搜索',{exact:true}).waitFor();
     await page.keyboard.press('Escape');
 });
+
+test('Shadow DOM 引擎菜单跟随真实壁纸并保持文字可读',async t=>{
+    const {site,page,home,upload}=await setup(t,1440,900);
+    await page.goto(site.base+'/');
+    const trigger=home.locator('.query .engine');
+    const picker=home.locator('dialog.picker');
+    for(const [name,top,bottom] of [['sky'],['dark','black'],['light','white'],['mixed','white','black']]){
+        if(top)await upload(top,bottom);
+        await trigger.click();
+        await picker.waitFor();
+        const state=await picker.evaluate(d=>{
+            const selected=d.querySelector('[aria-pressed=true]');
+            const list=d.querySelector('.engineList');
+            return [d.closest('.screen').dataset.wall,d.offsetWidth,getComputedStyle(d).borderRadius,
+                getComputedStyle(list).backgroundColor,d.getRootNode().activeElement===selected,
+                getComputedStyle(selected).color];
+        });
+        assert.deepEqual(state.slice(0,5),[top?'custom':'sky',196,'22px','rgba(0, 0, 0, 0)',true]);
+        if(!bottom)assert.equal(state[5],top==='black'?'rgb(255, 255, 255)':'rgb(25, 25, 28)');
+        for(const [i,target] of ['.engineList button:first-child span','.engineList button:nth-child(2) span','.engineOptions button'].entries()){
+            assert.ok(await pixels(page,picker.locator(target),'picker-'+name+'-'+i)>=4.5);
+        }
+        await page.keyboard.press('Tab');
+        const toggle=picker.getByRole('switch');
+        assert.ok(await toggle.evaluate(el=>el.getRootNode().activeElement===el));
+        const remembered=await toggle.getAttribute('aria-checked');
+        await page.keyboard.press('Space');
+        await page.waitForFunction(old=>document.querySelector('#v3Home').shadowRoot.querySelector('.engineOptions button')?.getAttribute('aria-checked')!==old,remembered);
+        await page.keyboard.press('Space');
+        await page.keyboard.press('Escape');
+        await picker.waitFor({state:'hidden'});
+        assert.ok(await trigger.evaluate(el=>el.getRootNode().activeElement===el));
+    }
+});

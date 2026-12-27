@@ -1476,3 +1476,14 @@ for(const rejected of [false,true])test('跨代回归 上传迟到后重新读�
     assert.ok(!h.app.syncVerified);
     assert.ok(h.calls.gets.length>=2);
 });
+
+for (const v3 of [false,true]) test('CACHE-001 普通断网保留待传记录且不提交配置 '+(v3?'v3':'classic'), async()=>{
+    const h=makeHarness({onLine:false});
+    h.app.v3=v3;
+    h.app.config.theme='dark';
+    await h.app.uploadOnce();
+    assert.equal(h.calls.posts.length,0);
+    assert.equal(h.app.syncStatus,'pending');
+    assert.equal(h.localStore.snapshot().pending.content.config.theme,'dark');
+    assert.equal(h.localStore.snapshot().claim,null);
+});
