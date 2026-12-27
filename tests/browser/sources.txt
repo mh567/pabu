@@ -125,6 +125,7 @@ src/v3/home.tsx
 src/v3/optics.ts
 src/v3/presentation.mjs
 src/v3/rail.mjs
+src/v3/updates.mjs
 tests/admin-auth-http.test.js
 tests/admin-extension.test.js
 tests/admin-logout-race.cjs
@@ -224,4 +225,5 @@ tests/transfer-http.test.js
 tests/transfer-store.test.js
 tests/transfer-ui.test.js
 tests/v3-presentation.test.js
+tests/v3-updates.test.js
 version.json

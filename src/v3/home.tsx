@@ -1,6 +1,7 @@
 import {useState,useRef,useEffect,useLayoutEffect,useMemo} from 'react'
 import {syncBadge,sortProps,SYNC_FRESH_MS} from './editor.mjs'
 import {walls,groupSites} from './presentation.mjs'
+import {monitorUpdates,refreshBlock} from './updates.mjs'
 import {railPosition} from './rail.mjs'
 import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
@@ -361,6 +362,23 @@ function BackupPanel({app,config,editing,dismiss,back,fromSync}){
 }
 
 function Home({app,root,revision,onReady}) {
+    const updater=useRef(null)
+    const [upgrade,setUpgrade]=useState({})
+    useEffect(()=>{
+        if(!release)return
+        const monitor=monitorUpdates(release,setUpgrade)
+        updater.current=monitor
+        monitor.start()
+        return ()=>monitor.stop()
+    },[])
+    function applyUpdate(){
+        updater.current.apply(()=>{
+            if(editing||engineDirty||engineBusy||pendingSave||iconBusy||wallBusy||
+                (panel&&panel!=='偏好设置')||input.current?.querySelector('input')?.value)
+                return '请先完成当前操作并清空输入，再更新'
+            return refreshBlock(app)
+        })
+    }
     const [panel,setPanel] = useState('')
     const backupFromSync=useRef(false)
     const returns=useRef(new Map())
@@ -1295,6 +1313,11 @@ function Home({app,root,revision,onReady}) {
         </div>}
     </main>
     {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
+    {!editing&&!panel&&upgrade.version&&!upgrade.dismissed&&<aside className="updateNotice" aria-label="版本更新">
+        <span role="status">{upgrade.message||'发现新版本 v'+upgrade.version}</span>
+        <button type="button" className="updateNow" disabled={upgrade.busy} onClick={applyUpdate}>立即更新</button>
+        <button type="button" aria-label="关闭更新提示" onClick={()=>updater.current.dismiss()}>×</button>
+    </aside>}
     <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={e=>{if(e.target===e.currentTarget)requestClose(e)}} onKeyDown={e=>{
             // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
             if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
@@ -1492,6 +1515,13 @@ function Home({app,root,revision,onReady}) {
         </div></>}
         {panel==='偏好设置'&&<div className="stack preferences">
             <div className="rows settingsRows">{rows.map(([label,sub,icon])=><button key={label} disabled={iconBusy||(label==='搜索引擎'&&(!!pendingSave||app.localSettingsSaving))} data-return-key={label} onClick={()=>view(label)}><Icon id={icon}/><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
+            {release&&<div className="updateSettings">
+                <span role="status">{upgrade.message||(upgrade.version?'发现新版本 v'+upgrade.version:'当前版本 v'+release)}</span>
+                <button type="button" className="plain" disabled={upgrade.busy}
+                    onClick={upgrade.version?applyUpdate:()=>updater.current.check(true)}>
+                    {upgrade.version?'立即更新':'检查更新'}
+                </button>
+            </div>}
             {app.canEditHome()&&config.showBookmarkIcons&&<button className="plain clearIcons" disabled={iconBusy||!!pendingSave} onClick={async()=>{
                 try{
                     await app.ensureBookmarkIcons()

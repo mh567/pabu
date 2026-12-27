@@ -1261,3 +1261,22 @@ dialog.guard33[open]{display:block}
  .screen dialog .stack.backupPanel,.screen dialog .backupBody{gap:6px}
  .screen[data-look=liquid] dialog .backupBody :is(.choose,.backupSummary){padding:9px}
 }
+
+.screen .updateNotice,.screen dialog .updateSettings{
+ display:flex;align-items:center;gap:8px;font-size:var(--pabu-text-body)
+}
+.screen .updateNotice{
+ position:fixed;z-index:30;inset:auto 12px max(16px,env(safe-area-inset-bottom));
+ margin-inline:auto;width:fit-content;max-width:calc(100% - 24px);padding:4px 4px 4px 16px;
+ border:1px solid var(--pabu-pop-rim);border-radius:var(--pabu-pop-radius);
+ color:var(--pabu-pop-ink);background:var(--pabu-pop-solid);box-shadow:0 5px 22px #0002;text-shadow:none
+}
+.screen .updateNotice span,.screen dialog .updateSettings span{overflow-wrap:anywhere;flex:1}
+.screen .updateNotice button,.screen dialog .updateSettings button{
+ flex:none;min-height:var(--pabu-target);min-width:var(--pabu-target);border-radius:var(--pabu-radius-pill)
+}
+.screen .updateNotice .updateNow{padding:0 12px;background:var(--pabu-pop-ink);color:var(--pabu-pop-solid)}
+.screen .updateNotice button:last-child{font-size:22px}
+.screen .updateNotice button:last-child:hover{background:var(--pabu-pop-down)}
+.screen .updateNotice button:focus-visible{outline:2px solid var(--pabu-pop-ink);outline-offset:1px}
+.screen footer:has(+.updateNotice){padding-bottom:calc(104px + env(safe-area-inset-bottom))}
