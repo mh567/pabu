@@ -1149,7 +1149,7 @@
         }
 
         owns(f) {
-            return !!f && this.flow === f && !f.stopped && !this.closed && this.round === f.round &&
+            return !!f && this.flow === f && !f.stopped && !this.link?.stopped && !this.fallbackActive && !this.closed && this.round === f.round &&
                 this.dc === f.dc && this.pc === f.pc && this.file === f.file && this.sas === f.sas;
         }
 
@@ -1376,6 +1376,8 @@
             if (!this.owns(f) || f.paused || f.phase !== 'ready' || !f.mode) return;
             if (this.fingerprints() !== f.fingerprints) return this.onConnectionFailed('连接身份已变化，请重新配对');
             f.phase = 'register';
+            this.paint({file:this.file,status:'正在确认本次发送…',
+                buttons:[{label:'取消',action:'cancel',danger:true}]});
             this.started = this.transferring = true;
             this.transferActive(true);
             this.requestWakeLock();
@@ -1552,6 +1554,7 @@
         }
 
         async startSending() {
+            if (this.fallbackActive || this.link?.stopped) return;
             if (this.closed || this.mode !== 'send' || this.sas.length !== SAS_LENGTH || this.started || this.finished) return;
             if (!this.dc || this.dc.readyState !== 'open') return;
             if (this.link?.fixed) return this.sendFixed(this.flow);
@@ -1885,6 +1888,7 @@
             // 不要把等待取件码的界面改成错误。
             if (this.mode === 'receive' && this.fallbackPending) return;
             if (this.mode === 'send') {
+                const locked = this.link?.fixed && this.started;
                 this.retryBinding = window.app?.v3 && !this.fallbackActive && this.sentBytes < this.file?.size
                     ? this.signalBinding() : null;
                 this.paint({
@@ -1892,10 +1896,10 @@
                     code: this.code,
                     status: this.retryBinding ? (this.started ? '发送中断：' : '连接失败：') + (reason || '直连失败') : reason || '直连失败',
                     hint: this.retryBinding ? '重试将更换取件码，双方重新核码后才能发送。' : '',
-                    warning: '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
+                    warning: locked ? '本轮已选择直连，请核实接收结果后重新配对。' : '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
                     buttons: [
                         ...(this.retryBinding ? [{ label: '重试直连', action: 'retry-direct', primary: true }] : []),
-                        { label: '改用服务器中转', action: 'fallback', primary: !this.retryBinding },
+                        ...(locked ? [] : [{ label: '改用服务器中转', action: 'fallback', primary: !this.retryBinding }]),
                         { label: '取消', action: 'cancel', danger: true }
                     ]
                 });
@@ -1912,6 +1916,8 @@
         // ---------- 中转回退 ----------
 
         async fallback() {
+            // A fixed start may already have reached the server even if its reply was lost.
+            if (this.link?.fixed && this.started) return;
             if (this.closed || this.finished || this.mode !== 'send' || this.fallbackActive) return;
             const binding = this.signalBinding();
             // 超时后仍可收到直连回执。确认接收后让本轮中转沿既有取消路径收尾。
@@ -1930,6 +1936,13 @@
             const ready = await (paired ? this.sendControl('relay-pending', {}, binding) : null);
             const canNotify = paired && ready?.ok && ready.closed === false;
             if (!current()) return;
+            if (this.link?.fixed && ready?.status === 409 && ready.code === 'transfer_changed') {
+                this.fallbackActive = false;
+                this.closePeer();
+                this.paint({file:this.file,status:'传输路径已确定，请先核实接收结果，未启动中转。',
+                    buttons:[{label:'取消',action:'cancel',danger:true}]});
+                return;
+            }
             if (ready?.status === 409 && ready.code === 'pair_changed') {
                 this.fallbackActive = false;
                 this.toast('接收方已变更，请等待重新配对。', 'info');

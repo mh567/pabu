@@ -268,3 +268,50 @@ test('C07 capability drain preserves live rooms and results until restart',async
     await app.start();
     assert.equal((await call('config?v=2')).caps,undefined);
 });
+
+test('F01 固定协议已登记直连不可再准备或送码',async()=>{
+    const {s,a,b,send,ref}=pair();
+    send(start);send(start);
+    for(const event of ['relay-pending','relay']){
+        assert.throws(()=>send({type:'control',event,code:'lake-317'}),{status:409});
+    }
+    assert.deepEqual((await s.poll(a.code,b.token,0).promise).messages.map(m=>m.event),['start']);
+    send(received,undefined,b);
+    assert.equal(s.result(ref,a.token).outcome,'disk_closed');
+});
+test('F01 固定协议中转只送一次且迟到 start 被拒',async()=>{
+    const {s,a,b,send}=pair();
+    const pending={type:'control',event:'relay-pending'};
+    const relay={type:'control',event:'relay',code:'lake-317'};
+    send(pending);
+    assert.throws(()=>send(start),{status:409});
+    send(pending);send(relay);
+    for(const m of [relay,{...relay,code:'lake-318'},pending,start])assert.throws(()=>send(m),{status:409});
+    assert.deepEqual((await s.poll(a.code,b.token,0).promise).messages.map(m=>m.event),['relay-pending','relay']);
+    s.leave(a.code,b.token);
+    const next=s.join(a.code,{caps});
+    assert.equal(s.send(a.code,a.token,start,next.pairSeq,{generation:0}).closed,false);
+});
+
+test('F01 HTTP 暂不交还首个响应，第二条路径冲突且不入队',async t=>{
+    const site=await installation(t,{env:{PABU_RTC_V2:'fixed'}});
+    await site.start();
+    const request=(route,body,token)=>site.request('/api/rtc/'+route,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+    for(const direct of [true,false]){
+        const a=await (await request('room',{size:1,caps})).json();
+        const b=await (await request('join',{code:a.code,caps})).json();
+        const ref={code:a.code,generation:0,pairSeq:b.pairSeq};
+        const send=message=>request('send',{...ref,message},a.token);
+        const relay={type:'control',event:'relay-pending'};
+        const first=await send(direct?start:relay);
+        const conflict=await send(direct?relay:start);
+        assert.equal(conflict.status,409);
+        assert.equal((await conflict.json()).code,'transfer_changed');
+        assert.equal(first.status,200);
+        assert.equal((await first.json()).closed,false);
+        const poll=await request('poll',{code:a.code,after:0},b.token);
+        assert.deepEqual((await poll.json()).messages.map(m=>m.event),[direct?'start':'relay-pending']);
+        assert.equal((await send({type:'control',event:'cancel'})).status,200);
+        assert.equal((await send(direct?relay:start)).status,410);
+    }
+});

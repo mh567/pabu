@@ -3502,3 +3502,42 @@ test('修订C P2-07 发送页挂起与会话保留期限独立计时',async()=>{
         c.close({keepRoom:true});
     }
 });
+
+for(const first of ['start','relay-pending'])for(const cancel of [false,true]){
+    test('F01 首个选择独占路径 '+first+' cancel='+cancel,async()=>{
+        const held=gate(),accepted=[];
+        let reads=0,uploads=0;
+        const {c,frame}=fixedClient('send',call=>{
+            const event=call.message?.event;
+            if(event)accepted.push(event);
+            return event===first?held.promise:Response.json({ok:true,closed:!event});
+        });
+        c.options={onFallback:async()=>{uploads++;}};
+        c.file.slice=()=>{reads++;return {arrayBuffer:async()=>new ArrayBuffer(1)};};
+        frame('ready',{mode:'download',limit:1});
+        const dc=c.dc;
+        const choose=event=>event==='start'?c.startSending():c.fallback();
+        const running=choose(first);
+        await tick();
+        const second=choose(first==='start'?'relay-pending':'start');
+        await tick();
+        if(cancel)c.cancel();
+        held.resolve(Response.json({ok:true,closed:false}));
+        await Promise.all([running,second]);
+        if(!cancel)await choose(first==='start'?'relay-pending':'start');
+        assert.deepEqual(accepted.filter(x=>x!=='cancel'),[first]);
+        assert.equal(reads,Number(!cancel && first==='start'));
+        assert.equal(uploads,Number(!cancel && first==='relay-pending'));
+        assert.equal(dc.sent.filter(v=>typeof v!=='string').length,reads);
+        c.close({keepRoom:true});
+    });
+}
+test('F01 固定协议路径冲突不能降级为独立上传',async()=>{
+    let uploads=0;
+    const {c,frame}=fixedClient('send',()=>Response.json({code:'transfer_changed'},{status:409}));
+    c.options={onFallback:()=>{uploads++;}};
+    frame('ready',{mode:'download',limit:1});
+    await c.fallback();
+    assert.equal(uploads,0);
+    c.close({keepRoom:true});
+});
