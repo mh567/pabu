@@ -191,15 +191,17 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 #modalBody.pa-admin :is(.sync-toolbar,.sync-pager,.sync-actions,.pa-toolbar,.pa-title)>* { max-width:100%; min-width:0; overflow-wrap:anywhere; }
 #modalBody.pa-admin :is(.sync-row,.sync-invite-list,.sync-toolbar-note,.fav-hint,.previewStatus,.devrow) { min-width:0; overflow-wrap:anywhere; }
 #modalBody.pa-admin .previewStatus button { margin-left:var(--pabu-space-2); }
-#modalBody.pa-admin :is(.setting-row,.sync-policy-item) label { min-height:var(--pabu-target); }
+#modalBody.pa-admin .setting-row label,#modalBody.pa-admin label.sync-policy-item { min-height:var(--pabu-target); }
 #modalBody.pa-admin :is(.pa-link select,select,input:not([type=checkbox],[type=radio]),.local-select-button),
 :root.admin-page[data-edition=v3] .ui-dialog :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea) {
     min-height:var(--pabu-field); height:auto; font-size:var(--pabu-text-body); border-radius:var(--pabu-radius-control); max-width:100%; box-sizing:border-box;
 }
 #modalBody.pa-admin .pa-link select { width:100%; }
-#modalBody.pa-admin .local-select-menu { background:#fff; border:1px solid #c1d1df; border-radius:var(--pabu-radius-control); color:#162f50; overflow:auto; }
-#modalBody.pa-admin .local-select-menu [role=option] { min-height:var(--pabu-target); color:#294967; white-space:normal; overflow-wrap:anywhere; }
-#modalBody.pa-admin .local-select-menu [role=option]:is(.is-active,[aria-selected=true]) { color:#114f84; background:#d6ebfc; }
+#modalBody.pa-admin .local-select-menu { color-scheme:light; background:var(--pabu-pop-sheen),var(--pabu-pop-base);
+    border:1px solid var(--pabu-pop-rim); border-radius:var(--pabu-pop-radius); color:var(--pabu-pop-ink);
+    backdrop-filter:var(--pabu-pop-blur); box-shadow:var(--pabu-pop-shadow); overflow:auto; }
+#modalBody.pa-admin .local-select-menu [role=option] { min-height:var(--pabu-target); color:inherit; white-space:normal; overflow-wrap:anywhere; border-radius:var(--pabu-row-radius); }
+#modalBody.pa-admin .local-select-menu [role=option]:is(.is-active,[aria-selected=true]) { color:inherit; background:var(--pabu-pop-hover); }
 :root[data-edition=v3] :is(#modal,.ui-dialog) :is(button,select,input,summary,a):focus-visible { outline:2px solid #166cb4; outline-offset:2px; }
 :root[data-edition=v3] :is(#modal,.ui-dialog) button:disabled { opacity:.58; cursor:not-allowed; }
 :root[data-edition=v3] :is(#modal,.ui-dialog) button:enabled:active { filter:brightness(.87); }
@@ -256,9 +258,9 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 }
 @supports(appearance:base-select){
     :root[data-edition=v3] :is(.pa-link,.ui-dialog) select,:root[data-edition=v3] :is(.pa-link,.ui-dialog) select::picker(select){appearance:base-select}
-    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select::picker(select){width:min(max(anchor-size(width),120px),calc(100vw - 24px));max-height:50dvh;overflow:auto;background:#fff;color:#162f50;padding:4px;border:1px solid #c1d1df;border-radius:var(--pabu-radius-control)}
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select::picker(select){width:min(max(anchor-size(width),120px),calc(100vw - 24px));max-height:50dvh;overflow:auto;background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--pabu-pop-ink);padding:6px;border:1px solid var(--pabu-pop-rim);border-radius:var(--pabu-pop-radius);box-shadow:var(--pabu-pop-shadow);backdrop-filter:var(--pabu-pop-blur)}
     :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option{min-height:var(--pabu-target);white-space:normal;overflow-wrap:anywhere;padding:8px;display:flex;align-items:center}
-    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:is(:checked,:hover,:focus-visible){background:#d6ebfc;color:#114f84}
+    :root[data-edition=v3] :is(.pa-link,.ui-dialog) select option:is(:checked,:hover,:focus-visible){background:var(--pabu-pop-hover);color:var(--pabu-pop-ink);border-radius:var(--pabu-row-radius)}
 }
 
 #modalBody.pa-admin :is(#overviewLinks,.space-actions,.sync-invite-actions,.sync-invite-row,#siteOriginal:not([hidden])) {
@@ -340,3 +342,20 @@ dialog.pa-shade{margin:0;width:100vw;height:100dvh;max-width:none;max-height:non
 #modalBody.pa-admin .toggle-slider::before { background:white; }
 #modalBody.pa-admin input:checked + .toggle-slider { background:#1766a8; }
 #modalBody.pa-admin input:focus-visible + .toggle-slider { outline:2px solid #155d9d; outline-offset:3px; }
+
+#modalBody.pa-admin .local-select-menu [role=option]:enabled:active { background:var(--pabu-pop-down); }
+#modalBody.pa-admin .local-select-menu [aria-selected=true],.admin-page .ui-dialog option:checked { font-weight:600; }
+#modalBody.pa-admin .local-select-menu [role=option]:is(:hover,:active) { filter:none; }
+#modalBody.pa-admin .local-select-menu [role=option].is-active:not(:focus-visible) { outline:none; }
+#modalBody.pa-admin .local-select-button:focus-visible + .local-select-menu .is-active { outline:2px solid currentColor; outline-offset:-3px; }
+:root.admin-page[data-edition=v3] :is(.ui-dialog-overlay .ui-dialog,.pa-shade>section,.fav-dialog-overlay .fav-dialog) {
+    color-scheme:light; background:var(--pabu-pop-sheen),var(--pabu-dialog-base); color:var(--pabu-pop-ink);
+    border:1px solid var(--pabu-pop-rim); border-radius:var(--pabu-dialog-radius);
+    box-shadow:var(--pabu-dialog-shadow); backdrop-filter:var(--pabu-dialog-blur);
+}
+:root.admin-page[data-edition=v3] :is(.ui-dialog-overlay,.fav-dialog-overlay,.pa-shade) {
+    background:#00000021; backdrop-filter:none;
+}
+@media(forced-colors:active){
+    #modalBody.pa-admin .local-select-menu [role=option][aria-selected=true] { background:Highlight; color:HighlightText; }
+}

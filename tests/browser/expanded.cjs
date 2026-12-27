@@ -1,0 +1,250 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {installation}=require('../helpers/installation');
+const {chromium}=require('../helpers/browser-host.cjs');
+
+for(const [width,height] of [[320,568],[320,680],[390,844],[768,1024],[1440,900]]){
+    test('展开态与焦点 '+width+'×'+height,async t=>{
+        const browser=await chromium.launch();
+        t.after(()=>browser.close());
+        const site=await installation(t);
+        const pass=require('node:crypto').randomUUID()+'Aa9!';
+        fs.writeFileSync(site.dir+'/.admin-password.json',JSON.stringify({passwordHash:await require('bcrypt').hash(pass,4)}));
+        await site.start();
+        const touch=width<=768;
+        const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,
+            serviceWorkers:'block',deviceScaleFactor:2,reducedMotion:'reduce'});
+        const page=await ctx.newPage();
+        page.setDefaultTimeout(6000);
+        const home=page.locator('#v3Home');
+        const shot=async name=>{
+            await page.evaluate(()=>document.fonts.ready);
+            await page.waitForTimeout(240);
+            if(process.env.PABU_EVIDENCE)await page.screenshot({
+                path:path.join(process.env.PABU_EVIDENCE,name+'-'+width+'x'+height+'.png')
+            });
+        };
+        await page.goto(site.base+'/');
+        const engine=home.locator('.query .engine');
+        const dialog=home.locator('dialog');
+        const open=()=>touch?engine.tap():engine.click();
+        await open();
+        await dialog.waitFor();
+        await shot('engine');
+        const rect=await dialog.boundingBox(),anchor=await engine.boundingBox();
+        console.log('engine',width,height,rect,anchor);
+        assert.ok(rect.x>=12&&rect.x+rect.width<=width-12&&rect.y>=12&&rect.y+rect.height<=height-12);
+        assert.ok(Math.abs(rect.x-anchor.x)<1&&Math.abs(rect.width-196)<1);
+        assert.ok(await dialog.locator('.engineList button').evaluateAll(all=>all.every(el=>el.offsetHeight>=44)));
+        await page.keyboard.press('ArrowUp');
+        assert.ok(await dialog.locator('.engineList button:last-child').evaluate(el=>el.getRootNode().activeElement===el));
+        await page.keyboard.press('Home');
+        await page.keyboard.press('Enter');
+        await dialog.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>!app.localPending);
+        await open();
+        await page.mouse.click(anchor.x+8,anchor.y+8);
+        await dialog.waitFor({state:'hidden'});
+        await home.locator('[aria-label="偏好设置"]').click();
+        await shot('settings');
+        await page.keyboard.press('Escape');
+        await home.locator('.shareAction').click();
+        const shell=page.locator('.share-shell');
+        for(const kind of ['embedded','standalone']){
+            if(kind==='standalone')await page.goto(site.base+'/share');
+            const ttl=shell.locator('[data-ttl]');
+            await ttl.focus();
+            await page.keyboard.press('Space');
+            await page.locator('select[data-ttl]:open').waitFor();
+            await shot(kind);
+            await page.keyboard.press('Escape');
+            await page.locator('select[data-ttl]:open').waitFor({state:'hidden'});
+            assert.ok(await ttl.evaluate(el=>document.activeElement===el));
+            if(kind==='embedded'){
+                await page.keyboard.press('Escape');
+                await shell.waitFor({state:'hidden'});
+            }
+        }
+        await page.goto(site.base+'/classic/');
+        await page.locator('#engineBtn').click();
+        const selected=page.locator('.engine-option.active');
+        assert.deepEqual(await selected.evaluate(el=>{
+            const mark=getComputedStyle(el,'::after');
+            return [getComputedStyle(el).textAlign,mark.content.includes('✓'),mark.display!=='none'];
+        }),['left',true,true]);
+        const lines=await selected.evaluate(el=>{
+            const text=document.createRange();
+            text.selectNodeContents(el);
+            return text.getClientRects().length;
+        });
+        assert.equal(lines,1,'默认选中项单行显示');
+        await shot('classic');
+        await page.keyboard.press('Escape');
+        await page.goto(site.base+'/admin/');
+        await page.locator('.ui-dialog input[type=password]').waitFor();
+        await shot('login');
+        await page.locator('.ui-dialog input[type=password]').fill(pass);
+        await page.locator('.ui-dialog button[type=submit]').click();
+        await page.locator('#adminTabSync').click();
+        const sort=page.locator('#syncSpaceSortButton');
+        await sort.click();
+        const menu=page.locator('#syncSpaceSortMenu');
+        await menu.waitFor();
+        await shot('admin');
+        const m=await menu.boundingBox(),b=await sort.boundingBox();
+        console.log('sort',m,b);
+        assert.ok(m.width>=120&&m.x>=11&&m.x+m.width<=width-11);
+        assert.equal(await menu.locator('[aria-selected=true]').count(),1);
+        await page.keyboard.press('End');
+        await page.keyboard.press('Enter');
+        await menu.waitFor({state:'hidden'});
+        assert.equal(await page.locator('#syncSpaceSort').inputValue(),'devices');
+        await ctx.checkIdle();
+    });
+}
+
+test('菜单翻转、放大、极矮窗口、降级与搜索建议',async t=>{
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const site=await installation(t);
+    await site.start();
+    const ctx=await browser.newContext({viewport:{width:720,height:450},hasTouch:true});
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    const config=await (await site.request('/api/config')).json();
+    config.searchEngines=Array.from({length:50},(_,i)=>({
+        id:'engine_'+i,name:'超长搜索引擎名称测试用例'+i,url:site.base+'/engine/'+i+'?q='
+    }));
+    config.searchEngine='engine_49';
+    await ctx.route(site.base+'/api/config*',r=>r.fulfill({json:config}));
+    await page.goto(site.base+'/');
+    const home=page.locator('#v3Home'),dialog=home.locator('dialog.picker');
+    const trigger=home.locator('.query .engine');
+    const session=await ctx.newCDPSession(page);
+    await trigger.tap();
+    await dialog.waitFor();
+    for(const [width,height,scale] of [[720,450,1],[1440,900,2],[390,844,1],[320,120,1],[844,390,1]]){
+        await page.setViewportSize({width,height});
+        await session.send('Emulation.setPageScaleFactor',{pageScaleFactor:scale});
+        await page.waitForTimeout(300);
+        const m=await dialog.evaluate(el=>{
+            const rect=el.getBoundingClientRect(),v=visualViewport;
+            const active=el.querySelector('[aria-pressed=true]').getBoundingClientRect();
+            const list=el.querySelector('.engineList').getBoundingClientRect();
+            return {x:rect.x-v.offsetLeft,y:rect.y-v.offsetTop,w:rect.width,h:rect.height,vw:v.width,vh:v.height,
+                up:el.hasAttribute('data-up'),short:el.hasAttribute('data-short'),
+                count:el.querySelectorAll('.engineList button').length,
+                visible:active.top>=Math.max(rect.top,list.top)-1&&active.bottom<=Math.min(rect.bottom,list.bottom)+1};
+        });
+        console.log('viewport',width,height,scale,m);
+        assert.equal(m.count,50);
+        assert.ok(m.x>=11&&m.y>=11&&m.x+m.w<=m.vw-11&&m.y+m.h<=m.vh-11);
+        assert.ok(m.visible);
+        if(height===120)assert.ok(m.short);
+        if(height===450)assert.ok(m.up);
+        if(process.env.PABU_EVIDENCE)await page.screenshot({path:path.join(process.env.PABU_EVIDENCE,'edge-'+width+'.png')});
+    }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    for(const feature of ['prefers-reduced-transparency','forced-colors']){
+        await session.send('Emulation.setEmulatedMedia',{features:[{name:feature,value:feature==='forced-colors'?'active':'reduce'}]});
+        await trigger.tap();
+        await dialog.waitFor();
+        await page.waitForTimeout(240);
+        const style=await dialog.evaluate(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).backgroundImage]);
+        console.log(feature,style);
+        assert.equal(style[0],'none');
+        assert.ok(style[1].split(', ').every(layer=>layer==='none'));
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+    }
+    await session.send('Emulation.setEmulatedMedia',{features:[]});
+    await page.setViewportSize({width:1440,height:900});
+    const search=home.locator('.find input');
+    try{
+        await search.fill('GitHub');
+        await home.locator('[role=listbox]').waitFor();
+        await page.waitForTimeout(300);
+        if(process.env.PABU_EVIDENCE)await page.screenshot({path:path.join(process.env.PABU_EVIDENCE,'search.png')});
+    }finally{
+        if(await search.inputValue()==='GitHub')await search.fill('');
+        await page.keyboard.press('Escape');
+    }
+});
+
+test('两版触屏编辑、登录、策略及下拉命中区',async t=>{
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const site=await installation(t);
+    const password=require('node:crypto').randomUUID()+'Az0!';
+    fs.writeFileSync(site.dir+'/.admin-password.json',JSON.stringify({passwordHash:await require('bcrypt').hash(password,4)}));
+    await site.start();
+    const failures=[];
+    for(const route of ['/classic/admin','/admin/']){
+        const ctx=await browser.newContext({viewport:{width:768,height:1024},hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+        const page=await ctx.newPage();
+        page.setDefaultTimeout(5500);
+        async function check(selector){
+            const items=await page.locator(selector).all();
+            assert.ok(items.length,selector);
+            for(const item of items){
+                await item.scrollIntoViewIfNeeded();
+                const metric=await item.evaluate(el=>{
+                    const b=el.getBoundingClientRect(),x=b.x+b.width/2;
+                    let hit=0;
+                    for(let y=-22;y<22;y++)if(el.contains(document.elementFromPoint(x,b.y+b.height/2+y+.5)))hit++;
+                    return [innerWidth,Math.round(b.width),Math.round(b.height),hit];
+                });
+                console.log(route,selector,metric);
+                if(metric.slice(1).some(n=>n<44))failures.push([route,selector,metric]);
+            }
+        }
+        if(route.includes('classic')){
+            await page.goto(site.base+'/classic/');
+            await page.setViewportSize({width:320,height:568});
+            await page.tap('#engineBtn');
+            await check('.engine-option');
+            await page.keyboard.press('Escape');
+            await page.tap('#layoutBtn');
+            try{
+                if(await page.locator('#localSettingsToggle').getAttribute('aria-expanded')==='false')await page.tap('#localSettingsToggle');
+                await check('#localEnginesDetails summary');
+                await page.tap('#localSettingsToggle');
+                await check('#grid .category-add');
+            }finally{
+                await page.click('#localCancelBtn');
+                await page.locator('#localNavigationTools').waitFor({state:'hidden'});
+            }
+        }
+        await page.setViewportSize({width:768,height:1024});
+        await page.goto(site.base+route);
+        await page.locator('.ui-dialog input[type=password]').waitFor();
+        await check('.ui-dialog-actions button');
+        await page.locator('.ui-dialog input[type=password]').fill(password);
+        await page.click('.ui-dialog button[type=submit]');
+        await page.locator('#modal').waitFor();
+        for(const tab of ['Invites','Settings']){
+            if(route.includes('classic'))await page.click('.classic-more summary');
+            await page.click('#adminTab'+tab);
+            for(const width of [320,390,560,561,599,600,601,768,1024,1440]){
+                await page.setViewportSize({width,height:width<400?568:900});
+                if(tab==='Invites'){
+                    await page.locator('.sync-policy-item').first().waitFor();
+                    assert.equal(await page.locator('.sync-policy-item').count(),3);
+                    await check('.sync-policy-item');
+                }else{
+                    await check('#themeStyleSelectButton');
+                    await page.tap('#themeStyleSelectButton');
+                    await page.locator('#themeStyleSelectMenu').waitFor();
+                    await check('#themeStyleSelectMenu [role=option]');
+                    await page.keyboard.press('Escape');
+                }
+            }
+        }
+        await ctx.close();
+    }
+    assert.deepEqual(failures,[]);
+});

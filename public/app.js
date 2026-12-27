@@ -4679,7 +4679,13 @@
                     const open = () => {
                         this.closeLocalSelects();
                         const rect = button.getBoundingClientRect();
-                        const width = Math.min(Math.max(rect.width, DROPDOWN_MIN_WIDTH), innerWidth - 24);
+                        // Sort labels may be longer than the compact toolbar trigger.
+                        const compact = select.id === 'syncSpaceSort' && wrapper.closest('.pa-admin');
+                        if (compact) {
+                            menu.style.width = 'max-content';
+                            menu.showPopover();
+                        }
+                        const width = Math.min(Math.max(compact ? menu.offsetWidth : rect.width, DROPDOWN_MIN_WIDTH), innerWidth - 24);
                         menu.style.width = `${width}px`;
                         menu.style.left = `${Math.max(12, Math.min(rect.right - width, innerWidth - width - 12))}px`;
                         const below = innerHeight - rect.bottom - 12;
@@ -4689,7 +4695,7 @@
                         menu.style.top = upward ? 'auto' : `${rect.bottom + 6}px`;
                         menu.style.bottom = upward ? `${innerHeight - rect.top + 6}px` : 'auto';
                         menu.dataset.openedAt = String(performance.now());
-                        menu.showPopover();
+                        if (!compact) menu.showPopover();
                         highlight(select.selectedIndex);
                     };
                     const choose = index => {
@@ -7090,7 +7096,7 @@
                         <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
                         <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5"></textarea><button data-send>设置保护并分享</button></div>
                         <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
-                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form>
+                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
                             <div data-output></div><button data-next hidden>继续取件</button></div>
                         <div data-results></div>
                     </section>
@@ -7155,9 +7161,16 @@
                 find('form').onsubmit = event => {
                     event.preventDefault();
                     const parsed = this.parsePickup(find('form input').value);
-                    if (!parsed) return this.showToast('请输入有效取件码或完整本站链接', 'error');
+                    const error = find('[data-pickup-error]');
+                    error.hidden = !!parsed;
+                    if (!parsed) {
+                        error.textContent = '请输入有效取件码或完整本站链接';
+                        find('form input').focus();
+                        return;
+                    }
                     this.openShareWorkspace('receive', parsed);
                 };
+                find('form input').oninput = () => { find('[data-pickup-error]').hidden = true; };
                 if (receipt) find('[data-output]').append(receipt);
                 find('[data-close]').onclick = () => this.clearShareReceipt(true);
                 find('[data-next]').onclick = () => this.clearShareReceipt(false);
@@ -7174,6 +7187,8 @@
             for (const panel of $$('[data-panel]', root)) panel.hidden = panel.dataset.panel !== tab;
             const output = $('[data-output]', root);
             const form = $('form', root);
+            const pickupError = $('[data-pickup-error]', root);
+            if (pickupError) pickupError.hidden = true;
             form.hidden = !!output.firstChild;
             $('[data-next]', root).hidden = !form.hidden;
             const editor = $('textarea', root);
@@ -7505,8 +7520,15 @@
                     : '/api' + new URL(url).pathname;
                 this.bindShareRevocation(result, path, revokeToken);
             }
-            if (this.workspace) $('[data-results]', this.workspace).append(result);
-            else $('#searchForm').after(result);
+            if (this.workspace) {
+                $('[data-results]', this.workspace).append(result);
+                // Do not move focus if the sender switched tabs during the upload.
+                const tab = meta.kind === 'file' ? 'file' : 'text';
+                if (this.v3 && this.workspace.querySelector('[data-tab="' + tab + '"][aria-pressed=true]')) {
+                    codeEl.focus({ preventScroll: true });
+                    result.scrollIntoView({ block: 'start', behavior: 'instant' });
+                }
+            } else $('#searchForm').after(result);
         }
 
         pasteExpiryText(expiresAt) {

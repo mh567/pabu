@@ -1,5 +1,23 @@
 /* Pabu · shared by document pages and the v3 shadow host. See DESIGN.md. */
 :root {
+    --pabu-pop-ink:light-dark(#19191c,white);
+    --pabu-pop-sub:light-dark(#444447,#fffc);
+    --pabu-pop-line:light-dark(#19191c29,#ffffff38);
+    --pabu-pop-rim:light-dark(#ffffffa6,#ffffff45);
+    --pabu-pop-sheen:linear-gradient(148deg,#fff3,transparent 45%,#ffffff0d);
+    --pabu-pop-base:light-dark(#ffffff8f,#0f0f11bd);
+    --pabu-dialog-base:light-dark(#ffffffb8,#0f0f11d1);
+    --pabu-pop-solid:light-dark(#f5f5f4,#242425);
+    --pabu-pop-picked:light-dark(#ffffff8f,#ffffff1a);
+    --pabu-pop-hover:light-dark(#19191c0f,#ffffff17);
+    --pabu-pop-down:light-dark(#19191c1c,#ffffff24);
+    --pabu-pop-shadow:inset 0 1px light-dark(#fffc,#ffffff45),inset 0 -1px light-dark(#ffffff47,transparent),0 2px 5px #0001,0 16px 36px -8px #0004;
+    --pabu-pop-blur:blur(26px) saturate(112%);
+    --pabu-dialog-blur:blur(28px) saturate(110%);
+    --pabu-dialog-shadow:0 22px 68px #0003;
+    --pabu-pop-radius:22px;
+    --pabu-dialog-radius:28px;
+    --pabu-row-radius:16px;
     --pabu-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --pabu-text-small: 12px;
     --pabu-text-body: 14px;
@@ -2675,6 +2693,116 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
 }
 :root[data-tinted][data-edition=classic] :focus-visible { outline-color:var(--accent); }
 :root[data-tinted] .help-content .help-close { color:var(--text); background:var(--wall-field); }
+
+/* Browsers without light-dark() use an opaque light surface. */
+@supports not (color:light-dark(black,white)) {
+    :root {
+        --pabu-pop-ink:#19191c; --pabu-pop-sub:#444447;
+        --pabu-pop-line:#19191c29; --pabu-pop-rim:#ffffffa6;
+        --pabu-pop-solid:#f5f5f4; --pabu-pop-base:#f5f5f4; --pabu-dialog-base:#f5f5f4;
+        --pabu-pop-picked:#e4e4e3; --pabu-pop-hover:#19191c0f; --pabu-pop-down:#19191c1c;
+        --pabu-pop-shadow:0 16px 36px -8px #0004;
+    }
+}
+@media (prefers-reduced-transparency:reduce), (update:slow) {
+    :root {
+        --pabu-pop-sheen:none;
+        --pabu-pop-base:var(--pabu-pop-solid);
+        --pabu-dialog-base:var(--pabu-pop-solid);
+        --pabu-pop-picked:light-dark(#e4e4e3,#414143);
+        --pabu-pop-blur:none;
+        --pabu-dialog-blur:none;
+    }
+}
+@supports not (backdrop-filter:blur(1px)) {
+    :root {
+        --pabu-pop-sheen:none;
+        --pabu-pop-base:var(--pabu-pop-solid);
+        --pabu-dialog-base:var(--pabu-pop-solid);
+        --pabu-pop-picked:light-dark(#e4e4e3,#414143);
+        --pabu-pop-blur:none;
+        --pabu-dialog-blur:none;
+    }
+}
+@media (forced-colors:active) {
+    :root {
+        --pabu-pop-sheen:none;
+        --pabu-pop-base:Canvas;
+        --pabu-dialog-base:Canvas;
+        --pabu-pop-ink:CanvasText;
+        --pabu-pop-picked:Highlight;
+        --pabu-pop-blur:none;
+        --pabu-dialog-blur:none;
+    }
+}
+
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu,.fav-dropdown) {
+    background:var(--pabu-pop-sheen),var(--pabu-pop-base);
+    color:var(--pabu-pop-ink);
+    border:1px solid var(--pabu-pop-rim);
+    box-shadow:var(--pabu-pop-shadow);
+    backdrop-filter:var(--pabu-pop-blur);
+    -webkit-backdrop-filter:var(--pabu-pop-blur);
+}
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu) :is(.engine-option,[role=option]) {
+    color:inherit;
+    background:transparent;
+    min-height:var(--pabu-target);
+    animation:none;
+    transform:none;
+}
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu) :is([aria-selected=true],.engine-option.active) {
+    background:var(--pabu-pop-picked);
+    font-weight:600;
+}
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu) :is(.engine-option,[role=option]):enabled:is(:hover,.is-active) {
+    background:var(--pabu-pop-hover);
+}
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu) :is(.engine-option,[role=option]):enabled:active {
+    background:var(--pabu-pop-down);
+}
+:root[data-theme-style] :is(.engine-dropdown,.local-select-menu) :is(:focus-visible,.is-active) {
+    outline:2px solid currentColor;
+    outline-offset:-3px;
+}
+:root .toast {
+    pointer-events:none;
+    background:var(--pabu-pop-solid);
+    color:var(--pabu-pop-ink);
+}
+@media (forced-colors:active) {
+    :root[data-theme-style] :is(.engine-dropdown,.local-select-menu) [aria-selected=true] {
+        background:Highlight;
+        color:HighlightText;
+    }
+}
+
+/* Classic controls keep their original trigger width. */
+:root[data-edition=classic] .caption-action { color:var(--text-secondary); }
+.share-shell:not(.v3-share) .share-desk :is(input,textarea)::placeholder { color:currentColor; opacity:1; }
+.share-desk .paste-result { scroll-margin-top:var(--pabu-space-3); }
+:root[data-edition=classic] .engine-dropdown { padding-inline:2px; }
+:root[data-edition=classic] .engine-dropdown .engine-option {
+    display:flex; justify-content:space-between; text-align:left; gap:2px;
+    padding-inline:3px; overflow-wrap:anywhere; white-space:normal;
+}
+:root[data-edition=classic] .engine-dropdown .engine-option.active::after {
+    content:"✓"; display:block; flex:none; font-size:17px; color:currentColor;
+}
+:root[data-edition=classic] .local-select-menu [role=option] {
+    gap:4px; padding-inline:7px; font-size:var(--pabu-text-body);
+}
+@media (pointer:coarse),(any-pointer:coarse),(max-width:600px) {
+    :root[data-edition=classic] :is(.local-settings-disclosure summary,.category-add,.caption-action),
+    :root[data-edition=classic] :is(.ui-dialog-actions,.modal .admin-panels,.classic-more) :is(.btn,.local-select-button,summary),
+    :root[data-edition=classic] .modal label.sync-policy-item {
+        min-height:var(--pabu-target); min-width:var(--pabu-target);
+    }
+    :root[data-edition=classic] .engine-dropdown .engine-option,
+    :root .admin-panels #themeStyleSelectMenu [role=option] {
+        min-height:calc(var(--pabu-target) + 2px);
+    }
+}
 
 /* home touch */
 /* 减少动态效果的全局短过渡会让背板内边距和工具栏下边距延迟一帧。 */

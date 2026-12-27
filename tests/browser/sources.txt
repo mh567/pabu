@@ -111,6 +111,7 @@ tests/bookmark-icons.test.js
 tests/browser-host.test.js
 tests/browser/category-frames.cjs
 tests/browser/engine-dropdown.cjs
+tests/browser/expanded.cjs
 tests/browser/group-layout.cjs
 tests/browser/local-navigation.cjs
 tests/browser/receipt-targets.cjs
@@ -119,6 +120,7 @@ tests/browser/rtc-throughput.cjs
 tests/browser/position-focus.cjs
 tests/browser/run-isolated.sh
 tests/browser/run-transfer.sh
+tests/browser/share-surfaces.cjs
 tests/browser/site-admin.cjs
 tests/browser/site-editor.cjs
 tests/browser/sources.txt

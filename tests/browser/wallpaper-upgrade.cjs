@@ -9,6 +9,8 @@ const {installation}=require('../helpers/installation');
 const {chromium}=require('../helpers/browser-host.cjs');
 
 for(const [cache,base] of [
+    [328,'a615473f71812eb05cef700014b19c90571542a4'],
+    [334,'e302a48576dda50317c77471938db1f036daec6a'],
     [272,'8e87a179f9ee6adb3591a8a670e968d605e31415'],
     [284,'d7c664695fc8763572c65d172a74e2204e111775'],
     [302,'88a3507c6180ea974ade93f13a87b8429ebc8c5b']
@@ -65,7 +67,7 @@ for(const [cache,base] of [
         return manifest && (await manifest.json()).cache===key;
     },version);
     // The old document stays mounted while the new worker takes over.
-    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),cache===302?'0.10.9':'0.10.8');
+    assert.equal(await page.locator('meta[name=pabu-version]').getAttribute('content'),cache>=328?'0.10.10':cache===302?'0.10.9':'0.10.8');
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').waitFor();
     await page.keyboard.press('Escape');

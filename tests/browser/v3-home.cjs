@@ -43,7 +43,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await home.locator('.picker .engineList').waitFor();
     const picker=await home.locator('.picker').boundingBox();
     const engine=await home.locator('.engine').boundingBox();
-    assert.ok(Math.abs(picker.width-Math.max(engine.width,120))<1&&Math.abs(picker.x-engine.x)<1);
+    assert.ok(Math.abs(picker.width-Math.max(engine.width,196))<1&&Math.abs(picker.x-engine.x)<1);
     assert.equal(await home.locator('.picker').getByText('管理搜索引擎').count(),0);
     await page.keyboard.press('End');
     assert.ok(await home.locator('.engineList button:last-child').evaluate(el=>el.getRootNode().activeElement===el));
@@ -589,7 +589,8 @@ test('粗指针分享按钮的实际命中区与半透明彩色图标', async t 
         const home = page.locator('#v3Home');
         await home.locator('.site img[data-icon-state=loaded]').nth(1).waitFor();
         assert.deepEqual(await home.locator('.site img').evaluateAll(images =>
-            images.map(img => getComputedStyle(img).filter.includes('invert'))), [false, true]);
+            images.map(img => [getComputedStyle(img).filter.includes('invert'),
+                getComputedStyle(img).backgroundColor!=='rgba(0, 0, 0, 0)'])), [[false,false],[false,true]]);
         const hit = await home.locator('.shareAction').evaluate(button => {
             const { x, y, width, height } = button.getBoundingClientRect();
             const root = button.getRootNode();

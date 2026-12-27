@@ -141,3 +141,53 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     .v3-share .protection label:last-child { padding-top:0; }
     .v3-share .share-desk label textarea { height:72px; min-height:var(--pabu-target); }
 }
+
+/* Standalone and embedded share the same panel and top-layer picker. */
+:root .share-shell.v3-share:not(.standalone){background:#00000021;backdrop-filter:none}
+:root .share-shell.v3-share.standalone{background:linear-gradient(#0002,#0005),url(/v3/sky.webp) center/cover fixed;backdrop-filter:none}
+:root .share-shell.v3-share .share-desk,
+:root[data-edition=v3]:not(.admin-page) :is(.ui-dialog-overlay .ui-dialog,.help-overlay .help-content,.fav-dialog-overlay .fav-dialog),
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) {
+    color-scheme:light;
+    --text:var(--pabu-pop-ink); --text-secondary:var(--pabu-pop-sub); --text-muted:var(--text-secondary);
+    --accent:var(--text); --border:var(--pabu-pop-line); --focus:var(--text);
+    --pabu-glass-ink:var(--text); --pabu-glass-sub:var(--text-secondary); --pabu-glass-rim:var(--border);
+    color:var(--text); background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
+    border-radius:var(--pabu-dialog-radius); border:1px solid var(--border);
+    backdrop-filter:var(--pabu-dialog-blur); box-shadow:var(--pabu-dialog-shadow);
+}
+:root[data-tinted]:not([data-wall-light]) :is(.v3-share .share-desk,.ui-dialog-overlay .ui-dialog,.help-overlay .help-content,.rtc-dialog){
+    color-scheme:dark;
+}
+:root body .share-shell.v3-share .share-desk :is(nav,.protection,.paste-result,button,input:not([type=checkbox]),textarea,select) {
+    color:var(--text); background:var(--pabu-pop-hover); border-color:var(--border); box-shadow:none;
+}
+:root body .share-shell.v3-share .share-desk :is([aria-pressed=true],[data-file],[data-send],form button,[data-protect]:checked) {
+    background:var(--text);color:var(--pabu-pop-solid);
+}
+:root body .share-shell.v3-share .share-desk :is(input,textarea)::placeholder { color:var(--text-secondary); }
+:root body .share-shell.v3-share .share-desk :is(.paste-code,.paste-url,.paste-label,.paste-expiry,.paste-file-info,.paste-pin-info,.paste-secret-note) {color:var(--text)}
+:root .share-shell.v3-share .share-desk :focus-visible { outline:2px solid var(--text);outline-offset:2px }
+:root .share-shell.v3-share .share-desk select::picker(select){
+    background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--text);
+    padding:6px;border-radius:var(--pabu-pop-radius);border-color:var(--pabu-pop-rim);
+    backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow);
+}
+:root .share-shell.v3-share select option {border-radius:var(--pabu-row-radius);color:var(--text)}
+:root .share-shell.v3-share select option:hover{background:var(--pabu-pop-hover)}
+:root .share-shell.v3-share select option:checked{background:var(--pabu-pop-picked);font-weight:600}
+:root .share-shell.v3-share select option:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+@media(forced-colors:active){:root .share-shell.v3-share select option:checked{background:Highlight;color:HighlightText}}
+
+:root body:has(.v3-share) :is(.rtc-overlay,.ui-dialog-overlay) {
+    background:#00000021;backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file,.ui-dialog-option,.btn,.ui-dialog-reveal input) {
+    background:var(--pabu-pop-hover);color:var(--text);border-color:var(--border);
+}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file strong,.ui-dialog-choice,.ui-dialog-group-label) {color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.rtc-file span,.ui-dialog-hint,.ui-dialog-message) {color:var(--text-secondary)}
+:root body:has(.v3-share) .ui-dialog .ui-dialog-option:has(input:checked) {background:var(--pabu-pop-picked);border-color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary {background:var(--text);color:var(--pabu-pop-solid)}
+:root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible {outline-color:var(--text)}
+:root body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error,.v3-share [role=alert]) {color:light-dark(#81152a,#ffd2d9)}

@@ -122,3 +122,15 @@
 :root[data-edition=v3] .ui-dialog :is(.sync-error,.ui-dialog-error) { color:#ffced4; }
 :root[data-edition=v3] .ui-dialog button:disabled { opacity:.6; cursor:not-allowed; }
 @media(prefers-reduced-transparency:reduce){:root[data-edition=v3] :is(.help-content,.ui-dialog-overlay .ui-dialog){background:#132542;backdrop-filter:none}}
+
+:root[data-edition=v3] :is(.ui-dialog-overlay,.help-overlay,.fav-dialog-overlay) {background:#00000021;backdrop-filter:none}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :is(.ui-dialog,.help-content) :is(h3,label,input,button,summary,.sync-devices,.ui-dialog-choice){
+    color:var(--text);border-color:var(--border);
+}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :is(.ui-dialog,.help-content) :is(input,.btn,.sync-dialog-close,.help-close,.sync-devices,.ui-dialog-choice){
+    background:var(--pabu-pop-hover);
+}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog :is(.sync-note,.sync-hint,.ui-dialog-hint){color:var(--text-secondary)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog .btn-primary{background:var(--text);color:var(--pabu-pop-solid)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay) .ui-dialog :is(.sync-link,.sync-error,.ui-dialog-error,.btn-danger){color:light-dark(#83182e,#ffd2d9)}
+:root[data-edition=v3] :is(#syncDialog,.ui-dialog-overlay,.help-overlay) :focus-visible{outline:2px solid currentColor;outline-offset:2px}

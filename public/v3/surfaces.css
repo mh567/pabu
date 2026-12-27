@@ -259,7 +259,7 @@ dialog.guard33[open]{display:block}
 @keyframes query-rebound{
  0%{scale:1} 32%{scale:1.012 1.06} 65%{scale:.998 .985} 100%{scale:1}
 }
-@keyframes engine-open{from{opacity:0;translate:0 -3px}to{opacity:1;translate:0 0}}
+@keyframes engine-open{from{opacity:0;translate:0 var(--entry-y,-3px)}to{opacity:1;translate:0 0}}
 @media(prefers-reduced-motion:no-preference){
  .screen .query:has(.find input:focus){animation:query-rebound .38s ease-out}
  .screen dialog.picker[open]{animation:engine-open .16s ease-out}
@@ -499,7 +499,14 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid] .find [data-state=closed]>canvas{visibility:hidden}
 .screen[data-look=liquid] .find [data-state=closed] input+span,
 .screen[data-look=liquid] .previewHint{color:#313c4c;font-weight:500}
-.screen[data-look=liquid] .find [data-state=open]{color:white;background:#22344e}
+.screen[data-look=liquid] .find [data-state=open]{
+ color-scheme:light;color:var(--pabu-pop-ink);background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
+ backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow)
+}
+.screen[data-look=liquid] .find [data-state=open]>canvas{visibility:hidden}
+.screen[data-look=liquid] .find [data-state=open] [role=option][aria-selected=true]{background:var(--pabu-pop-picked);font-weight:600}
+.screen[data-look=liquid] .find [data-state=open] [role=option] .opacity-50{opacity:1;color:var(--pabu-pop-sub)}
+.screen[data-look=liquid] .find [data-state=open] input+span{color:var(--pabu-pop-sub)}
 .screen[data-look=liquid] .find [data-state=closed] svg{color:#465263;opacity:1;width:20px;height:20px}
 .screen[data-look=liquid] main:not(.editing) .rail{margin-top:clamp(18px,4.34vh,39px)}
 .screen[data-look=liquid] main:not(.editing) .category{padding:0;min-height:0}
@@ -531,7 +538,7 @@ dialog.guard33[open]{display:block}
  filter:drop-shadow(0 1px 2.6px #07132459);
 }
 .screen[data-look=liquid] main>section .site .logo img[data-dark-mark]{
- filter:brightness(0) invert(1) drop-shadow(0 1px 2.6px #07132459)
+ background:#ffffffd9;border-radius:22%;filter:drop-shadow(0 1px 2.6px #0002)
 }
 .screen[data-look=liquid] main:not(.editing)>section>.site:hover .label{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:680px){
@@ -579,7 +586,7 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid][data-wall=sky] .directory .catHead:hover{background:#142a44e6}
 .screen[data-look=liquid][data-wall=sky] .directory .catHead small{color:inherit}
 .screen[data-look=liquid][data-wall=sky] .directory .logo{background:none;box-shadow:none}
-.screen[data-look=liquid][data-wall=sky] .directory img[data-dark-mark]{filter:brightness(0) invert(1)}
+.screen[data-look=liquid][data-wall=sky] .directory img[data-dark-mark]{background:#ffffffd9;border-radius:22%}
 .screen[data-look=liquid][data-wall=sky] .directory .label,
 .screen[data-look=liquid][data-wall=sky] main:not(.editing):not(:has(.clock)) .site :is(.label,.bookmark-icon-fallback){
  text-shadow:0 1px 2px #071324,0 0 4px #071324,0 0 1px #071324
@@ -630,8 +637,8 @@ dialog.guard33[open]{display:block}
  text-shadow:var(--outline),var(--outline),var(--outline),0 0 2px var(--halo)
 }
 .screen[data-wall=custom][data-bright-bottom] main .site .logo:not([data-ink]) img[data-dark-mark],
-.screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none}
-.screen[data-wall=custom] .directory .logo[data-ink=light] img[data-dark-mark]{filter:brightness(0) invert(1)}
+.screen[data-wall=custom] main .site .logo[data-ink=dark] img[data-dark-mark]{filter:none;background:none}
+.screen[data-wall=custom] .directory .logo[data-ink=light] img[data-dark-mark]{background:#ffffffd9;border-radius:22%}
 .screen[data-wall=custom] .directory .logo{background:none;box-shadow:none}
 .screen[data-wall=custom] .directory .catHead small{color:inherit}
 .screen[data-wall=custom] main.editing>section,
@@ -657,7 +664,109 @@ dialog.guard33[open]{display:block}
 .screen[data-wall=custom] :focus-visible{outline-color:var(--accent);--tw-ring-color:var(--accent)}
 .screen[data-wall=custom] header :focus-visible{outline-color:var(--top-ink)}
 .screen[data-wall=custom] :is(.query:focus-within,.category [role=radio]:focus-visible){outline-color:var(--wall-dark)}
-.screen[data-wall=custom] .find [data-state=open]{background:hsl(var(--tone) 17%)}
-.screen[data-wall=custom] .engineList button{color:inherit}
-.screen[data-wall=custom] .engineList{background:var(--panel32);color:var(--ink32)}
+.screen[data-wall=custom]:not([data-bright-top]) .find [data-state=open]{color-scheme:dark}
 :host-context([data-wall-light]) .screen dialog :is([role=alert],.recovery33 p){color:#912138}
+
+/* Dialogs are in the shadow tree. Only the outer surface filters the scene. */
+.screen[data-look=liquid] dialog {
+    color-scheme:light;
+    --pabu-glass-sub:var(--pabu-pop-sub);
+    --pabu-glass-ink:var(--pabu-pop-ink);
+    --ink32:var(--pabu-pop-ink);
+    --sub:var(--pabu-pop-sub);
+    --accent:var(--ink32);
+    --line32:var(--pabu-pop-line);
+    --highlight:var(--pabu-pop-hover);
+    --wash32:var(--pabu-pop-picked);
+    --control:var(--pabu-row-radius);
+    --surface:var(--pabu-dialog-base);
+    color:var(--ink32);
+    background:var(--pabu-pop-sheen),var(--surface);
+    border:1px solid var(--pabu-pop-rim);
+    border-radius:var(--pabu-dialog-radius);
+    box-shadow:var(--pabu-dialog-shadow);
+    backdrop-filter:var(--pabu-dialog-blur);
+    -webkit-backdrop-filter:var(--pabu-dialog-blur);
+    text-shadow:none;
+}
+.screen[data-look=liquid] dialog[data-tone=dark]{color-scheme:dark}
+.screen[data-look=liquid] dialog:not(.picker)::backdrop{background:#00000021;backdrop-filter:none}
+.screen[data-look=liquid] dialog :is(.rows,.tick){
+    background:var(--pabu-pop-picked);border-radius:var(--control);padding:4px;
+}
+.screen[data-look=liquid] dialog .tick{padding:6px 12px}
+.screen[data-look=liquid] dialog :is(.rows button,.plain,.title button,.importFile,.syncChoices button){
+    color:var(--ink32);border-color:var(--line32);background:transparent;
+}
+.screen[data-look=liquid] dialog :is(.rows button,.plain,.title button,.importFile,.syncChoices button):not(:disabled):hover{background:var(--highlight)}
+.screen[data-look=liquid] dialog :is(.plain,.importFile,.syncChoices button){background:var(--wash32)}
+.screen[data-look=liquid] dialog :is(.primary,.tick input:checked){background:var(--ink32);color:var(--pabu-pop-solid)}
+.screen[data-look=liquid] dialog .tick input:not(:checked){background:#77777a}
+.screen[data-look=liquid] dialog .tick input:checked:before{background:var(--pabu-pop-solid)}
+.screen[data-look=liquid] dialog .stack [role=alert]{color:light-dark(#81152a,#ffd2d9)}
+.screen[data-look=liquid] dialog :is(button,input,textarea,select):focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.screen[data-look=liquid] dialog.picker {
+    --surface:var(--pabu-pop-base);
+    --safe-top:env(safe-area-inset-top,0px);
+    --safe-bottom:env(safe-area-inset-bottom,0px);
+    --safe-left:env(safe-area-inset-left,0px);
+    --safe-right:env(safe-area-inset-right,0px);
+    border-radius:var(--pabu-pop-radius);
+    box-shadow:var(--pabu-pop-shadow);
+    backdrop-filter:var(--pabu-pop-blur);
+    -webkit-backdrop-filter:var(--pabu-pop-blur);
+    overflow:hidden;
+    overscroll-behavior:contain;
+    font:500 14px/1.4 var(--pabu-font-ui);
+}
+@supports (backdrop-filter:blur(1px)){
+    @media (prefers-reduced-transparency:no-preference) and (update:fast) and (forced-colors:none){
+        .screen[data-wall=custom][data-look=liquid] dialog {
+            --surface:light-dark(rgb(255 255 255 / var(--surface-opacity,.96)),rgb(15 15 17 / var(--surface-opacity,.96)));
+        }
+    }
+}
+.screen[data-look=liquid] dialog.picker[data-up]{--entry-y:3px}
+.screen[data-look=liquid] dialog.picker::backdrop{background:transparent;backdrop-filter:none}
+.screen[data-look=liquid] dialog.picker article{box-sizing:border-box;padding:6px;max-height:calc(var(--picker-height,346px) - 2px)}
+.screen[data-look=liquid] .picker :is(.engineList,.engineOptions){background:transparent;color:inherit}
+.screen[data-look=liquid] .picker .engineList{min-height:0;overflow:auto;overscroll-behavior:contain}
+.screen[data-look=liquid] .picker[data-short]{overflow:auto}
+.screen[data-look=liquid] .picker[data-short] article{max-height:none}
+.screen[data-look=liquid] .picker[data-short] .engineList{overflow:visible}
+.screen[data-look=liquid] .picker article button{
+    min-height:44px;border-radius:var(--pabu-row-radius);padding:3px 13px;gap:6px;
+    flex-direction:row;color:inherit;background:transparent;font:inherit;
+}
+.screen[data-look=liquid] .picker button span{
+    white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+}
+.screen[data-look=liquid] .picker button[aria-pressed=true]{font-weight:600;background:var(--pabu-pop-picked);box-shadow:inset 0 1px #ffffff45}
+.screen[data-look=liquid] .picker .engineOptions{flex:none;margin:5px 0 0;padding-top:5px;border-top:1px solid var(--line32)}
+.screen[data-look=liquid] .picker .engineOptions button{font-size:13px}
+.screen[data-look=liquid] .picker .engineOptions i{box-sizing:border-box;width:34px;height:21px;padding:3px;background:#78787a}
+.screen[data-look=liquid] .picker .engineOptions i:before{width:15px;height:15px;background:white}
+.screen[data-look=liquid] .picker [aria-checked=true] i{background:var(--ink32)}
+.screen[data-look=liquid] .picker [aria-checked=true] i:before{background:light-dark(white,#19191c)}
+@media(hover:hover){.screen[data-look=liquid] .picker article button:enabled:hover{background:var(--pabu-pop-hover)}}
+.screen[data-look=liquid] .picker article button:enabled:active{background:var(--pabu-pop-down)}
+.screen[data-look=liquid] dialog select::picker(select){
+    background:var(--pabu-pop-sheen),var(--pabu-pop-base);color:var(--ink32);border-color:var(--pabu-pop-rim);
+    border-radius:var(--pabu-pop-radius);backdrop-filter:var(--pabu-pop-blur);box-shadow:var(--pabu-pop-shadow);
+}
+.screen[data-look=liquid] dialog option:checked{background:var(--pabu-pop-picked);font-weight:600}
+@media(forced-colors:active){
+    .screen[data-look=liquid] dialog :is([aria-pressed=true],option:checked){color:HighlightText;background:Highlight}
+    .screen[data-look=liquid] dialog :focus-visible{outline:2px solid CanvasText}
+}
+
+.screen[data-look=liquid] dialog :is(.recovery33,.recovery33 p,.engineSummary small,.rows .tag){color:var(--ink32)}
+.screen[data-look=liquid] .editing :is(.editTabs,.editRailTools .allCats),
+.screen[data-look=liquid] header .editOption,.screen[data-look=liquid] .shortcuts{
+    color-scheme:light;background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
+    color:var(--pabu-pop-ink);backdrop-filter:var(--pabu-pop-blur);text-shadow:none
+}
+.screen[data-wall=custom]:not([data-bright-top]) :is(.editing .editTabs,header .editOption,.shortcuts){color-scheme:dark}
+.screen[data-look=liquid] .editing .editTabs [aria-checked=true]{background:var(--pabu-pop-picked);font-weight:600}
+.screen[data-look=liquid] .editing .editTab .removeCat{color:light-dark(#81152a,#ffd2d9)}
+.screen[data-look=liquid] header .editOption.save{background:var(--pabu-pop-ink);color:var(--pabu-pop-solid)}

@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v334');
+            assert.equal((await res.json()).cache,'pabu-v352');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -953,7 +953,7 @@ test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
     assert.match(prefs,/分类目录/);
     assert.doesNotMatch(homeSource,/返回旧版首页|设置网站图标/);
     assert.doesNotMatch(homeSource.split('className="engineOptions"')[1].split('</>')[0],/管理搜索引擎/);
-    assert.match(homeSource,/d\.style\.width=Math\.max\(r\.width,120\)/);
+    assert.match(homeSource,/d\.style\.width=Math\.min\(Math\.max\(196,r\.width\),right-left\)/);
     assert.match(homeSource,/showDroplets=\{false\}/);
 });
 

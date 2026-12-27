@@ -193,6 +193,14 @@
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
             :root[data-theme-style="liquid"] .container { background: #142944; }
         }
+        /* The repeat action can remain hovered after a touch download. */
+        #downloadBtn:enabled {
+            background:var(--pabu-pop-ink);
+            color:var(--pabu-pop-solid);
+            border-color:var(--pabu-pop-ink);
+        }
+        #downloadBtn:enabled:hover { box-shadow:inset 0 0 0 2px var(--pabu-pop-line); }
+        #downloadBtn:focus-visible { outline:2px solid var(--pabu-pop-ink); }
     </style>
     <script type="module">
         import('/wallpaper.js').then(m=>m.watchWallpaper()).catch(()=>{})

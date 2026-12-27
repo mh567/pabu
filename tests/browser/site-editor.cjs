@@ -118,7 +118,7 @@ test('browser: Site tab embeds a one-to-one canvas and no longer links to the ho
     const themeMenuBox = await page.locator('#themeStyleSelectMenu').boundingBox();
     assert.ok(Math.abs(themeMenuBox.width - Math.max(themeButtonBox.width, 120)) <= 1,
         `后台主题下拉宽度应取按钮宽度与 120px 的较大者，实际 ${themeMenuBox.width}`);
-    assert.equal(await page.locator('#themeStyleSelectMenu').evaluate(el => getComputedStyle(el).borderRadius), '12px', '后台下拉使用统一下拉材质');
+    assert.equal(await page.locator('#themeStyleSelectMenu').evaluate(el => getComputedStyle(el).borderRadius), '22px', '后台下拉使用统一下拉材质');
     await page.keyboard.press('Escape');
 
     await page.locator('#adminTabSite').click();

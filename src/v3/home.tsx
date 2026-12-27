@@ -28,7 +28,7 @@ function Clock({compact=false,preview=false}){
         <p>{now.getMonth()+1}月{now.getDate()}日 · 星期{'日一二三四五六'[now.getDay()]}</p>
     </div>
 }
-import {watchWallpaper} from '../../public/wallpaper.js'
+import {watchWallpaper,surfaceTone} from '../../public/wallpaper.js'
 import {GlassTabs} from '../components/liquid-glass/glass-tabs'
 import {GlassSearch} from '../components/liquid-glass/glass-search'
 
@@ -41,7 +41,7 @@ function setting(key, fallback) {
 // 图标请求、私网判定、失败回退和缓存仍由现有加载器负责。
 const release=document.querySelector('meta[name="pabu-version"]')?.content
 
-// 只取已加载的本地 Blob。透明深色单色标识在深背景上使用白色剪影。
+// 只取已加载的本地 Blob。透明深色单色标识在深背景上使用中性衬底。
 function measureMark({currentTarget:image}) {
     delete image.dataset.darkMark
     if (!image.src.startsWith('blob:')) return
@@ -182,7 +182,7 @@ function Home({app,root,revision,onReady}) {
             // Opposite inks crossfade, with local halos inside the transition.
             const middle=upper.light===lower.light ? tint(upper.opacity>lower.opacity?upper:lower)+' 50%,' : ''
             const shade='linear-gradient('+tint(upper)+' 38%,'+middle+tint(lower)+' 62%)'
-            setCustom({ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
+            setCustom({pixels:record.pixels,ratio:record.ratio,background:shade+',url('+url+') center/cover #172332',
                 upper:record.upper.light,lower:record.lower.light})
         },setWallError)
         wallpaper.current=service
@@ -389,12 +389,26 @@ function Home({app,root,revision,onReady}) {
     const [leaveTarget,setLeaveTarget]=useState(null)
     const previousFocus=useRef(null)
     const originalFields=useRef('')
+    const closingPicker=useRef(null)
     function fields(){
         const form=modal.current.querySelector('form')
         return form ? JSON.stringify([...new FormData(form)]) : ''
     }
+    function closePicker(){
+        const d=modal.current
+        if(closingPicker.current)return
+        if(matchMedia('(prefers-reduced-motion:reduce)').matches)return leaveForm()
+        const dy=d.hasAttribute('data-up')?3:-3
+        const exit=d.animate([{opacity:1},{opacity:0,translate:'0 '+dy+'px'}],{duration:100,easing:'ease-in'})
+        closingPicker.current=exit
+        exit.onfinish=()=>{
+            closingPicker.current=null
+            if(d.open&&d.classList.contains('picker'))leaveForm()
+        }
+    }
     function cancelPanel(event){
         event.preventDefault()
+        if(panel==='切换引擎')return closePicker()
         if(leaveTarget!==null)return setLeaveTarget(null)
         if(removing)return confirmRemoval(false)
         const parent={
@@ -695,26 +709,60 @@ function Home({app,root,revision,onReady}) {
  observer.observe(list)
  return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
  },[searchKey,app.editLayout])
- useLayoutEffect(()=>{
- if(panel!=='切换引擎')return
- const d=modal.current,trigger=root.querySelector('.query .engine')
- function place(){
- const r=trigger.getBoundingClientRect(), gap=8
- const above=r.top-gap-10,below=innerHeight-r.bottom-gap-10
- const up=below<Math.min(346,data.engines.length*44+88)&&above>below
- d.style.maxHeight=Math.max(80,Math.min(346,up?above:below))+'px'
- d.style.width=Math.max(r.width,120)+'px'
- d.style.transformOrigin=up?'bottom left':'top left'
- d.style.left=Math.max(10,Math.min(r.left,innerWidth-d.offsetWidth-10))+'px'
- d.style.top=(up?r.top-gap-d.offsetHeight:r.bottom+gap)+'px'
- }
- place()
- d.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
- d.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
- window.addEventListener('resize',place)
- window.addEventListener('scroll',place)
- return ()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place);for(const k of ['top','left','max-height','width','transform-origin'])d.style.removeProperty(k)}
- },[panel])
+    useLayoutEffect(()=>{
+        if(!panel)return
+        const d=modal.current, picker=panel==='切换引擎'
+        const trigger=root.querySelector('.query .engine')
+        const viewport=window.visualViewport
+        const selected=d.querySelector('.engineList [aria-pressed=true]')
+        function place(){
+            if(picker){
+                const r=trigger.getBoundingClientRect()
+                const safe=getComputedStyle(d)
+                const inset=edge=>12+(parseFloat(safe.getPropertyValue('--safe-'+edge))||0)
+                const left=(viewport?.offsetLeft||0)+inset('left')
+                const right=(viewport?.offsetLeft||0)+(viewport?.width||innerWidth)-inset('right')
+                const top=(viewport?.offsetTop||0)+inset('top')
+                const bottom=(viewport?.offsetTop||0)+(viewport?.height||innerHeight)-inset('bottom')
+                d.style.width=Math.min(Math.max(196,r.width),right-left)+'px'
+                d.style.left=Math.max(left,Math.min(r.left,right-d.offsetWidth))+'px'
+                const above=r.top-8-top, below=bottom-r.bottom-8
+                const list=d.querySelector('.engineList')
+                const desired=Math.min(346,14+list.scrollHeight+d.querySelector('.engineOptions').offsetHeight+5)
+                const up=below<desired&&above>below
+                const available=Math.min(346,bottom-top,Math.max(44,up?above:below))
+                d.toggleAttribute('data-short',available<114)
+                d.toggleAttribute('data-up',up)
+                d.style.maxHeight=available+'px'
+                d.style.setProperty('--picker-height',available+'px')
+                const y=up?r.top-8-d.offsetHeight:r.bottom+8
+                d.style.top=Math.max(top,Math.min(y,bottom-d.offsetHeight))+'px'
+                const active=root.activeElement
+                const target=d.contains(active)&&active!==d?active:selected
+                target?.scrollIntoView({block:'nearest',inline:'nearest'})
+            }
+            d.style.removeProperty('--surface-opacity')
+            d.dataset.tone=custom?surfaceTone(d,custom.pixels,d.dataset.tone):'light'
+            if(custom&&!custom.pixels)d.style.setProperty('--surface-opacity','.96')
+        }
+        if(picker)selected?.focus({preventScroll:true})
+        place()
+        window.addEventListener('resize',place)
+        if(picker)window.addEventListener('scroll',place)
+        viewport?.addEventListener('resize',place)
+        viewport?.addEventListener('scroll',place)
+        return ()=>{
+            window.removeEventListener('resize',place)
+            window.removeEventListener('scroll',place)
+            viewport?.removeEventListener('resize',place)
+            viewport?.removeEventListener('scroll',place)
+            closingPicker.current?.cancel()
+            closingPicker.current=null
+            delete d.dataset.tone
+            for(const attr of ['data-short','data-up'])d.removeAttribute(attr)
+            for(const k of ['top','left','max-height','width','--picker-height','--surface-opacity'])d.style.removeProperty(k)
+        }
+    },[panel,custom])
     const current=list.find(s=>s.id===pick)
     const cat=config.categories.findIndex(c=>c.id===current?.category)
     const pos=config.categories[cat]?.bookmarks.findIndex(b=>b.id===pick) ?? -1
@@ -902,7 +950,7 @@ function Home({app,root,revision,onReady}) {
         }} onClickCapture={e=>{
             const trigger=e.target.closest('[data-return-key]')
             if(trigger)trigger.focus({preventScroll:true})
-        }} onClick={e=>{if(e.target===modal.current)leaveForm()}}>
+        }} onClick={e=>{if(e.target===modal.current)panel==='切换引擎'?closePicker():leaveForm()}}>
         {leaveTarget!==null&&<div className="stack discardPrompt" role="alert">
             <div className="title"><h2>放弃本次表单输入？</h2></div>
             <p>已应用到草稿的修改会保留。</p>
@@ -1055,13 +1103,18 @@ function Home({app,root,revision,onReady}) {
         </div>}
         {panel==='切换引擎'&&<>
  <div className="engineList" onKeyDown={e=>{
+ if(e.key==='Tab'&&!e.shiftKey){
+    e.preventDefault()
+    modal.current.querySelector('.engineOptions button').focus()
+    return
+ }
  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
  e.preventDefault()
  const items=Array.from(e.currentTarget.querySelectorAll('button'))
  const i=items.indexOf(e.target)
  items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
  }}>
- {data.engines.map(x=><button key={x.id} title={x.name} aria-pressed={x.id===engine.id} onClick={()=>pickEngine(x.id)}><span>{x.name}</span>{x.id===engine.id&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10l4 4 8-9"/></svg>}</button>)}
+ {data.engines.map(x=><button key={x.id} title={x.name} tabIndex={x.id===engine.id?0:-1} aria-pressed={x.id===engine.id} onClick={()=>pickEngine(x.id)}><span>{x.name}</span>{x.id===engine.id&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10l4 4 8-9"/></svg>}</button>)}
  </div>
  <div className="engineOptions">
             <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
