@@ -315,3 +315,40 @@ test('F01 HTTP 暂不交还首个响应，第二条路径冲突且不入队',asy
         assert.equal((await send(direct?relay:start)).status,410);
     }
 });
+
+for(const configured of [43000,20000,400]){
+    test('P2-01 观察等待封顶且主轮询保持配置 '+configured,async t=>{
+        t.mock.timers.enable({apis:['setTimeout']});
+        const {s,a,b,send}=pair({limits:{pollTimeoutMs:configured}});
+        send({type:'control',event:'relay-pending'});
+        send({type:'control',event:'relay',code:'tiger-123'});
+        const delivery=await s.poll(a.code,b.token,0).promise;
+        assert.deepEqual(delivery.messages.map(m=>m.event),['relay-pending','relay']);
+        const main=s.poll(a.code,a.token,1);
+        let mainDone=false;
+        main.promise.then(()=>{mainDone=true;});
+        const budget=Math.min(configured,20000);
+        for(const stage of ['送码','清房']){
+            let observed;
+            const watch=s.poll(a.code,a.token,1,true);
+            watch.promise.then(v=>{observed=v;});
+            t.mock.timers.tick(budget-1);
+            await Promise.resolve();
+            assert.equal(observed,undefined);
+            t.mock.timers.tick(1);
+            await Promise.resolve();
+            assert.equal(observed?.state,'paired',stage);
+            assert.equal(observed.next,1);
+            assert.deepEqual(observed.messages,[]);
+            assert.equal(mainDone,configured<=budget);
+        }
+        if(configured>budget){
+            t.mock.timers.tick(configured-2*budget-1);
+            await Promise.resolve();
+            assert.equal(mainDone,false);
+            t.mock.timers.tick(1);
+            await Promise.resolve();
+            assert.equal(mainDone,true);
+        }
+    });
+}

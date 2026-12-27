@@ -37,6 +37,7 @@
         template.innerHTML = str.trim();
         return template.content.firstChild;
     };
+    const POLL_CANCELLED = Symbol('主动停止主轮询');
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     function formatBytes(bytes) {
@@ -77,7 +78,7 @@
             body: options.body === undefined ? undefined : JSON.stringify(options.body),
             signal: options.signal
         });
-        const data = await res.json().catch(() => ({}));
+        const data = options.requireBody && res.ok ? await res.json() : await res.json().catch(() => ({}));
         if (!res.ok) {
             throw Object.assign(new Error(data.error || '请求失败'), { status: res.status, code: data.code,
                 retryAfter: Number(res.headers?.get?.('Retry-After')) * 1000 });
@@ -657,14 +658,14 @@
             let timer;
             try {
                 const cancelled = new Promise((_,reject) => {
-                    signal.addEventListener('abort',()=>reject(Object.assign(new Error('轮询已取消'),{name:'AbortError'})),{once:true});
+                    signal.addEventListener('abort',()=>reject(POLL_CANCELLED),{once:true});
                     timer = setTimeout(()=>{
                         reject(new Error('主轮询超时'));
                         controller.abort();
                     },Math.min(2147483647,budget+5000));
                 });
                 return await Promise.race([cancelled,request('/api/rtc/poll',{
-                    token, body:{code:this.code,after:this.after || 0}, signal
+                    token, body:{code:this.code,after:this.after || 0}, signal, requireBody:true
                 })]);
             } finally {
                 clearTimeout(timer);
@@ -696,7 +697,7 @@
                     data = await this.readPoll(token);
                 } catch (error) {
                     if (token !== this.token || reader !== this.reader || this.closed || this.finished) return;
-                    if (error?.name === 'AbortError') return;
+                    if (error === POLL_CANCELLED) return;
                     if ([403, 404, 410].includes(error.status)) {
                         this.onRoomGone(error);
                         return;

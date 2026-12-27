@@ -3730,3 +3730,67 @@ test('G01 同时超时后主动关闭立即解除主读者退避',async()=>{
     assert.equal(calls.length,1);
     await job;
 });
+
+test('P2-01 真实重启主读者后旧正文迟到不覆盖新控制器',async()=>{
+    const first=gate(),second=gate(),seen=[];
+    const {c,calls,timers}=client('receive',()=>({ok:true,json:()=>calls.length===1?first.promise:second.promise}));
+    const snapshot=event=>({state:'paired',role:'receiver',peerPresent:true,next:5,
+        messages:[{seq:5,type:'control',event}]});
+    Object.assign(c,{after:4,link:{enabled:true,opened:true}});
+    c.handleControl=m=>{seen.push(m.event);c.finished=true;};
+    const old=c.pollLoop();
+    await tick();
+    const prior=c.pollController;
+    const current=c.pollLoop();
+    await tick();
+    const owner=c.pollController;
+    assert.notEqual(owner,prior);
+    assert.ok(prior.signal.aborted);
+    first.resolve(snapshot('expired'));
+    await old;
+    await tick();
+    assert.equal(c.pollController,owner);
+    assert.equal(owner.signal.aborted,false);
+    assert.equal(c.after,4);
+    assert.deepEqual(seen,[]);
+    second.resolve(snapshot('relay-pending'));
+    await current;
+    assert.deepEqual(calls.map(v=>v.after),[4,4]);
+    assert.deepEqual(seen,['relay-pending']);
+    assert.equal(c.after,5);
+    assert.equal(c.pollController,null);
+    assert.equal(timers.size,0);
+});
+
+for(const stage of ['请求','正文']){
+    test('P2-01 当前主轮询非主动 AbortError 保留读者 '+stage,async()=>{
+        const seen=[];
+        let signal;
+        const {c,calls,advance,timers}=client('receive',(call,opts)=>{
+            if(calls.length===1){
+                signal=opts.signal;
+                const error=new DOMException('网络请求中止','AbortError');
+                if(stage==='请求')throw error;
+                return {ok:true,json:async()=>{throw error;}};
+            }
+            return Response.json({state:'paired',role:'receiver',peerPresent:true,next:5,
+                messages:[{seq:5,type:'control',event:'relay-pending'}]});
+        });
+        Object.assign(c,{after:4,link:{enabled:true,opened:true}});
+        c.handleControl=m=>{seen.push(m.event);c.finished=true;};
+        const loop=c.pollLoop();
+        const reader=c.reader;
+        await tick();
+        assert.equal(signal.aborted,false);
+        assert.equal(c.after,4);
+        await advance(999);
+        assert.equal(calls.length,1);
+        await advance(1000);
+        assert.deepEqual(calls.map(v=>v.after),[4,4]);
+        assert.deepEqual(seen,['relay-pending']);
+        await loop;
+        assert.equal(c.reader,reader);
+        assert.equal(c.after,5);
+        assert.equal(timers.size,0);
+    });
+}
