@@ -193,8 +193,16 @@
 #syncDialog .sync-compare{margin-top:8px}
 :root[data-edition=v3] #syncDialog .sync-diff-list{padding-inline-start:20px;margin-block:6px 10px}
 :root[data-edition=v3] #syncDialog .sync-dialog .sync-actions:has(#syncNow) #syncStop{
-    flex-basis:100%;background:transparent;border-color:transparent;color:var(--text-secondary)
+    flex-basis:100%
 }
+:root[data-edition=v3] #syncDialog #syncStop.btn{
+    color:var(--pabu-pop-ink);border:1px solid color-mix(in srgb,currentColor 65%,transparent);
+    background:var(--pabu-pop-picked)
+}
+:root[data-edition=v3] #syncDialog #syncStop.btn:enabled:hover{background:var(--pabu-pop-hover);border-color:currentColor}
+:root[data-edition=v3] #syncDialog #syncStop.btn:enabled:active{background:var(--pabu-pop-down)}
+:root[data-edition=v3] #syncDialog #syncStop.btn:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+:root[data-edition=v3] #syncDialog #syncStop.btn:disabled{opacity:.55;cursor:not-allowed}
 
 /* 首页与外层对话框共用的反馈样式。 */
 :root[data-edition=v3] :is(.help-overlay .help-content,.ui-dialog-overlay:not(#syncDialog) .ui-dialog){

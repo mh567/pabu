@@ -260,7 +260,8 @@ test('白色壁纸下引擎选项与目录标题',async t=>{
     await check(home.locator('.engineList button:focus-visible'),'focused');
     await page.keyboard.press('Escape');
     await home.locator('[aria-label="偏好设置"]').click();
-    await home.locator('dialog label').filter({hasText:'分类目录'}).click();
+    await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
+    await home.getByRole('button',{name:'目录视图',exact:true}).click();
     await page.keyboard.press('Escape');
     const title=home.locator('.catHead').first();
     await title.scrollIntoViewIfNeeded();

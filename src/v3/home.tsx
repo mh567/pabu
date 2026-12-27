@@ -128,21 +128,28 @@ function revealEditControl(box,button){
     else if(rect.right>viewport.right-4)box.scrollLeft+=rect.right-viewport.right+4
 }
 
-function EditRailTools({children,actions}){
+function CategoryStrip({children,editing}){
     const bar=useRef(null)
     const [edges,setEdges]=useState(0)
     useLayoutEffect(()=>{
-        const box=bar.current.previousElementSibling
+        if(!editing)return
+        const box=bar.current.querySelector('.category')
         const check=()=>setEdges((box.scrollLeft>1?1:0)|(box.scrollWidth-box.clientWidth-box.scrollLeft>1?2:0))
-        const observer=new ResizeObserver(check)
+        // 进入编辑、出现箭头或改变窗口宽度时露出选中项，手动横滑只更新按钮。
+        const observer=new ResizeObserver(()=>{
+            const selected=box.querySelector('[aria-checked=true]')
+            if(selected)revealEditControl(box,selected)
+            check()
+        })
         observer.observe(box)
         observer.observe(box.firstElementChild)
         box.addEventListener('scroll',check)
         check()
         return ()=>{observer.disconnect();box.removeEventListener('scroll',check)}
-    },[])
+    },[editing])
+    const overflow=edges!==0
     function scroll(dir){
-        const box=bar.current.previousElementSibling
+        const box=bar.current.querySelector('.category')
         const view=box.getBoundingClientRect()
         const items=Array.from(box.querySelectorAll('button'))
         const next=dir>0 ? items.find(b=>b.getBoundingClientRect().right>view.right+1)
@@ -150,14 +157,11 @@ function EditRailTools({children,actions}){
         if(next)revealEditControl(box,next)
         else box.scrollLeft=dir>0?box.scrollWidth:0
     }
-    return <div className="editRailTools" ref={bar}>
-        {!!edges&&<>
-            <button aria-label="向左滚动分类" disabled={!(edges&1)} onClick={()=>scroll(-1)}><Icon id="left"/></button>
-            <button aria-label="向右滚动分类" disabled={!(edges&2)} onClick={()=>scroll(1)}><Icon id="right"/></button>
-        </>}
-        <small>拖到分类可移动书签</small>
-        {actions}
+    if(!editing)return children
+    return <div className="categoryStrip" ref={bar}>
+        {overflow&&<button aria-label="向左滚动分类" disabled={!(edges&1)} onClick={()=>scroll(-1)}><Icon id="left"/></button>}
         {children}
+        {overflow&&<button aria-label="向右滚动分类" disabled={!(edges&2)} onClick={()=>scroll(1)}><Icon id="right"/></button>}
     </div>
 }
 
@@ -347,7 +351,8 @@ function BackupPanel({app,config,editing,dismiss,back,fromSync}){
                 <button key={id} onClick={()=>{
                     if(!app.canEditHome())return
                     if(id.startsWith('.'))return choose(id)
-                    dismiss()
+                    // 下载没有可靠的取消回调，保留当前页签。只有进入替换预览才退出。
+                    if(!['localExportBtn','localHtmlBtn','localCheckpointExport'].includes(id))dismiss()
                     byId(id).click()
                 }}><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
         </div>
@@ -373,7 +378,7 @@ function Home({app,root,revision,onReady}) {
     }
     const [group,filter] = useState(null)
     const [fold,collapse] = useState([])
-    const [match,find] = useState('')
+    const searchText=useRef('')
     const [hint,suggest] = useState('')
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
@@ -505,7 +510,7 @@ function Home({app,root,revision,onReady}) {
                 el.removeAttribute('data-seam')
             })
         }
-    },[root,custom,editing,directory,data,group,fold,match,prefs.clock])
+    },[root,custom,editing,directory,data,group,fold,prefs.clock])
     const [compactHint,setCompactHint]=useState(()=>innerWidth<=400)
     useEffect(()=>{
         const update=()=>setCompactHint(innerWidth<=400)
@@ -520,10 +525,9 @@ function Home({app,root,revision,onReady}) {
         const draft=app.editLayout?app.localSettingsDraft:await opening
         if(isCurrent()&&app.editLayout&&draft&&draft===app.localSettingsDraft&&!app.localSettingsSaving)apply(draft)
     }
-    const active=!match&&!directory&&config.categories.some(c=>c.id===group)?group:null
+    const active=!directory&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
-    const list=data.sites.filter(s=>(active===null||s.category===active)&&
-        (!match||[s.name,s.group,s.url].some(v=>v.toLowerCase().includes(match.toLowerCase()))))
+    const list=data.sites.filter(s=>active===null||s.category===active)
     if(!directory&&active===null)list.sort((a,b)=>(a.allRank??Infinity)-(b.allRank??Infinity))
     const grouped=directory?groupSites(list):null
     const layers=useMemo(()=>[
@@ -532,7 +536,7 @@ function Home({app,root,revision,onReady}) {
         {label:engine.name,value:'web',icon:<Icon id="web"/>,search:async q=>[{label:'搜索网页「'+q+'」',value:q}]}
     ],[data,engine])
     function query(value) {
-        find(value.trim())
+        searchText.current=value.trim()
         suggest(value.startsWith('>')?'text':value.startsWith('》')?'file':app.resolvePickup(value).active?'pickup':'')
     }
     function clear() { query(''); resetSearch(n=>n+1) }
@@ -579,7 +583,7 @@ function Home({app,root,revision,onReady}) {
         pendingRail.current={...(keyPosition.current||railSnapshot())}
         // 受控标签会忽略与已提交值相同的请求，下一次按键前同步选中值和位置。
         flushSync(()=>{
-            if(match) clear()
+            if(searchText.current) clear()
             filter(id)
             show('')
         })
@@ -868,7 +872,7 @@ function Home({app,root,revision,onReady}) {
         clippedRail.current=null
         // 编辑模式会隐藏搜索区，不能沿用另一种布局的吸顶距离。
         root.querySelector('.screen').style.removeProperty('min-height')
-    },[root,editing,match,directory])
+    },[root,editing,directory])
     useLayoutEffect(()=>{
         const before=pendingRail.current
         if(!before)return
@@ -909,7 +913,7 @@ function Home({app,root,revision,onReady}) {
     useLayoutEffect(()=>{
         const previous=gridGroup.current
         gridGroup.current=active
-        if(previous===active||directory||editing||match||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+        if(previous===active||directory||editing||matchMedia('(prefers-reduced-motion: reduce)').matches)return
         const grid=root.querySelector('main>section')
         if(!grid?.childElementCount)return
         const arrival=grid.animate([
@@ -918,7 +922,7 @@ function Home({app,root,revision,onReady}) {
             {opacity:1,translate:'0 0'}
         ],{duration:230,easing:'cubic-bezier(.22,.78,.3,1)'})
         return ()=>arrival.cancel()
-    },[active,directory,editing,match,root])
+    },[active,directory,editing,root])
     useEffect(()=>{
         const rail=root.querySelector('.rail')
         const hero=root.querySelector('.homeIntro')
@@ -988,7 +992,7 @@ function Home({app,root,revision,onReady}) {
         }
         function protect(e){
             if(engineDirty||engineBusy||(modal.current?.open && fields()!==originalFields.current) ||
-                (input.current?.querySelector('input')?.value.startsWith('>') && match.length>1)){
+                (input.current?.querySelector('input')?.value.startsWith('>') && searchText.current.length>1)){
                 e.preventDefault()
                 e.returnValue=''
             }
@@ -996,7 +1000,7 @@ function Home({app,root,revision,onReady}) {
         window.addEventListener('keydown',shortcut,true)
         window.addEventListener('beforeunload',protect)
         return ()=>{window.removeEventListener('keydown',shortcut,true);window.removeEventListener('beforeunload',protect)}
-    },[panel,match,engineDirty,engineBusy])
+    },[panel,engineDirty,engineBusy])
     useLayoutEffect(()=>{
         if(!panel)return
         const d=modal.current, picker=panel==='切换引擎'
@@ -1194,6 +1198,7 @@ function Home({app,root,revision,onReady}) {
                 <Icon id="search"/>{prefs.clock&&<Clock compact/>}
             </button>
         </div>}
+        <CategoryStrip editing={editing}>
         <div className="category" onFocusCapture={e=>{
                 if(editing && e.target.matches('button:focus-visible'))revealEditControl(e.currentTarget,e.target)
             }} onKeyDownCapture={()=>{keyPosition.current=railSnapshot()}}
@@ -1220,22 +1225,27 @@ function Home({app,root,revision,onReady}) {
                 })}
             </div>:<GlassTabs aria-label="书签分类" size="md" options={[{value:'all',label:'全部'},...config.categories.map(c=>({value:'c:'+c.id,label:<span title={c.name}>{c.name}</span>}))]}
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} foregroundLabels highlightClassName="categoryPill"/>}
-        </div>{editing&&<EditRailTools actions={active!==null&&categoryActions(categories[0]).remove}>{addCategory}</EditRailTools>}</div>}
+        </div>
+        </CategoryStrip>
+        {editing&&<div className="editRailTools">
+            <small>拖到分类可移动书签</small>
+            {active!==null&&categoryActions(categories[0]).remove}
+            {addCategory}
+        </div>}</div>}
         {directory?<div className="directory" data-text={!config.showBookmarkIcons||undefined}>{categories.map(c=>{
             const links=grouped.get(c.id)??[]
-            if(match&&!links.length)return null
-            const open=!!match||!fold.includes(c.id)
+            const open=!fold.includes(c.id)
             const actions=editing?categoryActions(c):null
             return <div key={c.id}>
                 <div className="groupTitle">
                     {editing&&<button className="foldControl" aria-label={(open?'收起':'展开')+c.name} aria-expanded={open}
                         onClick={e=>toggleGroup(e.currentTarget,c.id)}><Icon id="right"/></button>}
-                    <button {...actions?.props} className="catHead" disabled={!!match} aria-expanded={open}
+                    <button {...actions?.props} className="catHead" aria-expanded={open}
                         onClick={e=>{
                             if(!editing)toggleGroup(e.currentTarget,c.id)
                             else if(!e.detail)actions.rename()
                         }}>
-                        {editing&&<span className="dragHandle" aria-hidden="true"/>}{!editing&&!match&&<span aria-hidden="true"><Icon id="right"/></span>}<b className="label">{c.name}</b><small>{links.length}</small>
+                        {editing&&<span className="dragHandle" aria-hidden="true"/>}{!editing&&<span aria-hidden="true"><Icon id="right"/></span>}<b className="label">{c.name}</b><small>{links.length}</small>
                     </button>{actions?.remove}
                 </div>
                 {open&&<section>{links.map(tile)}{editing&&addBookmark(c.id)}</section>}
@@ -1243,15 +1253,14 @@ function Home({app,root,revision,onReady}) {
         })}{editing&&addCategory}</div>:<section className={active?'subset':''} aria-label="我的书签">
             {list.map(tile)}{editing&&config.categories.length>0&&addBookmark(active??config.categories[0].id)}
         </section>}
-        {!list.length&&!editing&&!hint&&<div className="empty homeEmpty">
-            <Icon id={match?'search':'book'}/>
-            <p role="status">{match?'没有匹配的书签':active?'这个分类还没有书签':'暂无书签'}</p>
-            {match?<button onClick={()=>{clear();requestAnimationFrame(()=>input.current?.querySelector('input')?.focus())}}>清空搜索</button>
-                :app.canEditHome()&&<button onClick={()=>edit()}>编辑并添加书签</button>}
+        {!list.length&&!editing&&<div className="empty homeEmpty">
+            <Icon id="book"/>
+            <p role="status">{active?'这个分类还没有书签':'暂无书签'}</p>
+            {app.canEditHome()&&<button onClick={()=>edit()}>编辑并添加书签</button>}
         </div>}
     </main>
     {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={requestClose} onKeyDown={e=>{
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={e=>{if(e.target===e.currentTarget)requestClose(e)}} onKeyDown={e=>{
             // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
             if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
             e.stopPropagation()
@@ -1448,17 +1457,6 @@ function Home({app,root,revision,onReady}) {
         </div></>}
         {panel==='偏好设置'&&<div className="stack preferences">
             <div className="rows settingsRows">{rows.map(([label,sub,icon])=><button key={label} disabled={iconBusy||(label==='搜索引擎'&&(!!pendingSave||app.localSettingsSaving))} data-return-key={label} onClick={()=>view(label)}><Icon id={icon}/><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
-            <div className="quickSettings" role="group" aria-label="快捷设置">
-            <label className="tick viewSetting">
-                <Icon id={prefs.dir?'list':'grid'}/>
-                <span>分类目录<small aria-hidden="true">{prefs.dir?'按分类展开，可单独折叠':'网格排列，按分类筛选'}</small></span>
-                <input type="checkbox" role="switch" checked={prefs.dir} onChange={()=>change('dir',!prefs.dir)}/></label>
-            {app.canEditHome()&&<label className="tick viewSetting">
-                <Icon id={config.showBookmarkIcons?'image':'type'}/>
-                <span>显示网站图标<small aria-hidden="true">{config.showBookmarkIcons?'图标与名称':'仅显示书签名称'}</small></span>
-                <input type="checkbox" role="switch" checked={config.showBookmarkIcons}
-                disabled={iconBusy||!!pendingSave||app.localSettingsSaving} onChange={e=>toggleIcons(e.target.checked)}/></label>}
-            </div>
             {app.canEditHome()&&config.showBookmarkIcons&&<button className="plain clearIcons" disabled={iconBusy||!!pendingSave} onClick={async()=>{
                 try{
                     await app.ensureBookmarkIcons()

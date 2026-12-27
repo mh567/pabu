@@ -177,7 +177,8 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     const home = page.locator('#v3Home');
     await home.waitFor();
     await home.getByRole('button',{name:'偏好设置'}).click();
-    await home.getByRole('switch',{name:'分类目录'}).check();
+    await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
+    await home.getByRole('button',{name:'目录视图',exact:true}).click();
     await page.keyboard.press('Escape');
     const toggle = home.locator('.catHead').first();
     const filter = home.getByRole('combobox');
@@ -188,14 +189,18 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.ok(await links.count() < total);
     await page.keyboard.press('/');
+    const collapsed=await links.count();
     await filter.fill(name);
-    await links.first().waitFor();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await home.locator('[data-search-results] [role=option]').first().waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await links.count(),collapsed);
     await filter.fill('');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await filter.fill('no-such-link-3d35c77');
-    await home.locator('.empty').waitFor();
-    assert.equal(await links.count(), 0);
+    await home.locator('[data-search-results]').getByText(/搜索网页/).first().waitFor();
+    assert.equal(await links.count(),collapsed);
+    await filter.fill('');
+    await page.keyboard.press('Escape');
     await home.getByRole('button',{name:'编辑导航'}).click();
     await home.locator('.editActions').waitFor();
     // 编辑模式保留筛选前的折叠状态。只有展开的分类显示添加入口。
@@ -240,6 +245,16 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
             assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
         }
         assert.ok(await dialog.getByText('选择文件',{exact:true}).isVisible());
+        await dialog.locator('input[type=file]').dispatchEvent('cancel',{bubbles:true});
+        assert.ok(await dialog.isVisible());
+        await dialog.getByRole('button',{name:'导出',exact:true}).click();
+        for(const format of ['JSON','HTML']){
+            const download=page.waitForEvent('download');
+            await dialog.getByText('导出 '+format,{exact:true}).click();
+            await (await download).cancel();
+            assert.ok(await dialog.isVisible());
+            assert.equal(await dialog.getByRole('button',{name:'导出',exact:true}).getAttribute('aria-pressed'),'true');
+        }
         const rect=await dialog.boundingBox();
         assert.ok(rect.y>=0 && rect.y+rect.height<=viewport.height);
         assert.equal(await page.evaluate(()=>window.app.editLayout),false);

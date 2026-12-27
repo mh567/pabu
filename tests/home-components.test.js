@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v532');
+            assert.equal((await res.json()).cache,'pabu-v544');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -856,7 +856,7 @@ test('同批连续按分类时受控组件按已提交值去重，末次选择�
         pendingRail.current=null;
     }
     const change=homeFunction('switchGroup','function pickEngine',{
-        active:committed,match:'',panel:'',pendingRail,keyPosition:{current:null},
+        active:committed,searchText:{current:''},panel:'',pendingRail,keyPosition:{current:null},
         railSnapshot:()=>({y:320}),filter:value=>queued=value,show(){},
         flushSync:fn=>{fn();commit();}
     });
@@ -924,7 +924,7 @@ test('真实分类切换按短页落点连续往返，主动滚动更新阅读�
             nextElementSibling:{getBoundingClientRect:()=>({top:origin+48-window.scrollY})}};
         const state=vm.runInNewContext(source+'\nfunction commit(){'+layout+'}\n({switchGroup,keyPosition,railSnapshot,commit})',{
             window,railPosition,root:{querySelector:()=>rail},useRef:current=>({current}),
-            panel:'',match:'',innerHeight:800,document:{documentElement:{get scrollHeight(){return maxY+800;}}},
+            panel:'',searchText:{current:''},innerHeight:800,document:{documentElement:{get scrollHeight(){return maxY+800;}}},
             getComputedStyle:()=>({position:sticky?'sticky':'relative',marginTop:'0'}),
             filter(id){maxY=id==='A'?2400:id==='C'?700:0;window.scrollY=Math.min(window.scrollY,Math.max(origin,maxY));},
             show(){},flushSync(fn){fn();state.commit();}
@@ -974,8 +974,9 @@ test('新版分类栏单行横滚，新增分类直接进入草稿，普通模�
 
 test('新版偏好入口和引擎下拉各自保留所属操作',()=>{
     const prefs=homeSource.slice(homeSource.indexOf("{panel==='偏好设置'"),homeSource.indexOf("{panel==='外观与布局'"));
-    assert.match(prefs,/显示网站图标/);
-    assert.match(prefs,/分类目录/);
+    assert.doesNotMatch(prefs,/显示网站图标|分类目录|quickSettings/);
+    assert.match(homeSource,/导航视图.*目录视图.*value=\{directory\}/);
+    assert.match(homeSource,/书签样式.*显示图标.*config.showBookmarkIcons/);
     assert.doesNotMatch(homeSource,/返回旧版首页|设置网站图标/);
     assert.doesNotMatch(homeSource.split('className="engineOptions"')[1].split('</>')[0],/管理搜索引擎/);
     assert.match(homeSource,/d\.style\.width=Math\.min\(Math\.max\(196,r\.width\),right-left\)/);
@@ -1108,7 +1109,7 @@ for(const [icons,results,expected] of [
 
 function editHandlers(ctx){
     const handler=(start,end)=>vm.runInNewContext('('+homeSource.slice(homeSource.indexOf(start),homeSource.indexOf(end,homeSource.indexOf(start)))+')',ctx);
-    ctx.withEditDraft=handler('async function withEditDraft(','const active=!match');
+    ctx.withEditDraft=handler('async function withEditDraft(','const active=!directory');
     return {
         edit:handler('async function edit(','async function save(')
     };
@@ -1289,7 +1290,7 @@ for(const action of ['同组新增','异组新增','过期','删除','改址'])t
 });
 
 test('编辑分类焦点优先展示完整组，组过宽时保住焦点按钮',()=>{
-    const reveal=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('function revealEditControl('),homeSource.indexOf('function EditRailTools('))+')');
+    const reveal=vm.runInNewContext('('+homeSource.slice(homeSource.indexOf('function revealEditControl('),homeSource.indexOf('function CategoryStrip('))+')');
     const box={clientWidth:208,scrollLeft:80,getBoundingClientRect:()=>({left:16,right:224})};
     const target={getBoundingClientRect:()=>({left:229,right:273}),closest:()=>({getBoundingClientRect:()=>({left:89,right:273,width:184})})};
     reveal(box,target);

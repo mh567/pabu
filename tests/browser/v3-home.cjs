@@ -67,7 +67,9 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     assert.deepEqual(await engineLabels.allTextContents(),engineOrder);
     assert.equal(await home.locator('.editing').count(),0);
     await page.keyboard.press('Escape');
-    const icons=dialog.getByRole('switch',{name:'显示网站图标'});
+    const appearance=()=>dialog.getByText('外观与布局',{exact:true}).click();
+    const styles=dialog.locator('[aria-label="书签样式"] button');
+    const icons=styles.last();
     for(const fail of [false,true]){
         // 只延迟下一次真实写入，失败时由应用自行回滚引擎。
         await page.evaluate(fail=>{
@@ -85,8 +87,10 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
             await home.locator('.engineList button').nth(fail?2:1).click();
             await preferences.click();
             assert.equal(await page.evaluate(()=>app.localPending),1);
-            assert.ok(await icons.isDisabled());
             assert.ok(await dialog.getByText('正在保存导航，请稍候').isVisible());
+            assert.equal(await dialog.locator('.quickSettings').count(),0);
+            await appearance();
+            assert.ok(await icons.isDisabled());
         }finally{
             await page.evaluate(()=>{window.releaseWrite();delete window.releaseWrite});
         }
@@ -94,7 +98,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
         await dialog.getByText('正在保存导航，请稍候').waitFor({state:'hidden'});
         assert.ok(await icons.isEnabled());
         assert.deepEqual(await page.evaluate(()=>[app.config.searchEngine,!!app.localError,app.editLayout]),['engine_1',fail,false]);
-        await icons.setChecked(fail);
+        await styles.nth(Number(fail)).click();
         await page.waitForFunction(()=>!app.localPending);
         assert.equal(await home.locator('.editing').count(),0);
         await page.keyboard.press('Escape');
@@ -104,26 +108,29 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
         console.log(width,fail?'回滚':'保存','后图标重载',fail);
     }
     await preferences.click();
-    await icons.uncheck();
+    await appearance();
+    await styles.first().click();
     assert.equal(await home.locator('.editing,.site .logo').count(),0);
-    await page.waitForFunction(()=>!document.querySelector('#v3Home').shadowRoot.querySelector('dialog input:disabled'));
+    await page.waitForFunction(()=>!app.localPending);
     await page.keyboard.press('Escape');
     await page.reload();
     await first.waitFor();
     assert.equal(await home.locator('.site .logo').count(),0);
     await preferences.click();
-    await icons.check();
-    await page.waitForFunction(()=>!document.querySelector('#v3Home').shadowRoot.querySelector('dialog input:disabled'));
+    await appearance();
+    await icons.click();
+    await page.waitForFunction(()=>!app.localPending);
     await home.locator('.logo').first().waitFor();
-    const directory=dialog.getByRole('switch',{name:'分类目录'});
-    await directory.check();
+    const directory=dialog.locator('[aria-label="导航视图"] button');
+    await directory.last().click();
     await page.keyboard.press('Escape');
     assert.equal(await home.locator('.rail,.manage,.layoutRow').count(),0);
     await home.locator('.catHead').first().click();
     assert.equal(await home.locator('.site').count(),240);
     await home.locator('.catHead').first().click();
     await preferences.click();
-    await directory.uncheck();
+    await appearance();
+    await directory.first().click();
     await page.keyboard.press('Escape');
     await home.locator('[aria-label="偏好设置"]').click();
     await home.locator('dialog').getByText('外观与布局',{exact:true}).click();
@@ -181,7 +188,8 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     assert.equal(await home.locator('.query').evaluate(el=>getComputedStyle(el).animationName),'none');
     const railBefore=(await home.locator('.rail').boundingBox()).y;
     await input.fill('没有匹配项XYZ');
-    await home.locator('.empty').waitFor();
+    assert.equal(await home.locator('.homeEmpty').count(),0);
+    assert.equal(await home.locator('.site').count(),360);
     await home.locator('[data-search-results] [role=option]').first().waitFor();
     const results=home.locator('[data-search-results]');
     assert.equal(await results.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),'rgb(245, 245, 244)');
@@ -300,7 +308,9 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     const item = await first.boundingBox();
     assert.ok(item.y>=tab.y+tab.height&&item.y<height);
     await input.fill('书签0-1');
-    await home.locator('.site').filter({hasText:'书签0-1'}).first().waitFor();
+    await home.locator('[data-search-results] [role=option]').filter({hasText:'书签0-1'}).first().waitFor();
+    assert.equal(await home.locator('.site').count(),12);
+    assert.equal(await tabs.last().getAttribute('aria-checked'),'true');
     await input.fill('');
     await page.keyboard.press('Escape');
     await home.locator('section.subset').waitFor();
@@ -310,6 +320,14 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     assert.equal(await page.locator('#localNavigationStatus').isVisible(),false);
     assert.equal(await home.locator('.manage,.edit').count(),0);
     assert.equal(await home.locator('header .editActions button').count(),3);
+    const strip=home.locator('.categoryStrip');
+    if(await strip.locator(':scope > button').count()){
+        const [left,center,right]=await strip.evaluate(el=>Array.from(el.children,b=>b.getBoundingClientRect().toJSON()));
+        assert.ok(left.right<=center.left&&center.right<=right.left);
+        await page.waitForFunction(()=>!document.querySelector('#v3Home').shadowRoot.querySelector('[aria-label=向左滚动分类]').disabled);
+        await strip.getByLabel('向左滚动分类').click();
+        await page.waitForFunction(()=>!document.querySelector('#v3Home').shadowRoot.querySelector('[aria-label=向右滚动分类]').disabled);
+    }
     await home.getByText('切换目录').click();
     assert.equal(await home.locator('.rail').count(),0);
     assert.equal(await home.locator('.addBookmark').count(),12);
