@@ -241,7 +241,16 @@
                 const f = this.flow;
                 if (!this.owns(f) || this.finished) return;
                 f.resumeCheck = null;
-                if (f.paused) return;
+                if (f.paused) {
+                    if (f.checkAt != null) {
+                        this.trace.resumeCheckMs += performance.now()-f.checkAt;
+                        f.checkAt = null;
+                        f.freezeAt = performance.now();
+                    }
+                    return;
+                }
+                f.freezeCount++;
+                f.freezeAt = performance.now();
                 f.paused = true;
                 f.barrier = new Promise(resolve => { f.release = resolve; });
                 f.suspendedAt = performance.now();
@@ -255,7 +264,7 @@
 
         beginTrace() {
             this.trace = { origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
-                peak: 0, overlap: 0, written: 0, failures: 0 };
+                suspendedMs:0, resumeCheckMs:0, peak: 0, overlap: 0, written: 0, failures: 0 };
             this.mark('paired');
         }
 
@@ -299,6 +308,9 @@
             const {stages, paths, wait, peak, overlap, written, failures, first, last} = this.trace;
             return JSON.parse(JSON.stringify({stages, paths, wait, peak, overlap, written, failures,
                 writeMs:summary(this.trace.writeMs), feedbackMs:summary(this.trace.feedbackMs),
+                interruptedWriteMs:summary(this.trace.interruptedWriteMs),
+                suspendedMs:this.trace.suspendedMs, resumeCheckMs:this.trace.resumeCheckMs,
+                firstFeedbackMs:this.trace.firstFeedbackMs,
                 feedbackBytes:this.trace.feedbackBytes || 0, failureStage:this.trace.failureStage,
                 first, last, bytes: this.mode === 'send' ? this.sentBytes : this.receivedBytes}));
         }
@@ -623,7 +635,8 @@
         validSnapshot(data) {
             const sender = this.mode === 'send';
             const after = this.after || 0;
-            if (!Array.isArray(data.messages) || data.role !== (sender?'sender':'receiver')) return false;
+            if (!Array.isArray(data.messages) || data.role !== (sender?'sender':'receiver') ||
+                data.messages.some(m=>!Number.isSafeInteger(m?.seq) || m.seq<1)) return false;
             const messages = data.messages.filter(m=>m.seq>after);
             if (sender) return senderSnapshot({...data,messages},after,this.peerJoined);
             if (!['closed','paired'].includes(data.state) || !data.peerPresent) return false;
@@ -636,9 +649,9 @@
 
         async pollLoop() {
             const token = this.token;
-            let warned = false, gapUntil;
+            let warned = false, gapUntil, gapReported = false;
             const reader = this.reader = {};
-            while (!this.closed && !this.finished && token === this.token) {
+            while (!this.closed && !this.finished && token === this.token && reader === this.reader) {
                 let data;
                 try {
                     this.pollController = new AbortController();
@@ -677,15 +690,21 @@
                         return;
                     }
                 }
-                const reliable = !this.fallbackActive && (this.link?.enabled ||
-                    data.messages?.some(m=>m.event === 'peer-joined' && m.caps?.includes('signal2')));
+                const reliable = !this.fallbackActive && (gapUntil != null || this.link?.enabled ||
+                    Array.isArray(data.messages) && data.messages.some(m=>m?.event === 'peer-joined' && m.caps?.includes('signal2')));
                 if (reliable && !this.validSnapshot(data)) {
                     gapUntil ??= performance.now()+ICE_TIMEOUT_MS;
-                    if (performance.now() >= gapUntil) return this.onConnectionFailed('信令不连续');
-                    await delay(200);
+                    if (!gapReported && performance.now() >= gapUntil) {
+                        gapReported = true;
+                        // End only incomplete negotiation. Never acknowledge past a missing event.
+                        if (!this.link?.opened && !this.link?.stopped) this.onConnectionFailed('信令不连续');
+                        this.toast('控制消息未确认，正在从上次位置重试。请与对方核实取件码。','info');
+                    }
+                    await delay(gapReported ? 1000 : 200);
                     continue;
                 }
                 gapUntil = null;
+                gapReported = false;
                 // 主轮询逐条处理后才确认。旁路只能看到已处理的游标。
                 for (const message of data.messages || []) {
                     if (this.closed || token !== this.token || reader !== this.reader) return;
@@ -1087,7 +1106,20 @@
         async resumeFixed() {
             const f = this.flow;
             if (!f?.paused || !this.owns(f) || this.finished) return;
-            if (f.phase === 'receipt') return this.verifyResult(f);
+            if (f.checkAt != null) return;
+            f.checkAt = performance.now();
+            this.trace.suspendedMs += f.checkAt-f.freezeAt;
+            if (f.phase === 'receipt') {
+                const check = f.resumeCheck = {};
+                await this.verifyResult(f);
+                if (this.owns(f) && f.resumeCheck === check) {
+                    this.trace.resumeCheckMs += performance.now()-f.checkAt;
+                    f.checkAt = null;
+                    f.paused = false;
+                    f.release();
+                }
+                return;
+            }
             const body = {code:this.code,pairSeq:this.pairSeq,generation:0,transferId:f.id};
             const check = f.resumeCheck = {};
             const current = () => this.owns(f) && f.paused && f.resumeCheck === check;
@@ -1105,6 +1137,8 @@
                 if (!current()) return;
                 valid = result.state === 'pending';
             }
+            this.trace.resumeCheckMs += performance.now()-f.checkAt;
+            f.checkAt = null;
             if (!valid || f.dc.readyState !== 'open' || this.fingerprints() !== f.fingerprints) {
                 return this.onConnectionFailed('恢复后无法确认本次传输，请重新配对');
             }
@@ -1131,7 +1165,7 @@
             const sender = this.mode === 'send';
             const f = this.flow = {
                 id:sender ? id : null, phase:'prepare', size:this.room.size,
-                written:0, limit:0, lastCredit:0, dc:this.dc, pc:this.pc, file:this.file,
+                freezeCount:0, written:0, limit:0, lastCredit:0, dc:this.dc, pc:this.pc, file:this.file,
                 round:this.round, sas:this.sas,
                 fingerprints:this.fingerprints()
             };
@@ -1245,6 +1279,7 @@
             }
             if (f.phase === 'ready' && m?.type === 'meta' && m.size === f.size) {
                 f.phase = 'body';
+                f.metaAt = performance.now();
                 this.expected = f.size;
                 this.metaAccepted = this.transferring = true;
                 this.transferActive(true);
@@ -1289,12 +1324,14 @@
                 while (this.owns(f) && !f.paused && f.written < this.receivedBytes) {
                     const offset = f.written % f.ring.length;
                     const n = Math.min(CHUNK_SIZE,f.ring.length-offset,this.receivedBytes-f.written);
+                    const epoch = f.freezeCount;
                     const before = performance.now();
                     await this.writable.write(f.ring.subarray(offset,offset+n));
                     if (!this.owns(f)) return;
+                    // The browser cannot tell when a write settled while JS was suspended.
+                    this.sampleTiming(epoch === f.freezeCount ? 'writeMs' : 'interruptedWriteMs',performance.now()-before);
                     while (this.owns(f) && f.paused) await f.barrier;
                     if (!this.owns(f)) return;
-                    this.sampleTiming('writeMs',performance.now()-before);
                     f.written += n;
                     f.progress = performance.now();
                     this.trace.written = f.written;
@@ -1325,7 +1362,8 @@
                 const frame = this.encodeFrame('credit',{written:f.written,limit});
                 f.dc.send(frame);
                 const now = performance.now();
-                this.sampleTiming('feedbackMs',now-f.lastFeedbackAt);
+                if (!f.lastCredit) this.trace.firstFeedbackMs = now-f.metaAt;
+                else this.sampleTiming('feedbackMs',now-f.lastFeedbackAt);
                 f.lastFeedbackAt = now;
                 // Transfer IDs and the other credit fields are ASCII.
                 this.trace.feedbackBytes = (this.trace.feedbackBytes || 0)+frame.length;
@@ -1405,14 +1443,14 @@
                     const n = next?.n ?? Math.min(this.resolveChunkSize(),f.limit-this.sentBytes,f.size-this.sentBytes);
                     await this.permit(f,n);
                     if (!this.owns(f)) return;
-                    if (!n) continue;
+                    if (!n || f.paused || f.pc.connectionState === 'disconnected') continue;
                     this.waitReason({read:true});
                     const buffer = await (next || read(this.sentBytes,n)).result;
                     if (!this.owns(f)) return;
                     if (buffer.byteLength !== n) throw Error('文件读取不完整');
                     const offset = this.sentBytes+n;
                     const ahead = Math.min(this.resolveChunkSize(),f.limit-offset,f.size-offset);
-                    next = !f.paused && ahead > 0 ? read(offset,ahead) : null;
+                    next = !f.paused && f.pc.connectionState !== 'disconnected' && ahead > 0 ? read(offset,ahead) : null;
                     await this.permit(f,n);
                     if (!this.owns(f)) return;
                     f.dc.send(buffer);

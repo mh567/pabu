@@ -3075,8 +3075,8 @@ test('B03 short TTL cannot start and an expired binding ignores successful ICE',
 });
 
 const fixedId='0123456789abcdef0123456789abcdef';
-function fixedClient(mode,respond,size=1){
-    const ctx=client(mode,respond);
+function fixedClient(mode,respond,size=1,clock){
+    const ctx=client(mode,respond,clock);
     const {c}=ctx;
     Object.assign(c,{dc:channel(),pc:{sctp:{maxMessageSize:16384},close(){}},sas:'ABCD',
         pairSeq:1,room:{size},config:{maxFileBytes:268435456},incoming:{size},receivedBytes:0,expected:null,
@@ -3539,5 +3539,98 @@ test('F01 固定协议路径冲突不能降级为独立上传',async()=>{
     frame('ready',{mode:'download',limit:1});
     await c.fallback();
     assert.equal(uploads,0);
+    c.close({keepRoom:true});
+});
+
+for(const scenario of ['relay','replace','cancel','active']){
+    test('F02 缺口超时保留原游标和同一控制读者 '+scenario,async()=>{
+        let now=0;
+        const sender=scenario==='replace';
+        const role=sender?'sender':'receiver';
+        const data=messages=>Response.json({messages,role,state:'paired',next:messages.at(-1).seq,peerPresent:true});
+        const event=(seq,event)=>({seq,type:'control',event});
+        const seen=[];
+        const {c,advance,calls,notices}=client(sender?'send':'receive',()=>{
+            if(calls.length<=3)return data([event(3,sender?'peer-joined':'relay')]);
+            return data(sender?[event(5,'peer-left'),event(6,'peer-joined')]:
+                [event(2,'relay-pending'),event(3,'relay')]);
+        },{now:()=>now});
+        Object.assign(c,{after:1,link:{enabled:true,opened:scenario==='active'},pairSeq:1});
+        c.handleControl=m=>{seen.push(m.event);if(m.seq===(sender?6:3))c.finished=true;};
+        const running=c.pollLoop();
+        await tick();
+        now=26000;
+        await advance(200);
+        assert.deepEqual(seen,[]);
+        assert.equal(c.after,1);
+        if(scenario==='active')assert.ok(!c.link.stopped);
+        if(scenario==='cancel')c.close({keepRoom:true});
+        await advance(1000);await advance(1000);
+        await running;
+        assert.ok(notices.some(x=>/未确认/.test(x)));
+        assert.ok(calls.every(x=>x.after===1));
+        assert.deepEqual(seen,scenario==='cancel'?[]:sender?['peer-left','peer-joined']:['relay-pending','relay']);
+        assert.equal(c.after,scenario==='cancel'?1:sender?6:3);
+    });
+}
+
+test('F03 当前读取期间断联不预读下一片，恢复后仅发送一次',async()=>{
+    const first=gate(),reads=[];
+    const {c,frame,advance}=fixedClient('send',()=>Response.json({ok:true,closed:false}),16385);
+    c.file.slice=(a,b)=>{
+        reads.push(a);
+        return {arrayBuffer:()=>a?Promise.resolve(new ArrayBuffer(b-a)):first.promise};
+    };
+    frame('ready',{mode:'disk',limit:16385});
+    const sending=c.startSending();
+    await tick();
+    c.pc.connectionState='disconnected';
+    first.resolve(new ArrayBuffer(16384));
+    await tick();
+    assert.deepEqual(reads,[0]);
+    assert.equal(c.sentBytes,0);
+    c.pc.connectionState='connected';
+    await advance(100);await sending;
+    assert.deepEqual(reads,[0,16384]);
+    assert.equal(c.sentBytes,16385);
+    c.close({keepRoom:true});
+});
+
+test('F04 写入跨挂起剔出写盘分位，恢复等待不计入写盘',async()=>{
+    let now=0;
+    const write=gate(),check=gate();
+    const {c,frame,events}=fixedClient('receive',()=>check.promise,2,{now:()=>now});
+    c.writable={write:()=>write.promise,async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');
+    frame('meta',{size:2});c.onChannelMessage(new Uint8Array([1]));
+    now=5;events.get('freeze')();
+    now=30005;write.resolve();await tick();
+    assert.equal(c.flow.written,0);
+    const resume=c.resumeFixed();
+    now=32005;check.resolve(Response.json({state:'pending'}));await resume;await tick();
+    const m=c.diagnostics();
+    assert.equal(m.writeMs.count,0);
+    assert.equal(m.interruptedWriteMs.max,30005);
+    assert.equal(m.suspendedMs,30000);
+    assert.equal(m.resumeCheckMs,2000);
+    assert.equal(c.flow.written,1);
+    c.close({keepRoom:true});
+});
+
+test('F04 首次反馈从 META 计，稳态不含核码等待',async()=>{
+    let now=0;
+    const {c,frame}=fixedClient('receive',undefined,2,{now:()=>now});
+    c.writable={async write(){now+=5;},async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');
+    now=90000;frame('meta',{size:2});
+    c.onChannelMessage(new Uint8Array([1]));await tick();
+    const m=c.diagnostics();
+    assert.equal(m.firstFeedbackMs,5);
+    assert.equal(m.feedbackMs.count,0);
+    now+=12;c.onChannelMessage(new Uint8Array([2]));await tick();
+    assert.equal(c.diagnostics().feedbackMs.p95,17);
+    assert.equal(c.diagnostics().writeMs.p95,5);
     c.close({keepRoom:true});
 });
