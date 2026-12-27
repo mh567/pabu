@@ -1816,6 +1816,15 @@ app.get('/p/:code', (req, res) => {
     const appearance = require('./public/navigation-schema').appearance(navigation.read('site').config);
 
     // 返回支持客户端解密的 HTML 页面（使用分享码作为密钥）
+    const textResult = `<div class="title">分享内容</div>
+            <div class="content" id="content" tabindex="0" aria-label="分享正文">正在领取并解密…</div>
+            <button class="btn primary" id="retryText" hidden>重试领取</button>
+            <div class="result-actions" id="textActions" hidden>
+                <button class="btn primary" id="copyBtn" type="button">复制内容</button>
+                <button class="btn" id="downloadBtn" type="button">下载文本</button>
+            </div>
+            <div class="completion" id="completion" role="status" aria-live="polite" hidden>已领取，服务器副本已删除。</div>
+            <p class="notice" id="leaveNotice" role="status"></p>`;
     const html = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme-style="${appearance.style}" data-theme="${appearance.mode}">
 <head>
@@ -2008,6 +2017,7 @@ app.get('/p/:code', (req, res) => {
         .pin-form .btn { margin-top: 0; }
         .notice { line-height: 1.65; }
         }
+        .btn[hidden], .result-actions[hidden] { display: none; }
         .result-actions { display: flex; flex-wrap: wrap; gap: 10px; }
         .result-actions .btn { margin-top: 14px; }
         .btn.primary { background: linear-gradient(180deg, #c8e8ff, #9bcfff); color: #102b49; border-color: rgba(232,247,255,.55); }
@@ -2031,21 +2041,14 @@ app.get('/p/:code', (req, res) => {
             </div>
         ` : requirePin ? `
             <div class="title">此分享需要验证 PIN</div>
-            <form class="pin-form" id="pinForm">
-                <input type="password" aria-label="4 位 PIN 码" class="pin-input" id="pinInput" maxlength="4" pattern="\\d{4}"
+            <form class="pin-form" id="pinForm" novalidate>
+                <input type="password" aria-label="4 位 PIN 码" class="pin-input" id="pinInput" aria-describedby="errorMsg" maxlength="4" pattern="\\d{4}"
                        placeholder="••••" autocomplete="off" inputmode="numeric">
                 <button type="submit" class="btn">验证</button>
             </form>
             <div role="alert" id="errorMsg"></div>
         ` : `
-            <div class="title">分享内容</div>
-            <div class="content" id="content">加载中...</div>
-            <div class="result-actions">
-                <button class="btn primary" id="copyBtn" type="button">复制内容</button>
-                <button class="btn" id="downloadBtn" type="button">下载文本</button>
-            </div>
-            <div class="completion" id="completion" role="status" aria-live="polite" hidden>内容已领取并从服务器删除，当前页面仍保留副本。复制或下载完成后可安全离开。</div>
-            <p class="notice" id="leaveNotice">请在复制或下载内容前保留此页面，离开时会再次确认。</p>
+            ${textResult}
         `}
     </div>
     <script src="/lib/highlight.min.js"></script>
@@ -2184,8 +2187,9 @@ app.get('/p/:code', (req, res) => {
                 receipt.retained = true;
                 renderContent(decryptedText);
                 receiptComplete = true;
+                document.getElementById('textActions').hidden = false;
                 document.getElementById('completion').hidden = false;
-                document.getElementById('leaveNotice').textContent = '内容已保留在此页面。复制或下载完成后可离开。';
+                document.getElementById('leaveNotice').textContent = '请先复制或下载，离开本页将清除副本。';
                 document.getElementById('copyBtn').onclick = async () => {
                     if (receipt.discarded) return;
                     try {
@@ -2238,12 +2242,26 @@ app.get('/p/:code', (req, res) => {
             }
         }
 
+        function offerRetry() {
+            const retry = document.getElementById('retryText');
+            retry.hidden = false;
+            retry.onclick = () => {
+                if (receipt.discarded || receipt.busy || receipt.consumed) return;
+                retry.hidden = true;
+                document.getElementById('content').textContent = '正在重新领取…';
+                claim();
+            };
+        }
+
         async function claim(pin = '') {
             if (receipt.discarded || receipt.busy || receipt.consumed) return;
             const form = document.getElementById('pinForm');
             const status = document.getElementById('errorMsg') || document.getElementById('content');
             receipt.busy = true;
-            if (form) form.inert = true;
+            if (form) {
+                form.inert = true;
+                status.textContent = '正在验证…';
+            }
             try {
                 const valid = await verifyShareKey();
                 if (receipt.discarded) return;
@@ -2263,25 +2281,30 @@ app.get('/p/:code', (req, res) => {
                 if (!res.ok || !data.content) {
                     status.textContent = res.status === 404 ? '分享已领取、过期或不存在，请联系发送方重新分享。' : data.error || '获取失败';
                     if (form && (res.status === 404 || data.error?.includes('销毁'))) form.hidden = true;
+                    if (!form && (res.status === 429 || res.status >= 500)) offerRetry();
                     return;
                 }
                 receipt.consumed = true;
                 if (form) {
                     document.getElementById('pinInput').value = '';
-                    document.querySelector('.container').innerHTML =
-                        '<div class="title">分享内容</div>' +
-                        '<div class="content" id="content">解密中...</div>' +
-                        '<div class="result-actions"><button class="btn primary" id="copyBtn" type="button">复制内容</button>' +
-                        '<button class="btn" id="downloadBtn" type="button">下载文本</button></div>' +
-                        '<div class="completion" id="completion" role="status" aria-live="polite" hidden>内容已领取并从服务器删除，当前页面仍保留副本。复制或下载完成后可安全离开。</div>' +
-                        '<p class="notice" id="leaveNotice">请在复制或下载内容前保留此页面，离开时会再次确认。</p>';
+                    document.querySelector('.container').innerHTML = \`${textResult}\`;
                 }
                 await showContent(data.content, pin);
             } catch {
-                if (!receipt.discarded) status.textContent = '领取结果未确认，请检查网络。';
+                if (!receipt.discarded) {
+                    status.textContent = '领取结果未确认，请检查网络。';
+                    if (!form && !receipt.consumed) offerRetry();
+                }
             } finally {
                 receipt.busy = false;
-                if (form && !receipt.discarded) form.inert = false;
+                if (form && !receipt.discarded) {
+                    form.inert = false;
+                    if (!form.hidden && !receipt.consumed) {
+                        const input = document.getElementById('pinInput');
+                        input.focus();
+                        input.select?.();
+                    }
+                }
             }
         }
 
@@ -2292,6 +2315,7 @@ app.get('/p/:code', (req, res) => {
             const pin = document.getElementById('pinInput').value;
             if (/^\\d{4}$/.test(pin)) return claim(pin);
             document.getElementById('errorMsg').textContent = '请输入 4 位数字';
+            document.getElementById('pinInput').focus();
         };` : ''}
     </script>
 </body>

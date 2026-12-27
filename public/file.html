@@ -80,6 +80,7 @@
         }
         .btn:hover { transform: translateY(-1px); border-color: var(--focus); }
         .btn:active { transform: translateY(1px); }
+        .btn[hidden] { display: none; }
         .btn:disabled { opacity: .55; cursor: default; transform: none; }
         .btn:focus-visible, .pin-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
         .pin-form { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -209,11 +210,12 @@
 </head>
 <body>
     <div class="container">
-        <div id="loading" class="title">正在读取文件信息...</div>
+        <div id="loading" class="title" role="status">正在读取文件信息...</div>
 
         <div id="errorBox" class="error" hidden>
             <p class="mark" aria-hidden="true">◇</p>
             <p id="errorText">文件不存在或已过期</p>
+            <button type="button" class="btn" id="retryFile" hidden>重新读取</button>
             <button type="button" class="btn" aria-describedby="errorText" data-receipt-home>返回首页</button>
         </div>
 
@@ -277,7 +279,8 @@
                 event.returnValue = '';
             });
 
-            function fail(message) {
+            function fail(message, retryable = false) {
+                $('#retryFile').hidden = !retryable;
                 $('#loading').hidden = true;
                 $('#pinPanel').hidden = true;
                 $('#downloadPanel').hidden = true;
@@ -441,7 +444,7 @@
                     if (plain.length !== info.size) throw new Error('文件大小不匹配');
                     savedFile = new Blob([plain], { type: info.type || 'application/octet-stream' });
                     receipt.retained = true;
-                    $('#progressBar').style.width = '100%';
+                    $('#progress').hidden = true;
                     $('#notice').textContent = '本页保留已解密副本。清除或离开后无法再次领取。';
                     button.textContent = '再次保存';
                     button.onclick = saveLocal;
@@ -498,7 +501,7 @@
                         $('#pinError').textContent = error.message;
                         return;
                     }
-                    fail(error.code === 'pin_destroyed' ? 'PIN 错误次数过多，文件已销毁' : (error.message || '取件失败'));
+                    fail(error.code === 'pin_destroyed' ? 'PIN 错误次数过多，文件已销毁' : (error.message || '取件失败'), !error.status || error.status >= 500);
                 }
             }
 
@@ -508,10 +511,10 @@
                     const response = await fetch('/api/file/' + encodeURIComponent(code) + '/meta', { signal: controller.signal, cache: 'no-store' });
                     const meta = await response.json().catch(() => ({}));
                     if (receipt.discarded) return;
-                    if (!response.ok) return fail(meta.error || '文件信息读取失败，请稍后重试');
+                    if (!response.ok) return fail(meta.error || '文件信息读取失败，请稍后重试', response.status >= 500 || response.status === 429);
                     if (!meta.exists) return fail('文件已领取、过期或不存在，请联系发送方重新分享。');
                     if (meta.expired) return fail('文件已过期，请联系发送方重新分享。');
-                    if (meta.uploading) return fail('文件尚未上传完成，请稍后再试');
+                    if (meta.uploading) return fail('文件尚未上传完成，请稍后再试', true);
                     if (meta.hasPin) {
                         $('#loading').hidden = true;
                         $('#pinPanel').hidden = false;
@@ -520,9 +523,17 @@
                     }
                     await start(null);
                 } catch (error) {
-                    if (!receipt.discarded) fail('读取文件信息失败');
+                    if (!receipt.discarded) fail('读取文件信息失败', true);
                 }
             }
+
+            $('#retryFile').onclick = async () => {
+                if (receipt.busy || receipt.discarded || accessInfo || savedFile) return;
+                receipt.busy = true;
+                $('#errorBox').hidden = true;
+                $('#loading').hidden = false;
+                try { await boot(); } finally { receipt.busy = false; }
+            };
 
             function retryPin() {
                 const input = $('#pinInput');
@@ -542,10 +553,13 @@
                 }
                 receipt.busy = true;
                 $('#pinForm').inert = true;
+                $('#pinError').hidden = true;
+                $('#pinForm button').textContent = '验证中…';
                 try { await start(pinValue); } finally {
                     receipt.busy = false;
                     if (!receipt.discarded) {
                         $('#pinForm').inert = false;
+                        $('#pinForm button').textContent = '验证';
                         if (!$('#pinPanel').hidden && !$('#pinError').hidden) retryPin();
                     }
                 }

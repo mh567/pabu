@@ -193,32 +193,6 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 :root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible {outline-color:var(--text)}
 :root body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error,.v3-share [role=alert]) {color:light-dark(#81152a,#ffd2d9)}
 
-/* 直开失效取件时，独立错误卡也使用同一对实色前景和背景。 */
-:root body .share-shell.v3-share .share-desk [data-output] .container .error {
-    background:var(--pabu-pop-solid);
-    color:var(--pabu-pop-ink);
-    border-radius:22px;
-    padding:20px;
-}
-:root body .share-shell.v3-share .share-desk [data-output] .container .error p {color:inherit}
-:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
-    background:var(--pabu-pop-ink);
-    color:var(--pabu-pop-solid);
-    border:1px solid currentColor;
-}
-:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn:focus-visible {
-    outline:2px solid var(--pabu-pop-ink);
-    outline-offset:2px;
-}
-@media (forced-colors: active) {
-    :root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
-        forced-color-adjust:none;
-        background:ButtonFace;
-        color:ButtonText;
-        outline-color:Highlight;
-    }
-}
-
 /* 高度由内容决定，切换方式时标题和分段控件保持在同一位置。 */
 :root .share-shell.v3-share:not(.standalone){
     --desk-top:max(12px,env(safe-area-inset-top),calc((100dvh - 570px)/2));
@@ -270,7 +244,7 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 .v3-share [data-protect]::before{width:20px;height:20px;box-shadow:0 1px 3px #0003}
 .v3-share [data-protect]:checked::before{background:var(--pabu-pop-solid)}
 .v3-share [data-pin]{letter-spacing:.4em;font-variant-numeric:tabular-nums}
-:root body .share-shell.v3-share .share-desk :is([data-send],[data-file],[data-next],form button,.paste-link){
+:root body .share-shell.v3-share .share-desk :is([data-send],[data-file],form button,.paste-link){
     display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;
     padding:10px 18px;border:0;border-radius:var(--pabu-radius-pill);font-size:var(--pabu-text-label);
     background:var(--text);color:var(--pabu-pop-solid);font-weight:600
@@ -286,9 +260,9 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 8px;padding-block:4px
 }
 .v3-share [data-panel=receive]>form input{width:100%;min-height:46px}
-.v3-share [data-panel=receive]>form small{grid-column:1/-1}
+.v3-share [data-panel=receive]>form small{grid-column:1/-1;color:var(--text-secondary)}
 .v3-share .share-desk [data-output]:empty{display:none}
-.v3-share .share-desk [data-next]{width:100%}
+.v3-share .share-desk [data-next]{width:100%;font-weight:600}
 .v3-share .share-desk small{line-height:1.6}
 :root body .share-shell.v3-share .share-desk [role=alert]{color:light-dark(#93203b,#ffcad7)}
 :root body .share-shell.v3-share .share-desk [aria-invalid=true]{outline:2px solid light-dark(#93203b,#ffcad7)}
@@ -303,7 +277,7 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 :root body:has(.v3-share) .rtc-progress span{background:var(--pabu-pop-ink)}
 @media(max-width:420px){
     .v3-share .share-desk [data-panel=receive]>form{grid-template-columns:minmax(0,1fr)}
-    .v3-share [data-panel=receive]>form button{grid-row:3}
+    .v3-share [data-panel=receive]>form button{grid-row:4}
     .v3-share .share-desk [data-panel=file]{padding:24px 12px}
 }
 @media(max-height:640px){
@@ -328,4 +302,79 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 @media(forced-colors:active){
     .v3-share .share-desk nav::before{display:none}
     .v3-share .share-desk nav button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-4px}
+}
+
+/* 取件页共用同一层面板。嵌入文档只负责正文，由外层工作区滚动。 */
+.v3-share [data-panel=receive]>form label { grid-column:1/-1; font-weight:600 }
+:root body .share-shell.v3-share .share-desk [data-panel=receive]>form :is(input,button),
+:root body .share-shell.v3-share .share-desk [data-next] {
+    border-radius:var(--pabu-radius-control); min-height:var(--pabu-target);
+}
+:root body .share-shell.v3-share .share-desk [data-panel=receive]>form input {
+    font-family:ui-monospace,Menlo,monospace; border-color:var(--pabu-pop-sub);
+}
+.v3-share [data-panel=receive]>form input::placeholder { font-family:var(--pabu-font-ui) }
+:root body .share-shell.v3-share .share-desk [data-next] {
+    background:var(--pabu-pop-hover); color:var(--text); margin-top:var(--pabu-space-4);
+}
+.v3-share .share-desk [data-output] { margin:0 }
+.v3-share [data-panel=receive] [data-pickup-status] { color:var(--text-secondary) }
+
+.v3-share [data-output] iframe { max-height:none; height:var(--pabu-target) }
+:root.v3-embedded, :root.v3-embedded.receipt-frame body {
+    background:transparent; min-height:0; padding:0; display:block; color-scheme:light;
+}
+:root.v3-embedded[data-tinted]:not([data-wall-light]),
+:root.v3-embedded[data-tinted]:not([data-wall-light]) body { color-scheme:dark }
+:root :is(.v3-share .share-desk [data-output],body) .container.v3-receipt {
+    --text:var(--pabu-pop-ink); --text-secondary:var(--pabu-pop-sub); --text-muted:var(--text-secondary);
+    --accent:var(--text); --focus:var(--text); --border:var(--pabu-pop-line);
+    --code-string:light-dark(#14653e,#a4edba); --code-number:light-dark(#794100,#ffd195);
+    --code-title:light-dark(#194d89,#b3ddff); --code-attr:light-dark(#813063,#ffd4ec);
+    --code-type:light-dark(#55278a,#ded2ff); --code-deletion:light-dark(#912138,#ffbcc9);
+    width:100%; max-width:none; box-sizing:border-box; padding:var(--pabu-space-1); margin:0;
+    background:transparent; box-shadow:none; border:0; border-radius:0; color-scheme:inherit;
+    backdrop-filter:none; -webkit-backdrop-filter:none; color:var(--text); text-align:left;
+    font:var(--pabu-text-body)/1.55 var(--pabu-font-ui); overflow-wrap:anywhere;
+}
+:root :is(.v3-share .share-desk [data-output],body) .v3-receipt .title {
+    font-size:var(--pabu-text-label); font-weight:600; color:var(--text); margin:0 0 var(--pabu-space-3); padding:0; border:0;
+}
+:root :is(.v3-share .share-desk [data-output],body) .v3-receipt :is(.btn,.pin-input) {
+    box-sizing:border-box; min-height:var(--pabu-target); min-width:var(--pabu-target);
+    border-radius:var(--pabu-radius-control); padding:var(--pabu-space-2) var(--pabu-space-4);
+    margin:0; box-shadow:none; transform:none; justify-content:center;
+    font:600 var(--pabu-text-label)/1.5 var(--pabu-font-ui);
+    background:var(--text); color:var(--pabu-pop-solid); border:1px solid transparent;
+}
+:root :is(.v3-share .share-desk [data-output],body) .v3-receipt :is([data-receipt-home],.result-actions .btn:not(.primary)) {
+    color:var(--text); background:var(--pabu-pop-hover);
+}
+:root :is(.v3-share .share-desk [data-output],body) .v3-receipt .pin-input {
+    min-width:0; flex:1 1 8em; font:var(--pabu-text-input)/1.5 ui-monospace,Menlo,monospace;
+    color:var(--text); border-color:var(--text-secondary); background:var(--pabu-pop-picked);
+}
+.v3-receipt :is(.pin-form,.result-actions) { display:flex; flex-wrap:wrap; gap:var(--pabu-space-2) }
+.v3-receipt .result-actions .btn { flex:1 1 7em }
+.v3-receipt :focus-visible { outline:2px solid var(--text); outline-offset:2px }
+.v3-receipt .btn:enabled:hover { filter:brightness(.85) }
+:root body .container.v3-receipt .content {
+    background:var(--pabu-pop-picked); color:var(--text); border:1px solid var(--border);
+    padding:var(--pabu-space-3); border-radius:var(--pabu-radius-control); box-shadow:none;
+    margin-bottom:var(--pabu-space-3); max-height:var(--receipt-limit,min(60dvh,460px));
+    overflow-wrap:anywhere; overscroll-behavior:auto;
+}
+:root body .container.v3-receipt :is(.notice,.file-meta,.status,#completion,[role=alert],.error) {
+    margin:var(--pabu-space-2) 0 0; padding:0; background:transparent; color:var(--text-secondary);
+    border:0; text-align:left; font:var(--pabu-text-body)/1.55 var(--pabu-font-ui);
+}
+:root body .container.v3-receipt #completion .completion-mark { color:var(--text) }
+:root body .container.v3-receipt [role=alert] { color:light-dark(#81152a,#ffd2d9) }
+:root body .v3-receipt .progress span { background:var(--text) }
+.v3-receipt :is(.error .mark,.expired-mark,.notice:empty,.status:empty,[role=alert]:empty) { display:none }
+:root body .v3-receipt .error p { margin:0 0 var(--pabu-space-3) }
+:root body .container.v3-receipt .file-meta { margin-bottom:var(--pabu-space-3) }
+.v3-receipt:has(#pinForm[hidden])>.title { display:none }
+@media (forced-colors:active) {
+    .v3-receipt :focus-visible { outline-color:Highlight }
 }

@@ -7187,6 +7187,11 @@
                 if (this.shareOnly) history.replaceState(null, '', this.v3 ? '/share' : '/classic/share');
             }
             $('form', root).reset();
+            if (this.v3) {
+                $('[data-pickup-status]', root).hidden = true;
+                $('[data-pickup-error]', root).hidden = true;
+                $('form input', root).removeAttribute('aria-invalid');
+            }
             if (!close) return this.openShareWorkspace('receive');
             this.invalidatePasteRequest();
             if (this.shareOnly) {
@@ -7215,7 +7220,7 @@
                         <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5"></textarea><button data-send>设置保护并分享</button></div>
                         <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
                         <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
-                            <div data-output></div><button data-next hidden>继续取件</button></div>
+                            <p data-pickup-status role="status" hidden></p><div data-output></div><button data-next hidden>继续取件</button></div>
                         <div data-results></div>
                     </section>
                 </div>`);
@@ -7246,9 +7251,13 @@
                     find('[data-panel="file"] p').textContent = '优先使用实时直连。需要中转时，将先征求确认，再在本机加密上传。';
                     const receive = find('form input');
                     receive.autocapitalize = 'off';
+                    find('form').noValidate = true;
+                    receive.insertAdjacentHTML('beforebegin', '<label for="pickupCode">取件码或本站链接</label>');
+                    receive.id = 'pickupCode';
+                    receive.placeholder = '输入取件码或粘贴链接';
                     receive.spellcheck = false;
                     receive.setAttribute('aria-describedby','pickupHint pickupError');
-                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">可粘贴取件码、直连配对码或完整的本站分享链接。</small>');
+                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">支持 6 位文本码、5 位直连码和文件单词码。</small>');
                     find('[data-pickup-error]').id = 'pickupError';
                     const text = find('[data-panel="text"]');
                     text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError" placeholder="输入要分享的文本" rows="4"></textarea></label>
@@ -7337,6 +7346,7 @@
                 };
                 find('form').onsubmit = event => {
                     event.preventDefault();
+                    if (this.resolvingPickup) return;
                     const parsed = this.parsePickup(find('form input').value);
                     const error = find('[data-pickup-error]');
                     error.hidden = !!parsed;
@@ -7369,7 +7379,11 @@
             const output = $('[data-output]', root);
             const form = $('form', root);
             const pickupError = $('[data-pickup-error]', root);
-            if (pickupError) pickupError.hidden = true;
+            if (this.v3) {
+                // 只隐藏发送结果，保留原节点绑定的撤销凭据。
+                $('[data-results]', root).hidden = tab === 'receive';
+            }
+            if (pickupError && (pickup || !this.v3)) pickupError.hidden = true;
             form.hidden = !!output.firstChild;
             $('[data-next]', root).hidden = !form.hidden;
             const editor = $('textarea', root);
@@ -7387,9 +7401,16 @@
             if (!pickup || form.hidden || this.resolvingPickup) return;
             if (pickup.kind === 'rtc') return this.openPickup(pickup);
             const attempt = this.pickupAttempt = { root };
+            const status = this.v3 && $('[data-pickup-status]', root);
+            if (status) {
+                status.textContent = '正在打开取件页…';
+                status.hidden = false;
+                form.inert = true;
+            }
             const current = () => this.workspace === root && this.pickupAttempt === attempt;
             try {
                 if (pickup.href && new URL(pickup.href).origin !== location.origin) {
+                    if (status) status.hidden = true;
                     return this.showToast('仅支持本站分享链接', 'error');
                 }
                 let path;
@@ -7398,14 +7419,38 @@
                 else path = '/f/' + pickup.code;
                 if (!current()) return;
                 const frame = html('<iframe data-receipt title="领取内容" referrerpolicy="no-referrer"></iframe>');
+                if (status) {
+                    frame.hidden = true;
+                    frame.onload = () => {
+                        if (this.workspace !== root || output.firstChild !== frame) return;
+                        // 旧版子页也可能已领取，不能用新版样式类决定是否显示副本。
+                        if (!frame.contentDocument?.querySelector('.container')) {
+                            status.textContent = '取件页未能加载。请检查网络后继续取件。';
+                            return;
+                        }
+                        status.hidden = true;
+                        frame.hidden = false;
+                        if (frame.getClientRects().length && document.activeElement === document.body) {
+                            const target = frame.contentDocument.querySelector('#pinInput, #content');
+                            if (target?.getClientRects().length) target.focus({ preventScroll:true });
+                        }
+                    };
+                }
                 frame.src = path;
                 output.append(frame);
                 form.hidden = true;
                 $('[data-next]', root).hidden = false;
             } catch {
-                if (current()) this.showToast('取件链接无效或当前环境无法解密', 'error');
+                if (current() && status) {
+                    status.hidden = true;
+                    pickupError.textContent = '取件链接无效或当前环境无法解密';
+                    pickupError.hidden = false;
+                } else if (current()) this.showToast('取件链接无效或当前环境无法解密', 'error');
             } finally {
-                if (current()) this.pickupAttempt = null;
+                if (current()) {
+                    form.inert = false;
+                    this.pickupAttempt = null;
+                }
             }
         }
 
@@ -7690,11 +7735,17 @@
             receive.onclick = async () => {
                 await this.openShareWorkspace('receive');
                 const form = this.workspace && $('form', this.workspace);
-                if (!form || form.hidden) return;
+                if (!form) return;
+                if (form.hidden || this.resolvingPickup) {
+                    if (this.v3) this.showToast('已保留当前取件。请先完成本次取件。');
+                    return;
+                }
                 const input = $('input', form);
                 if (!input.value.trim()) {
                     input.value = code;
                     if (this.v3) input.oninput?.();
+                } else if (this.v3 && input.value.trim() !== code) {
+                    this.showToast('已保留原输入。清空后可再次从分享结果填入取件码。');
                 }
                 input.focus();
             };
@@ -8457,7 +8508,30 @@
             const from = new URL(document.referrer);
             return from.origin !== location.origin || !/^\/classic(?:\/share)?\/?$/.test(from.pathname);
         };
-        if (window.frameElement?.hasAttribute('data-receipt')) {
+        const embedded = window.frameElement?.hasAttribute('data-receipt');
+        const modernHost = embedded && window.frameElement.closest('.v3-share');
+        const modernReceipt = embedded ? !!modernHost : directV3();
+        if (modernReceipt) {
+            document.querySelector('.container')?.classList.add('v3-receipt');
+            const sheet = document.createElement('link');
+            sheet.rel = 'stylesheet';
+            sheet.href = '/v3/share.css';
+            document.head.append(sheet);
+        }
+        if (embedded) {
+            if (modernHost) {
+                document.documentElement.classList.add('v3-embedded');
+                // 内嵌页自身高度随正文变化，正文上限应以工作区视口为准。
+                const sizeContent = () => document.documentElement.style.setProperty(
+                    '--receipt-limit', Math.min(460, Math.round(window.parent.innerHeight * .6)) + 'px');
+                sizeContent();
+                if (typeof ResizeObserver === 'function') {
+                    const hostSize = new ResizeObserver(sizeContent);
+                    hostSize.observe(window.parent.document.documentElement);
+                    window.addEventListener('pagehide', () => hostSize.disconnect(), { once:true });
+                }
+                if (back) back.textContent = modernHost.classList.contains('standalone') ? '返回首页' : '关闭取件';
+            }
             document.documentElement.classList.add('receipt-frame');
             const closeReceipt = event => {
                 const frame = window.frameElement;
@@ -8476,7 +8550,7 @@
             if (typeof ResizeObserver === 'function') {
                 const frame = window.frameElement;
                 const observer = new ResizeObserver(([entry]) => {
-                    if (entry.contentRect.height > 0) frame.style.height = Math.ceil(entry.contentRect.height + 16) + 'px';
+                    if (entry.contentRect.height > 0) frame.style.height = Math.ceil(entry.contentRect.height + (modernReceipt ? 0 : 16)) + 'px';
                 });
                 observer.observe(document.body);
             }
@@ -8484,19 +8558,14 @@
         }
         app = Object.create(App.prototype);
         app.v3 = /^\/share\/?$/.test(location.pathname);
-        if (directV3()) {
-            app.v3 = true;
-            const sheet = document.createElement('link');
-            sheet.rel = 'stylesheet';
-            sheet.href = '/v3/share.css';
-            document.head.append(sheet);
-        }
+        if (modernReceipt) app.v3 = true;
         if (back) back.onclick = () => app.clearShareReceipt(true);
         app.shareOnly = true;
         window.app = app;
         document.body.append(html('<div id="toast" class="toast" role="status" hidden></div>'));
         const receipt = $('.container');
         app.openShareWorkspace(app.v3 && !receipt ? 'text' : 'receive', null, receipt);
+        if (modernReceipt) receipt?.querySelector('#pinInput')?.focus();
         window.addEventListener('beforeunload', event => {
             if (app.transferActive || app.hasPasteDraft()) {
                 event.preventDefault();

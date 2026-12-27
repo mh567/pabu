@@ -58,7 +58,8 @@ function desk(app){
     const panels=tabs.map(t=>({dataset:{panel:t.dataset.tab}}));
     const form={querySelector:()=>({focus(){}}),reset(){this.resetDone=true;}};
     const output={firstChild:{contentWindow:{receiptState:{retained:true}}},replaceChildren(){this.firstChild=null;}};
-    const nodes={'[data-output]':output,form,'[data-next]':{},textarea:{value:'draft',focus(){}},
+    const nodes={'[data-results]':{},'[data-pickup-status]':{},'[data-pickup-error]':{},
+        'form input':{removeAttribute(){}},'[data-output]':output,form,'[data-next]':{},textarea:{value:'draft',focus(){}},
         '[data-tab="receive"]':tabs[0],'[data-file]':{focus(){}}};
     app.workspace={querySelectorAll:s=>s==='[data-tab]'?tabs:panels,querySelector:s=>nodes[s]};
     return {output,panels,form};
@@ -111,7 +112,8 @@ function page(markup,fetch,path='/f/lake-317',click=()=>{},shareCode=ShareCode){
     const nodes={},events={},window={addEventListener:(k,v)=>events[k]=v};
     const get=k=>nodes[k]??={hidden:true,style:{},dataset:{},value:'2468',focus(){window.focused=this;},
         replaceChildren(child){this.textContent=child.textContent;},addEventListener(k,v){this['on'+k]=v;}};
-    const document={querySelector:get,getElementById:k=>get('#'+k),createElement:()=>({click,remove(){}}),
+    const document={querySelector:get,getElementById:k=>
+        (k==='pinForm'||k==='errorMsg')&&!markup.includes('id="'+k+'"')?null:get('#'+k),createElement:()=>({click,remove(){}}),
         body:{appendChild(){}}};
     const scripts=[...markup.matchAll(/<script>([\s\S]*?)<\/script>/g)];
     vm.runInNewContext(scripts.at(-1)[1],{window,document,ShareCode:shareCode,location:{hash:'#382615',pathname:path},
@@ -171,6 +173,7 @@ test('B07 隔离 HTTP 文本复制下载、同码失效与明确清除',async t=
     p.get('#pinInput').value='2468';
     await p.submit();
     assert.equal(p.get('#content').textContent,'合成文本');
+    assert.equal(p.get('#textActions').hidden,false);
     await p.get('#copyBtn').onclick();
     assert.equal(p.get('#copyBtn').textContent,'已复制');
     p.get('#downloadBtn').onclick();
@@ -428,6 +431,9 @@ test('PAB30 中转结果使用文件链接生成二维码，接收入口预填�
     assert.equal(receive.className,'paste-receive');
     await receive.onclick();
     assert.equal(find('form input').value,'lake-317');
+    find('form input').value='已有输入';
+    await receive.onclick();
+    assert.equal(find('form input').value,'已有输入');
     assert.equal(output.firstChild,null);
 });
 
@@ -1105,4 +1111,66 @@ test('收发原生选择器先收起选项，重复和输入法 Escape 不退出
         app.workspace.onkeydown({...key,target:{}});
         assert.equal(closed,Number(supported)+1);
     }
+});
+
+test('收件页签隐藏发送结果，返回分享保留节点', async () => {
+    const {app,node} = standaloneShare({location:{origin,pathname:'/share'}});
+    const results = node('[data-results]');
+    const sent = {};
+    results.append(sent);
+    await app.openShareWorkspace('receive');
+    assert.equal(results.hidden,true);
+    await app.openShareWorkspace('file');
+    assert.equal(results.hidden,false);
+    assert.equal(results.firstChild,sent);
+});
+
+test('文本领取的两个入口共用隐藏操作区，解密失败不显示操作',async t=>{
+    const {markup} = await siteWithText(t);
+    const p = page(markup, async()=>Response.json({content:'invalid'}));
+    await p.submit();
+    assert.match(p.get('.container').innerHTML,/id="textActions" hidden/);
+    assert.equal(p.get('#textActions').hidden,true);
+    assert.equal(p.window.receiptState.retained,false);
+});
+
+test('文件元数据故障可手动重试，重试只读元数据直到 PIN 确认',async()=>{
+    let calls=0;
+    const p=page(read('file.html'), async path=>{
+        assert.match(path,/\/meta$/);
+        if (++calls===1) throw Error('offline');
+        return Response.json({exists:true,hasPin:true});
+    });
+    await tick();
+    assert.equal(p.get('#retryFile').hidden,false);
+    await p.get('#retryFile').onclick();
+    assert.equal(calls,2);
+    assert.equal(p.get('#errorBox').hidden,true);
+    assert.equal(p.get('#pinPanel').hidden,false);
+});
+
+test('无 PIN 文本临时失败允许主动重试，消耗后不能重试',async t=>{
+    const site=await installation(t);
+    await site.start();
+    const code=await ShareCode.deriveId('382615'),proof=await ShareCode.deriveProof('382615');
+    assert.equal((await site.request('/api/p',{body:{code,proof,content:'invalid'}})).status,200);
+    const markup=await (await site.request('/p/'+code)).text();
+    assert.match(markup,/id="textActions" hidden/);
+    let calls=0;
+    const instrumented=markup.replace(/claim\(\);\s*<\/script>/,'window.initial=claim();</script>');
+    const p=page(instrumented,async(path,opt)=>{
+        if (++calls===1) return new Response('{}',{status:503});
+        return site.request(path,{body:JSON.parse(opt.body)});
+    },'/p/'+code);
+    const retry=p.get('#retryText');
+    await p.window.initial;
+    assert.equal(retry.hidden,false);
+    assert.equal(p.get('#textActions').hidden,true);
+    retry.onclick();
+    for(let i=0;i<100 && p.window.receiptState.busy;i++) await new Promise(resolve=>setTimeout(resolve,10));
+    assert.ok(p.window.receiptState.consumed);
+    assert.equal(p.get('#textActions').hidden,true);
+    assert.equal(retry.hidden,true);
+    retry.onclick();
+    assert.equal(calls,2);
 });
