@@ -157,8 +157,10 @@ test('长短分类连续点击与键盘切换，编辑态、主动滚动及低�
     await settle(page);
     assert.ok(await rail.evaluate(el=>{
         const rect=selector=>el.querySelector(selector).getBoundingClientRect();
-        const left=rect('.compactSearch'),right=rect('[role=radiogroup]'),bar=el.getBoundingClientRect();
-        return right.left-left.right<=12&&right.left>=left.right&&Math.abs(left.left+right.right-bar.left-bar.right)<2;
+        const left=rect('.compactSearch'),tabs=rect('[role=radiogroup]'),right=rect('.categoryTrigger');
+        const bar=el.getBoundingClientRect();
+        return tabs.left-left.right<=12&&tabs.left>=left.right&&right.left-tabs.right<=12&&right.left>=tabs.right&&
+            right.width>=44&&right.height>=44&&Math.abs(left.left+right.right-bar.left-bar.right)<2;
     }));
     await a.click();
     for(const edit of [false,true]){

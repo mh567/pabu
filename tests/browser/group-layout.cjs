@@ -109,6 +109,8 @@ async function liquidPage(t) {
 test('browser: PAB10 分类与结果间距', async t => {
     const page = await liquidPage(t);
     await page.fill('#v3Home .find input', 'red');
+    // 新版只在下拉层展示搜索结果，网格仍显示当前分类的全部书签。
+    await page.locator('#v3Home [data-search-results] [role=option]').filter({hasText:'书签 red'}).first().waitFor();
     const samples = [];
     for (const width of widths) {
         await resizeHome(page, width);
@@ -119,7 +121,8 @@ test('browser: PAB10 分类与结果间距', async t => {
             const links = [...root.querySelectorAll('a.site')].filter(a => a.offsetWidth);
             return {
                 width: innerWidth, group: root.querySelector('.rail [aria-checked=true]').textContent.trim(),
-                count: links.length, railHeight: status.height,
+                count: links.length, matches: links.filter(a=>a.textContent.includes('书签 red')).length,
+                railHeight: status.height,
                 tools: box('.rail').top - box('.query').bottom,
                 items: Math.min(...links.map(a => a.getBoundingClientRect().top)) - status.bottom
             };
@@ -129,7 +132,8 @@ test('browser: PAB10 分类与结果间距', async t => {
     console.log('directory', JSON.stringify(samples));
     for (const row of samples) {
         assert.equal(row.group, '全部');
-        assert.equal(row.count, 67);
+        assert.equal(row.count, 200);
+        assert.equal(row.matches, 67);
         assert.ok(row.railHeight >= 44);
         for (const key of ['tools', 'items']) assert.ok(row[key] >= 8, row.width + ' ' + key);
     }
