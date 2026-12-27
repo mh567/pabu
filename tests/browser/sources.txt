@@ -155,6 +155,7 @@ tests/browser/sync-governance.cjs
 tests/browser/sync-space.cjs
 tests/browser/themes.cjs
 tests/browser/transfer-flows.cjs
+tests/browser/category-picker.cjs
 tests/browser/v3-home.cjs
 tests/browser/v3-preview.cjs
 tests/browser/v3-upgrade.cjs

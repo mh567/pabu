@@ -6,6 +6,7 @@ import {railPosition} from './rail.mjs'
 import {flushSync} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 const glyph={
+categories:'M3 3h3v3H3zM10.5 3h3v3h-3zM18 3h3v3h-3zM3 10.5h3v3H3zM10.5 10.5h3v3h-3zM18 10.5h3v3h-3zM3 18h3v3H3zM10.5 18h3v3h-3zM18 18h3v3h-3z',
 importFile:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
 history:'M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l3 2',
 grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
@@ -129,26 +130,42 @@ function revealEditControl(box,button){
     else if(rect.right>viewport.right-4)box.scrollLeft+=rect.right-viewport.right+4
 }
 
-function CategoryStrip({children,editing}){
+function CategoryStrip({children,editing,active}){
     const bar=useRef(null)
     const [edges,setEdges]=useState(0)
+    const [arrows,setArrows]=useState(false)
     useLayoutEffect(()=>{
-        if(!editing)return
-        const box=bar.current.querySelector('.category')
-        const check=()=>setEdges((box.scrollLeft>1?1:0)|(box.scrollWidth-box.clientWidth-box.scrollLeft>1?2:0))
-        // 进入编辑、出现箭头或改变窗口宽度时露出选中项，手动横滑只更新按钮。
+        const mouse=matchMedia('(pointer:fine) and (min-width:390px)')
+        const updatePointer=()=>setArrows(mouse.matches)
+        updatePointer()
+        mouse.addEventListener('change',updatePointer)
+        const strip=bar.current
+        const box=strip.querySelector('.category')
+        const track=box.firstElementChild
+        // 用移除箭头后的宽度判断溢出，窗口变宽时不会被箭头自身占位卡住。
+        const check=()=>{
+            const left=box.scrollLeft
+            const overflow=track.getBoundingClientRect().width>strip.clientWidth+1
+            setEdges(overflow?((left>1?1:0)|(box.scrollWidth-box.clientWidth-left>1?2:0)):0)
+        }
         const observer=new ResizeObserver(()=>{
+            // 吸顶、箭头和目录都会占用空间，按剩余宽度限制长标题。
+            box.style.setProperty('--label-room',Math.max(24,box.clientWidth-36)+'px')
             const selected=box.querySelector('[aria-checked=true]')
             if(selected)revealEditControl(box,selected)
             check()
         })
-        observer.observe(box)
-        observer.observe(box.firstElementChild)
+        for(const node of [strip,box,track])observer.observe(node)
         box.addEventListener('scroll',check)
         check()
-        return ()=>{observer.disconnect();box.removeEventListener('scroll',check)}
+        return ()=>{observer.disconnect();box.removeEventListener('scroll',check);mouse.removeEventListener('change',updatePointer)}
     },[editing])
-    const overflow=edges!==0
+    useLayoutEffect(()=>{
+        const box=bar.current.querySelector('.category')
+        const selected=box.querySelector('[aria-checked=true]')
+        if(selected && editing)revealEditControl(box,selected)
+    },[active,editing])
+    const overflow=arrows&&edges!==0
     function scroll(dir){
         const box=bar.current.querySelector('.category')
         const view=box.getBoundingClientRect()
@@ -158,8 +175,7 @@ function CategoryStrip({children,editing}){
         if(next)revealEditControl(box,next)
         else box.scrollLeft=dir>0?box.scrollWidth:0
     }
-    if(!editing)return children
-    return <div className="categoryStrip" ref={bar}>
+    return <div className="categoryStrip" ref={bar} data-edges={edges}>
         {overflow&&<button aria-label="向左滚动分类" disabled={!(edges&1)} onClick={()=>scroll(-1)}><Icon id="left"/></button>}
         {children}
         {overflow&&<button aria-label="向右滚动分类" disabled={!(edges&2)} onClick={()=>scroll(1)}><Icon id="right"/></button>}
@@ -221,6 +237,39 @@ function usePanelMotion(modal,panel){
             slide.cancel()
         }
     },[panel])
+}
+
+function CategoryPicker({categories,active,choose}){
+    const [query,setQuery]=useState('')
+    const list=useRef(null)
+    const term=query.trim().toLowerCase()
+    const matches=[{id:null,name:'全部'},...categories].filter(c=>c.name.toLowerCase().includes(term))
+    useLayoutEffect(()=>{
+        const box=list.current
+        const row=box.querySelector('[aria-pressed=true]')
+        box.scrollTop=term||!row?0:row.offsetTop-(box.clientHeight-row.offsetHeight)/2
+    },[term,active])
+    return <div className="stack categoryFinder" onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return
+        const rows=[...list.current.children].filter(el=>el.tagName==='BUTTON')
+        if(e.key==='Enter'&&e.target.type==='search'){
+            e.preventDefault()
+            rows[0]?.click()
+        }else if(rows.length&&['ArrowDown','ArrowUp'].includes(e.key)){
+            e.preventDefault()
+            const i=rows.indexOf(e.target)
+            const next=e.key==='ArrowDown'?i+1:i<0?-1:i-1
+            rows[(next+rows.length)%rows.length].focus()
+        }
+    }}>
+        <input type="search" aria-label="查找分类" placeholder="查找分类" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <div className="categoryOptions" ref={list}>
+            {matches.map(c=><button key={c.id===null?'all':'c:'+c.id} aria-pressed={active===c.id} onClick={()=>choose(c.id)}>
+                {c.name}{active===c.id&&<Icon id="check"/>}
+            </button>)}
+            {!matches.length&&<small role="status">没有匹配的分类</small>}
+        </div>
+    </div>
 }
 
 function CategoryField({categories,initial}){
@@ -975,9 +1024,9 @@ function Home({app,root,revision,onReady}) {
                 sticky=getComputedStyle(rail).position==='sticky'
                 if(clock)distance=Math.max(1,hero.getBoundingClientRect().top+scroll+80)
                 if(slot&&track){
-                    const spare=rail.clientWidth-track.getBoundingClientRect().width
+                    const spare=rail.clientWidth-track.getBoundingClientRect().width-50
                     // 恰好放得下的分类可能在过渡中途开始溢出，需要真实滚动范围。
-                    rail.classList.toggle('near-fit',spare>=0&&spare<(prefs.clock?82:44)+6)
+                    rail.classList.toggle('near-fit',spare<(prefs.clock?82:44)+6)
                     rail.style.setProperty('--side-room',Math.max(0,spare/2)+'px')
                 }
             }
@@ -1061,6 +1110,20 @@ function Home({app,root,revision,onReady}) {
         const viewport=window.visualViewport
         const selected=d.querySelector('.engineList [aria-pressed=true]')
         function place(){
+            if(panel==='选择分类'){
+                const rect=root.querySelector('.categoryTrigger')?.getBoundingClientRect()
+                const mobile=matchMedia('(max-width:600px)').matches
+                const height=viewport?.height||innerHeight
+                const y=viewport?.offsetTop||0
+                const x=viewport?.offsetLeft||0
+                const width=viewport?.width||innerWidth
+                d.style.width=(mobile?width:Math.min(344,width-24))+'px'
+                d.style.left=(mobile?x:Math.max(x+12,Math.min(rect?.right||width,x+width-12)-d.offsetWidth))+'px'
+                const limit=Math.min(height-16,mobile?height*.82:440)
+                d.style.maxHeight=limit+'px'
+                d.style.setProperty('--category-height',limit+'px')
+                d.style.top=(mobile?y+height-d.offsetHeight:Math.max(y+8,Math.min((rect?.bottom||0)+8,y+height-d.offsetHeight-8)))+'px'
+            }
             if(picker){
                 const r=trigger.getBoundingClientRect()
                 const safe=getComputedStyle(d)
@@ -1090,6 +1153,7 @@ function Home({app,root,revision,onReady}) {
             d.dataset.tone=custom?surfaceTone(d,custom.pixels,d.dataset.tone):'light'
             if(custom&&!custom.pixels)d.style.setProperty('--surface-opacity','.96')
         }
+        if(panel==='选择分类'&&matchMedia('(pointer:fine)').matches)d.querySelector('.categoryFinder input')?.focus({preventScroll:true})
         if(picker)selected?.focus({preventScroll:true})
         place()
         window.addEventListener('resize',place)
@@ -1105,7 +1169,7 @@ function Home({app,root,revision,onReady}) {
             closingPicker.current=null
             delete d.dataset.tone
             for(const attr of ['data-short','data-up'])d.removeAttribute(attr)
-            for(const k of ['top','left','max-height','width','--picker-height','--surface-opacity'])d.style.removeProperty(k)
+            for(const k of ['top','left','max-height','width','--picker-height','--category-height','--surface-opacity'])d.style.removeProperty(k)
         }
     },[panel,custom])
     const current=list.find(s=>s.id===pick)
@@ -1182,6 +1246,10 @@ function Home({app,root,revision,onReady}) {
         return <button className="addBookmark" data-sort-kind={directory?'bookmark':undefined} data-append-group={id}
             onClick={()=>{chooseCategory(id);show('添加书签')}}>＋ 添加书签</button>
     }
+    const categoryTrigger=<button className="categoryTrigger" aria-label="查看所有分类" title="查看所有分类"
+        aria-haspopup="dialog" aria-expanded={panel==='选择分类'} onClick={()=>show('选择分类')}>
+        {!editing&&<span>{active===null?'全部':categories[0]?.name}</span>}<Icon id="categories"/>
+    </button>
     const addCategory=<button className="allCats" aria-haspopup="dialog" aria-label="新增分类" title="新增分类"
         disabled={config.categories.length>=100} onClick={()=>{chooseCategory(null);show('新增分类')}}>
         <Icon id="plus"/>{directory&&'添加分类'}</button>
@@ -1251,7 +1319,7 @@ function Home({app,root,revision,onReady}) {
                 <Icon id="search"/>{prefs.clock&&<Clock compact/>}
             </button>
         </div>}
-        <CategoryStrip editing={editing}>
+        <CategoryStrip editing={editing} active={active}>
         <div className="category" onFocusCapture={e=>{
                 if(editing && e.target.matches('button:focus-visible'))revealEditControl(e.currentTarget,e.target)
             }} onKeyDownCapture={()=>{keyPosition.current=railSnapshot()}}
@@ -1280,7 +1348,8 @@ function Home({app,root,revision,onReady}) {
                 value={active===null?'all':'c:'+active} onValueChange={v=>switchGroup(v==='all'?null:v.slice(2))} foregroundLabels highlightClassName="categoryPill"/>}
         </div>
         </CategoryStrip>
-        {editing&&<div className="editRailTools">
+        {!editing&&categoryTrigger}
+        {editing&&<div className="editRailTools">{categoryTrigger}
             <small>拖到分类可移动书签</small>
             {active!==null&&categoryActions(categories[0]).remove}
             {addCategory}
@@ -1318,7 +1387,7 @@ function Home({app,root,revision,onReady}) {
         <button type="button" className="updateNow" disabled={upgrade.busy} onClick={applyUpdate}>立即更新</button>
         <button type="button" aria-label="关闭更新提示" onClick={()=>updater.current.dismiss()}>×</button>
     </aside>}
-    <dialog ref={modal} className={panel==='切换引擎'?'picker':''} aria-label={panel} onCancel={e=>{if(e.target===e.currentTarget)requestClose(e)}} onKeyDown={e=>{
+    <dialog ref={modal} className={panel==='切换引擎'?'picker':panel==='选择分类'?'categoryPanel':''} aria-label={panel} onCancel={e=>{if(e.target===e.currentTarget)requestClose(e)}} onKeyDown={e=>{
             // 连续 Esc 产生的原生 cancel 可能无法取消，先拦截键盘默认关闭。
             if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing)return
             e.stopPropagation()
@@ -1341,6 +1410,7 @@ function Home({app,root,revision,onReady}) {
             }}>{panel==='管理引擎'?'放弃修改':'放弃输入'}</button>
         </div>}
         <article hidden={leaveTarget!==null}><div className="title"><h2>{panel}</h2><button disabled={engineBusy} onClick={()=>requestClose()} aria-label="关闭"><Icon id="close"/></button></div>
+        {panel==='选择分类'&&<CategoryPicker categories={config.categories} active={active} choose={switchGroup}/>}
         {editing&&(panel==='添加书签'||(panel==='修改书签'&&pos>=0))&&<form key={panel} className="stack" onSubmit={e=>{
             e.preventDefault()
             const form=new FormData(e.currentTarget)

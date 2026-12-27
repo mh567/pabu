@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v604');
+            assert.equal((await res.json()).cache,'pabu-v610');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -979,8 +979,10 @@ test('跳过编辑页确认删除后，新引擎不继承旧编辑页返回记�
     assert.equal(returns.current.has('编辑引擎'),false);
 });
 
-test('新版分类栏单行横滚，新增分类直接进入草稿，普通模式无查找入口',()=>{
-    assert.doesNotMatch(homeSource,/查找分类/);
+test('新版分类栏单行横滚，新增分类直接进入草稿，查找分类仅在目录中展开',()=>{
+    assert.match(homeSource,/aria-label="查看所有分类"/);
+    assert.match(homeSource,/panel==='选择分类'&&<CategoryPicker/);
+    assert.match(homeSource,/type="search" aria-label="查找分类"/);
     assert.match(homeSource,/aria-label="新增分类"/);
     assert.match(read('v3/surfaces.css'),/\.category\s*\{[^}]*overflow-y:hidden/);
     assert.match(read('v3/surfaces.css'),/radiogroup\]\s*\{[^}]*width:max-content/);

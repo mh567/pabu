@@ -379,7 +379,7 @@ dialog.guard33[open]{display:block}
 @media(prefers-reduced-motion:reduce){
  .screen .site,.screen .site .logo,.screen .query,.screen .compactSearch{animation:none;transition:none}
 }
-.screen .category [role=radio] span[title]{display:block;max-width:min(16em,42vw);overflow:hidden;text-overflow:ellipsis}
+.screen .category [role=radio] span[title]{display:block;max-width:min(16em,42vw,var(--label-room,100vw));overflow:hidden;text-overflow:ellipsis}
 
 /* V3 网格保留原占位和点击范围，目录在 main > .directory 内。 */
 .screen main > section > .site > .logo {
@@ -1280,3 +1280,46 @@ dialog.guard33[open]{display:block}
 .screen .updateNotice button:last-child:hover{background:var(--pabu-pop-down)}
 .screen .updateNotice button:focus-visible{outline:2px solid var(--pabu-pop-ink);outline-offset:1px}
 .screen footer:has(+.updateNotice){padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+
+/* 分类目录在滚动视口之外，滑到最后一项也不会遮住标签。 */
+.screen main:not(.editing) .categoryStrip{
+ display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;justify-content:center
+}
+.screen .rail .categoryTrigger,.screen main:not(.editing) .categoryStrip>button{
+ flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--pabu-radius-pill);
+ border:1px solid var(--bar-rim);background:var(--bar-button);color:var(--bar-ink)
+}
+.screen .rail .categoryTrigger svg,.screen .categoryStrip>button svg{width:18px;height:18px}
+.screen main:not(.editing) .categoryStrip>button:disabled{opacity:.35}
+.screen .rail .categoryTrigger:hover,.screen main:not(.editing) .categoryStrip>button:enabled:hover{background:var(--bar-hover)}
+.screen .categoryStrip[data-edges="1"]{--fade-start:transparent}
+.screen .categoryStrip[data-edges="2"]{--fade-end:transparent}
+.screen .categoryStrip[data-edges="3"]{--fade-start:transparent;--fade-end:transparent}
+.screen .categoryStrip .category:not(:focus-within){
+ mask-image:linear-gradient(to right,var(--fade-start,black),black 12px,black calc(100% - 12px),var(--fade-end,black))
+}
+@media(max-width:480px){
+ .screen .editing .editRailTools .allCats{margin-left:auto}
+ .screen .rail:has(.categoryTrigger){--slot:44px}
+ .screen .compactSearch time,.screen .editing .editRailTools small{display:none}
+}
+.screen dialog.categoryPanel{
+ margin:0;position:fixed;inset:auto;max-width:100%;padding:0;overflow:auto
+}
+.screen dialog.categoryPanel article{padding:var(--pabu-space-4)}
+.screen .categoryFinder{display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.screen .categoryFinder input{min-width:0;width:100%;min-height:44px}
+.screen dialog.categoryPanel .categoryOptions{position:relative;height:clamp(88px,calc(var(--category-height,440px) - 152px),298px);max-height:none}
+.screen .categoryFinder button svg{width:18px;height:18px;flex:none}
+@media(max-width:600px){
+ .screen dialog.categoryPanel{border-radius:var(--pabu-radius-panel) var(--pabu-radius-panel) 0 0}
+ .screen dialog.categoryPanel article{padding-bottom:calc(var(--pabu-space-4) + env(safe-area-inset-bottom))}
+}
+
+.screen .categoryTrigger span{display:none}
+@media(max-width:319px){
+ .screen main:not(.editing) .categoryStrip,.screen main:not(.editing) .rail .compactSlot{display:none}
+ .screen main:not(.editing) .rail .categoryTrigger{width:auto;max-width:100%;padding-inline:14px;display:flex;gap:10px}
+ .screen main:not(.editing) .categoryTrigger span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .screen main:not(.editing) .categoryTrigger svg{flex:none}
+}

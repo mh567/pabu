@@ -96,6 +96,8 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
         }
         await page.waitForFunction(()=>!app.localPending);
         await dialog.getByText('正在保存导航，请稍候').waitFor({state:'hidden'});
+        // 提示属于上一级面板，等待当前面板收到写入结束后的渲染。
+        await icons.and(home.locator('button:enabled')).waitFor();
         assert.ok(await icons.isEnabled());
         assert.deepEqual(await page.evaluate(()=>[app.config.searchEngine,!!app.localError,app.editLayout]),['engine_1',fail,false]);
         await styles.nth(Number(fail)).click();
