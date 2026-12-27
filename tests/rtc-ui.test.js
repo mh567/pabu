@@ -15,7 +15,7 @@ const styles = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
 
 test('首页按序加载核心脚本再启动应用，实时传输与图标模块按需加载', () => {
     const batch=JSON.parse(index.match(/const coreBatch = (.*);$/m)[1]);
-    assert.deepEqual(batch.map(item=>item.src),['navigation-schema','share-code','local-navigation','app'].map(n=>'core/'+n+'.js?v=634'));
+    assert.deepEqual(batch.map(item=>item.src),['navigation-schema','share-code','local-navigation','app'].map(n=>'core/'+n+'.js?v=640'));
     for(const item of batch)assert.match(item.integrity,/^sha384-[A-Za-z0-9+\/]{64}$/);
     assert.match(app, /loadScript\('rtc-transfer\.js'\)/);
     assert.match(app, /loadScript\('bookmark-icons\.js'\)/);
@@ -85,7 +85,7 @@ test('传输中显示候选对类型、RTT 与实时吞吐', () => {
     assert.match(rtc, /getStats\(\)/);
     assert.match(rtc, /selectedCandidatePairId/);
     assert.match(rtc, /currentRoundTripTime/);
-    assert.match(rtc, /局域网直连/);
+    assert.match(rtc, /设备直连/);
     assert.match(rtc, /rtc-stats/);
     assert.match(rtc, /STATS_INTERVAL_MS = 1000/);
     assert.match(styles, /\.rtc-stats\s*\{[^}]*color: var\(--text-secondary\)/s);
@@ -111,6 +111,6 @@ test('直连建立后显示确认码，中转回退会送达取件码', () => {
 });
 
 test('Service Worker 缓存实时传输模块', () => {
-    assert.match(sw, /const CACHE = 'pabu-v634'/);
+    assert.match(sw, /const CACHE = 'pabu-v640'/);
     assert.match(sw, /'\/rtc-transfer\.js'/);
 });

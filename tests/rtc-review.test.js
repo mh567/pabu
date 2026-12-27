@@ -1852,7 +1852,7 @@ for(const scenario of ['send','receive','切换','逆序','归零','缺计数','
             assert.equal(c.progressStats.textContent,c.statsText);
             return c.statsText;
         };
-        const base='局域网直连 · RTT 25 ms';
+        const base='设备直连 · RTT 25 ms';
         assert.equal(await sample(0,report('A',unit)),base);
         if(scenario==='逆序'){
             const wait=gate();
@@ -2135,7 +2135,7 @@ function statsFixture(mode='send'){
 for(const scenario of ['当前失败','连续失败','旧成功晚于失败','恢复基线','旧失败晚于成功','换连接','停止采样','关闭']){
     test('PAB34 A06-R01 '+scenario,async()=>{
         const {c,connection,report,sample,shown}=statsFixture();
-        const base='局域网直连 · RTT 25 ms';
+        const base='设备直连 · RTT 25 ms';
         await sample(report(1));
         await sample(report(2));
         shown(base+' · 1.0 MB/s');
@@ -2184,7 +2184,7 @@ for(const scenario of ['当前失败','连续失败','旧成功晚于失败','�
 for(const scenario of ['选中缺失','多个成功','残留提名','选中恢复','显式优先','兼容提名','兼容成功']){
     test('PAB34 A06-R02 '+scenario,async()=>{
         const {c,pair,report,sample,shown}=statsFixture();
-        const host='局域网直连 · RTT 25 ms';
+        const host='设备直连 · RTT 25 ms';
         const turn='TURN 中继 · RTT 25 ms';
         await sample(report(1));
         await sample(report(2));
@@ -2581,7 +2581,7 @@ for(const missing of ['host','remote'])test('PAB34 I01 单侧 host 缺少 '+miss
     await sample(partial);
     shown('RTT 25 ms · 1.0 MB/s');
     await sample(report(3));
-    shown('局域网直连 · RTT 25 ms · 1.0 MB/s');
+    shown('设备直连 · RTT 25 ms · 1.0 MB/s');
 });
 
 for(const selected of [true,false])test('PAB34 I01 失败候选对 显式选中='+selected,async()=>{
@@ -2596,9 +2596,9 @@ for(const selected of [true,false])test('PAB34 I01 失败候选对 显式选中=
     shown('');
     assert.equal(c.statsSample,null);
     await sample(report(11));
-    shown('局域网直连 · RTT 25 ms');
+    shown('设备直连 · RTT 25 ms');
     await sample(report(12));
-    shown('局域网直连 · RTT 25 ms · 1.0 MB/s');
+    shown('设备直连 · RTT 25 ms · 1.0 MB/s');
 });
 
 test('PAB34 I01 时间戳回退不能污染下一次吞吐',async()=>{
@@ -2608,7 +2608,7 @@ test('PAB34 I01 时间戳回退不能污染下一次吞吐',async()=>{
         stats.get('A').timestamp=timestamp;
         return sample(stats);
     };
-    const link='局域网直连 · RTT 25 ms';
+    const link='设备直连 · RTT 25 ms';
     await at(1000,1);
     await at(2000,2);
     shown(link+' · 1.0 MB/s');
@@ -2625,7 +2625,7 @@ test('PAB34 I01 回退报告的旧 RTT 不覆盖较新链路信息',async()=>{
     Object.assign(older.get('A'),{timestamp:1000,currentRoundTripTime:0.095});
     await sample(latest);
     await sample(older);
-    shown('局域网直连 · RTT 25 ms');
+    shown('设备直连 · RTT 25 ms');
 });
 
 test('PAB34 I01 报告时间戳缺失时按本机时钟重新采样',async()=>{
@@ -2634,13 +2634,13 @@ test('PAB34 I01 报告时间戳缺失时按本机时钟重新采样',async()=>{
     stamped.get('A').timestamp=100000;
     await sample(stamped);
     await sample(report(2));
-    shown('局域网直连 · RTT 25 ms');
+    shown('设备直连 · RTT 25 ms');
     await sample(report(3));
-    shown('局域网直连 · RTT 25 ms · 1.0 MB/s');
+    shown('设备直连 · RTT 25 ms · 1.0 MB/s');
     stamped.get('A').timestamp=103000;
     stamped.get('A').bytesSent=4*1024**2;
     await sample(stamped);
-    shown('局域网直连 · RTT 25 ms');
+    shown('设备直连 · RTT 25 ms');
 });
 
 for(const mode of ['send','receive']){
@@ -2660,8 +2660,8 @@ for(const mode of ['send','receive']){
             readings.push(c.statsText);
         }
         assert.deepEqual(readings,[
-            '局域网直连 · RTT 25 ms','局域网直连 · RTT 25 ms',
-            '局域网直连 · RTT 30 ms','局域网直连 · RTT 30 ms · 1.0 MB/s'
+            '设备直连 · RTT 25 ms','设备直连 · RTT 25 ms',
+            '设备直连 · RTT 30 ms','设备直连 · RTT 30 ms · 1.0 MB/s'
         ]);
     });
 }
@@ -2673,7 +2673,7 @@ for(const change of ['候选','时钟','失败','停止','换连接']){
         first.get('A').timestamp=9000;
         delete first.get('A').bytesSent;
         await sample(first);
-        shown('局域网直连 · RTT 25 ms');
+        shown('设备直连 · RTT 25 ms');
         if(change==='失败'){
             const failed=report(1);
             failed.get('A').state='failed';
@@ -2989,4 +2989,87 @@ test('A02 R15 only selected pair establishes a path and missing samples stay unk
     await c.sampleStats();
     assert.deepEqual([...c.diagnostics().paths],['unknown','direct','relay']);
     assert.equal(c.diagnostics().last,'unknown');
+});
+
+test('B04 single flight retains early ICE and reuses original tx on lost acknowledgement',async()=>{
+    const ack=gate();
+    const {c,calls}=client('send',call=>call.path.endsWith('/ice')
+        ? Response.json({policy:'direct-or-turn',generation:0,iceServers:[]}) : call.tx===1?ack.promise:Response.json({ok:true,acceptedThrough:call.tx}));
+    c.pairSeq=7;
+    c.installPair({caps:['signal2'],generation:0,pairSeq:7,policy:'direct-or-turn'});
+    const candidate={type:'candidate',candidate:{candidate:'candidate:early',sdpMid:'0'}};
+    c.sendSignal(candidate);
+    c.sendSignal({type:'offer',sdp:'a=mid:0'});
+    c.sendSignal(candidate);
+    c.sendSignal({type:'candidate',candidate:{candidate:'',sdpMid:'0'}});
+    await tick();
+    assert.deepEqual(calls.filter(x=>x.message).map(x=>x.tx),[1]);
+    ack.resolve(Response.json({ok:true,acceptedThrough:1}));
+    await tick();
+    assert.deepEqual(calls.filter(x=>x.message).map(x=>x.tx),[1,2,3]);
+    assert.ok(calls.every(x=>x.pairSeq===7 && x.generation===0));
+});
+
+test('B03 no peer object needed to time out an unresponsive configuration',async()=>{
+    const {c,advance,views}=client('send',()=>new Promise(()=>{}));
+    c.pairSeq=1;
+    c.installPair({caps:['signal2'],pairSeq:1,policy:'direct-or-turn',generation:0});
+    await advance(25000);
+    assert.equal(c.pc,null);
+    assert.match(views.at(-1).status,/超时/);
+});
+
+test('B04 lost reply retries the same envelope and stops after acknowledgement',async()=>{
+    let attempts=0;
+    const {c,calls,advance}=client('send',call=>{
+        if(!call.message)return Response.json({policy:'direct-or-turn',generation:0,iceServers:[]});
+        if(++attempts===1)throw Error('synthetic response loss');
+        return Response.json({ok:true,acceptedThrough:1});
+    });
+    c.pairSeq=1;
+    c.installPair({caps:['signal2'],pairSeq:1,policy:'direct-or-turn',generation:0});
+    const pending=c.sendSignal({type:'offer',sdp:'fixture'});
+    await tick();
+    await advance(250);
+    await pending;
+    assert.equal(attempts,2);
+    assert.deepEqual(calls[1],calls[2]);
+});
+
+test('B05 duplicate snapshots, wrong generation and embedded candidates are isolated',async()=>{
+    const {c}=client('receive',()=>Response.json({policy:'direct-or-turn',iceServers:[],generation:0}));
+    c.pairSeq=4;
+    c.installPair({caps:['signal2'],generation:0,pairSeq:4,policy:'direct-or-turn'});
+    const seen=[];
+    c.handleOffer=async()=>seen.push('offer');
+    c.handleCandidate=async m=>seen.push(m.candidate.candidate);
+    const apply=(tx,message,generation=0)=>c.handleSignal({pairSeq:4,generation,tx,...message});
+    const ice=candidate=>({type:'candidate',candidate:{candidate,sdpMid:'0'}});
+    const offer={type:'offer',sdp:'a=mid:0\r\na=candidate:included\r\n'};
+    await apply(1,offer);await apply(1,offer);
+    await apply(2,ice('candidate:included'));
+    await apply(3,ice('candidate:late'),1);
+    await apply(3,ice('candidate:current'));
+    await apply(4,ice(''));
+    assert.deepEqual(seen,['offer','candidate:current','']);
+    c.after=1;
+    const data={role:'receiver',state:'paired',peerPresent:true,next:2,messages:[{seq:2,type:'offer'}]};
+    assert.ok(c.validSnapshot(data));
+    assert.equal(c.validSnapshot({...data,next:3,messages:[{seq:3,type:'offer'}]}),false);
+});
+
+test('B03 short TTL cannot start and an expired binding ignores successful ICE',async()=>{
+    for(const late of [true,false]){
+        const gateIce=gate();
+        const {c,views}=client('send',()=>gateIce.promise);
+        c.pairSeq=1;
+        c.installPair({caps:['signal2'],generation:0,pairSeq:1,policy:'direct-or-turn'});
+        const pending=c.link.config;
+        if(late)c.onPeerLeft();
+        gateIce.resolve(Response.json({generation:0,policy:'direct-or-turn',turnTtlMs:late?600000:30000,
+            iceServers:[{urls:'turn:127.0.0.1:9'}]}));
+        assert.equal(await pending,false);
+        assert.equal(c.config.iceServers,undefined);
+        if(!late)assert.match(views.at(-1).status,/有效期/);
+    }
 });

@@ -79,7 +79,8 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            throw Object.assign(new Error(data.error || '请求失败'), { status: res.status, code: data.code });
+            throw Object.assign(new Error(data.error || '请求失败'), { status: res.status, code: data.code,
+                retryAfter: Number(res.headers?.get?.('Retry-After')) * 1000 });
         }
         return data;
     }
@@ -142,7 +143,7 @@
             } catch (error) {
                 const transient = !error.status || error.status === 429 || error.status >= 500;
                 if (retry && attempt === 0 && transient) continue;
-                return { ok: false, status: error.status, code: error.code };
+                return { ok: false, status: error.status, code: error.code, retryAfter: error.retryAfter };
             } finally {
                 clearTimeout(timer);
             }
@@ -283,9 +284,109 @@
         }
 
         async getConfig() {
-            if (this.config) return this.config;
-            this.config = await request('/api/rtc/config', { method: 'GET' });
-            return this.config;
+            if (this.config && !this.publicConfig) return this.config;
+            const config = await request('/api/rtc/config?v=2', { method: 'GET' });
+            this.publicConfig = this.config = config;
+            return config;
+        }
+
+        capabilities(config) {
+            const caps = config.caps?.includes('signal2') ? ['signal2'] : [];
+            if (this.directOnly && !caps.length) throw Error('仅直连需要新版服务支持');
+            return {caps, policy:this.directOnly ? 'direct-only' : 'direct-or-turn'};
+        }
+
+        installPair(info) {
+            const enabled = info.caps?.includes('signal2');
+            if (this.directOnly && (!enabled || info.policy !== 'direct-only')) throw Error('仅直连无法协商');
+            if (!enabled && !this.publicConfig) return;
+            if (enabled && (!Number.isSafeInteger(info.pairSeq) || info.pairSeq < 1)) throw Error('无效配对');
+            if (enabled && (info.generation !== 0 || info.pairSeq !== this.pairSeq ||
+                !['direct-or-turn','direct-only'].includes(info.policy))) throw Error('配对信息无效');
+            this.deadline = performance.now()+ICE_TIMEOUT_MS;
+            this.startIceTimer();
+            const binding = this.signalBinding();
+            const link = this.link = {enabled, strict:info.policy === 'direct-only', tx:0, rx:0,
+                seen:new Set(), early:[], tail:Promise.resolve(), binding, policy:info.policy};
+            link.config = this.loadIce(link).catch(error => {
+                if (link === this.link && !this.closed) this.onConnectionFailed(error.message);
+                return false;
+            });
+        }
+
+        async loadIce(link) {
+            const before = performance.now();
+            const body = {code:this.code,pairSeq:this.pairSeq,generation:0};
+            let data;
+            if (link.enabled) {
+                data = await signalRequest('/api/rtc/ice',{token:this.token,body},false,6000);
+                if (link !== this.link || link.stopped || this.closed) return false;
+                if (data.ok === false && (!data.status || data.status >= 500)) {
+                    if (this.trace) this.trace.failures++;
+                    data = {...this.publicConfig, policy:link.policy,generation:0};
+                }
+                if (data.policy !== link.policy || data.generation !== 0) throw Error('配对或配置已失效');
+                if (data.iceServers?.some(s=>/^turns?:/i.test(s.urls)) &&
+                    !(data.turnTtlMs > 60000 + performance.now()-before)) throw Error('中继凭据有效期不足');
+            } else data = await signalRequest('/api/rtc/config',{method:'GET'});
+            if (link !== this.link || link.stopped || this.closed) return false;
+            if (!Array.isArray(data.iceServers)) throw Error('无法读取连接配置');
+            const iceServers = link.strict ? data.iceServers.filter(s=>/^stuns?:/i.test(s.urls)) : data.iceServers;
+            this.config = {...this.publicConfig,iceServers};
+            return true;
+        }
+
+        // pabu-file 只有一个媒体段。将 SDP 快照和增量统一到同一 mid 和用户名片段。
+        uniqueIce(state, message) {
+            if (message.type !== 'candidate') {
+                const sdp = message.sdp;
+                state.mid = /^a=mid:(\S+)/m.exec(sdp)?.[1] || '0';
+                state.ufrag = /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
+                state.seen = new Set([...sdp.matchAll(/^a=(candidate:[^\r\n]+)/gm)].map(m=>m[1].trim()));
+                if (/^a=end-of-candidates/m.test(sdp)) state.seen.add('');
+                return true;
+            }
+            const c = message.candidate;
+            if (!c || (c.sdpMid != null && c.sdpMid !== state.mid) ||
+                (c.sdpMLineIndex != null && c.sdpMLineIndex !== 0)) return false;
+            const ufrag = c.usernameFragment || /\bufrag\s+(\S+)/.exec(c.candidate)?.[1];
+            if (state.ufrag && ufrag && state.ufrag !== ufrag) return false;
+            const key = c.candidate.trim();
+            if (state.seen.has(key)) return false;
+            state.seen.add(key);
+            return true;
+        }
+
+        queueSignal(message) {
+            const link = this.link;
+            if (link.stopped) return;
+            if (link.strict && /\btyp\s+relay\b/i.test(message.sdp || message.candidate?.candidate)) {
+                return this.onConnectionFailed('仅直连禁止中继');
+            }
+            if (!link.tx && message.type === 'candidate') {
+                if (message.candidate && link.early.length < 400) link.early.push(message);
+                return;
+            }
+            if (!this.uniqueIce(link,message)) return;
+            const {code,token,pairSeq} = link.binding;
+            const tx = ++link.tx;
+            const body = {code,pairSeq,generation:0,tx,message};
+            const current = () => link === this.link && !link.stopped && !this.closed && link.binding.matches();
+            link.tail = link.tail.then(async () => {
+                for (let n=0; current() && n<3; n++) {
+                    const remaining = this.deadline-performance.now();
+                    if (remaining <= 0) break;
+                    const reply = await signalRequest('/api/rtc/send',{token,body},false,Math.min(5000,remaining));
+                    if (!current() || (reply.ok && reply.acceptedThrough === tx)) return;
+                    if (reply.ok || (reply.status && reply.status < 500 && reply.status !== 429)) break;
+                    const backoff = reply.retryAfter || (100+Math.random()*100)*(n+1);
+                    if (n === 2 || performance.now()+backoff >= this.deadline) break;
+                    await delay(backoff);
+                }
+                if (current()) this.onConnectionFailed('信令投递未确认');
+            });
+            for (const early of link.early.splice(0)) this.queueSignal(early);
+            return link.tail;
         }
 
         // ---------- 发送方 ----------
@@ -304,6 +405,7 @@
             let config;
             try {
                 config = await this.getConfig();
+                this.capabilities(config);
             } catch (error) {
                 return { ok: false, reason: 'config', error };
             }
@@ -320,7 +422,7 @@
             let room;
             try {
                 room = await request('/api/rtc/room', {
-                    body: { name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
+                    body: { ...this.capabilities(config), name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
                 });
             } catch (error) {
                 this.toast('创建取件码失败：' + error.message, 'error');
@@ -362,13 +464,14 @@
             });
         }
 
-        onPeerJoined(seq) {
+        onPeerJoined(seq, info = {}) {
             if (this.mode !== 'send' || this.peerJoined || this.closed) return;
             // 未配对时选择的中转属于独立分享，迟到的加入者不参与。
             if (this.fallbackActive) return;
             this.peerJoined = true;
             this.pairSeq = seq;
             this.beginTrace();
+            try { this.installPair(info); } catch (error) { return this.onConnectionFailed(error.message); }
             this.paint({
                 file: this.file,
                 code: this.code,
@@ -378,7 +481,7 @@
             });
             const round = this.round;
             this.startOffer().catch(error => {
-                if (this.round === round && !this.closed && this.pc) this.onConnectionFailed(error.message);
+                if (this.round === round && !this.closed && (this.link || this.pc)) this.onConnectionFailed(error.message);
             });
         }
 
@@ -389,6 +492,8 @@
             this.finished = false;
             this.sentBytes = 0;
             const binding = this.signalBinding();
+            if (this.link && (!await this.link.config || this.link?.stopped || this.fallbackActive)) return;
+            if (!binding.matches() || this.closed) return;
             this.createPeer(false);
             const dc = this.pc.createDataChannel('pabu-file', { ordered: true });
             this.bindChannel(dc);
@@ -431,7 +536,7 @@
 
             let joined;
             try {
-                joined = await request('/api/rtc/join', { body: { code } });
+                joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config) } });
             } catch (error) {
                 if (error.status === 404) this.toast('取件码不存在或已过期', 'error');
                 else if (error.status === 409) this.toast('这个取件码已被接收方使用', 'error');
@@ -449,6 +554,18 @@
             this.beginTrace();
             this.incoming = { name: joined.room.name, size: joined.room.size, type: joined.room.type };
             this.createOverlay('接收文件');
+            if (joined.caps?.includes('signal2')) {
+                this.pairSeq = joined.pairSeq;
+                if (!Number.isSafeInteger(joined.receiverBaseSeq) || joined.receiverBaseSeq < 0) {
+                    this.close();
+                    return false;
+                }
+                this.after = joined.receiverBaseSeq;
+            }
+            try { this.installPair(joined); } catch (error) {
+                this.onConnectionFailed(error.message);
+                return false;
+            }
             this.paint({
                 file: this.incoming,
                 status: '已找到文件，正在等待发送方建立直连…',
@@ -462,9 +579,24 @@
 
         // ---------- 信令 ----------
 
+        validSnapshot(data) {
+            const sender = this.mode === 'send';
+            const after = this.after || 0;
+            if (!Array.isArray(data.messages) || data.role !== (sender?'sender':'receiver')) return false;
+            const messages = data.messages.filter(m=>m.seq>after);
+            if (sender) return senderSnapshot({...data,messages},after,this.peerJoined);
+            if (!['closed','paired'].includes(data.state) || !data.peerPresent) return false;
+            let cursor=after;
+            for (const message of messages) {
+                if (message.seq !== ++cursor || !['offer','candidate','control'].includes(message.type)) return false;
+            }
+            return data.next === cursor;
+        }
+
         async pollLoop() {
             const token = this.token;
-            let warned = false;
+            let warned = false, gapUntil;
+            const reader = this.reader = {};
             while (!this.closed && !this.finished && token === this.token) {
                 let data;
                 try {
@@ -475,7 +607,7 @@
                         signal: this.pollController.signal
                     });
                 } catch (error) {
-                    if (token !== this.token) return;
+                    if (token !== this.token || reader !== this.reader) return;
                     this.pollController = null;
                     if (this.closed || error.name === 'AbortError') return;
                     if ([403, 404, 410].includes(error.status)) {
@@ -485,7 +617,7 @@
                     await delay(error.status === 429 ? 5000 : 1000);
                     continue;
                 }
-                if (token !== this.token) return;
+                if (token !== this.token || reader !== this.reader) return;
                 this.pollController = null;
                 if (this.closed || this.finished) return;
                 if (this.mode === 'send' && this.fallbackActive) {
@@ -504,11 +636,26 @@
                         return;
                     }
                 }
-                this.after = Number(data.next) || this.after || 0;
+                const reliable = !this.fallbackActive && (this.link?.enabled ||
+                    data.messages?.some(m=>m.event === 'peer-joined' && m.caps?.includes('signal2')));
+                if (reliable && !this.validSnapshot(data)) {
+                    gapUntil ??= performance.now()+ICE_TIMEOUT_MS;
+                    if (performance.now() >= gapUntil) return this.onConnectionFailed('信令不连续');
+                    await delay(200);
+                    continue;
+                }
+                gapUntil = null;
+                if (!reliable) this.after = Number(data.next) || this.after || 0;
                 for (const message of data.messages || []) {
                     if (this.closed || token !== this.token) return;
+                    if (reliable && message.seq <= this.after) continue;
                     try { await this.handleSignal(message); }
-                    catch (error) { console.error('[RTC] 处理信令失败', error); }
+                    catch {
+                        if (token === this.token && reader === this.reader) this.onConnectionFailed('连接描述处理失败');
+                        return;
+                    }
+                    if (reader !== this.reader || token !== this.token) return;
+                    if (reliable) this.after = message.seq;
                 }
                 if (!this.closed && token === this.token && data.state === 'closed' && !(data.messages || []).length) {
                     this.onRoomGone(Object.assign(new Error('会话已结束'), { status: 410 }));
@@ -519,6 +666,14 @@
 
         async handleSignal(message) {
             if (!message || typeof message !== 'object') return;
+            const link = this.link;
+            if (link?.enabled && message.type !== 'control') {
+                if (link.stopped || message.generation !== 0 || message.pairSeq !== this.pairSeq || message.tx <= link.rx) return;
+                if (message.tx !== link.rx+1 || (message.tx === 1) === (message.type === 'candidate')) throw Error('信令顺序无效');
+                if (link.strict && /\btyp\s+relay\b/i.test(message.sdp || message.candidate?.candidate)) throw Error('仅直连禁止中继');
+                link.rx++;
+                if (!this.uniqueIce(link.remote ??= {},message)) return;
+            }
             if (message.type === 'offer' && this.mode === 'receive') return this.handleOffer(message);
             if (message.type === 'answer' && this.mode === 'send') return this.handleAnswer(message);
             if (message.type === 'candidate') return this.handleCandidate(message);
@@ -535,11 +690,12 @@
 
         async sendSignal(message, binding = this.signalBinding()) {
             if (this.closed || !binding.matches()) return;
+            if (this.link?.enabled && message.type !== 'control') return this.queueSignal(message);
             const terminal = message.type === 'control' && (message.event === 'received' || message.event === 'cancel');
             const options = {
                 token: binding.token,
                 keepalive: terminal,
-                body: { code: binding.code, pairSeq: binding.pairSeq, message }
+                body: { code: binding.code, pairSeq: binding.pairSeq, generation:this.link?.enabled ? 0 : undefined, message }
             };
             const reply = await signalRequest('/api/rtc/send', options, terminal);
             if (!this.closed && binding.matches()) return reply;
@@ -550,7 +706,7 @@
             const current = () => this.round === round && this.token === token && this.code === code;
             const path = event ? '/api/rtc/send' : '/api/rtc/room/' + encodeURIComponent(code);
             const options = event
-                ? { token, keepalive: true, body: { code, pairSeq: cleanup?.pairSeq, message: { type: 'control', event } } }
+                ? { token, keepalive: true, body: { code, pairSeq: cleanup?.pairSeq ?? this.pairSeq, generation:this.link?.enabled ? 0 : undefined, message: { type: 'control', event } } }
                 : { token, keepalive: true, method: 'DELETE' };
             const report = (hint, failed = false) => {
                 if (!current()) return;
@@ -594,6 +750,8 @@
 
         async handleOffer(message) {
             if (this.pc || this.mode !== 'receive') return;
+            const link = this.link;
+            if (link && (!await link.config || link !== this.link || link.stopped || this.closed)) return;
             this.createPeer(true);
             const pc = this.pc;
             await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });
@@ -622,6 +780,7 @@
         async handleCandidate(message) {
             // 候选可能比 offer/answer 先到：先存着，等远端描述就绪再补。
             if (!this.pc || !this.remoteDescriptionSet) {
+                if (this.pendingCandidates.length >= 400) throw Error('候选过多');
                 this.pendingCandidates.push(message.candidate);
                 return;
             }
@@ -645,7 +804,7 @@
         handleControl(message) {
             if (this.closed) return;
             const event = message.event;
-            if (event === 'peer-joined') return this.onPeerJoined(message.seq);
+            if (event === 'peer-joined') return this.onPeerJoined(message.seq,message);
             if (event === 'peer-left') return this.onPeerLeft();
             if (event === 'cancelled') return this.onRoomGone(Object.assign(new Error('会话已取消'), { status: 410 }));
             if (event === 'expired') return this.onRoomGone(Object.assign(new Error('取件码已过期'), { status: 410 }));
@@ -724,6 +883,7 @@
             // 独立中转忽略迟到的加入和离开。服务端清队列后可能只剩离开标记。
             if (this.mode !== 'send' || this.independentRelay) return;
             this.markRelayDeparture?.();
+            this.link = null;
             this.round++;
             this.releaseWakeLock();
             if (this.fallbackActive && !this.overlay) this.createOverlay('实时传文件');
@@ -757,6 +917,8 @@
             const binding = this.signalBinding();
             pc.onicecandidate = event => {
                 if (pc !== this.pc || this.closed) return;
+                if (!event.candidate && this.link?.enabled) return;
+                if (this.link?.strict && event.candidate?.type === 'relay') return this.onConnectionFailed('仅直连禁止中继');
                 if (event.candidate) {
                     this.mark('candidate');
                     this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() }, binding);
@@ -768,12 +930,12 @@
                 if (pc !== this.pc || this.closed) return;
                 if (['connected','completed'].includes(pc.iceConnectionState)) this.mark('ice');
                 if (pc.iceConnectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
-                if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.clearIceTimer();
+                if (!this.link && ['connected','completed'].includes(pc.iceConnectionState)) this.clearIceTimer();
             };
             pc.onconnectionstatechange = () => {
                 if (pc !== this.pc || this.closed) return;
                 if (pc.connectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
-                if (pc.connectionState === 'connected') this.clearIceTimer();
+                if (!this.link && pc.connectionState === 'connected') this.clearIceTimer();
             };
             if (isReceiver) {
                 pc.ondatachannel = event => {
@@ -807,6 +969,7 @@
             if (this.closed || this.pc !== pc || this.dc !== dc) return;
             this.sas = sas;
             this.mark('verify');
+            if (this.link?.enabled && sas.length === SAS_LENGTH) this.startStats();
             if (sas.length !== SAS_LENGTH) return this.onConnectionFailed('无法生成确认码，请重新配对');
             if (this.mode === 'send') {
                 this.paint({
@@ -1208,6 +1371,10 @@
         }
 
         onConnectionFailed(reason) {
+            if (this.link) {
+                this.link.stopped = true;
+                if (this.trace) this.trace.failures++;
+            }
             if (this.closed || this.finished) return;
             this.savePickerPending = false;
             this.pendingDone = false;
@@ -1257,6 +1424,7 @@
             this.independentRoomEnded = false;
             const current = () => sameRound() && (!this.closed || this.independentRoomEnded);
             this.fallbackActive = true;
+            if (this.link) this.link.stopped = true;
             this.clearIceTimer();
             this.transferActive(false);
             this.releaseWakeLock();
@@ -1362,6 +1530,8 @@
         // ---------- 状态与清理 ----------
 
         resetSession() {
+            this.link = null;
+            this.trace = null;
             if (this.repair) this.transferActive(false);
             this.repair = null;
             this.retryBinding = null;
@@ -1429,6 +1599,7 @@
         }
 
         startIceTimer() {
+            if (this.link && (this.iceTimer || this.dc?.readyState === 'open')) return;
             this.clearIceTimer();
             this.iceTimer = setTimeout(() => {
                 this.iceTimer = null;
@@ -1689,6 +1860,7 @@
                     ? [pair.localCandidateId, pair.remoteCandidateId].map(id => report.get(id)?.candidateType) : [];
                 const path = types.includes('relay') ? 'relay'
                     : types.length && types.every(t => ['host','srflx','prflx'].includes(t)) ? 'direct' : 'unknown';
+                if (this.link?.strict && path === 'relay') return this.onConnectionFailed('仅直连禁止中继');
                 this.trace.first ??= path;
                 this.trace.last = path;
                 if (!this.trace.paths.includes(path)) this.trace.paths.push(path);
@@ -1715,9 +1887,9 @@
             const local = report.get(pair.localCandidateId);
             const remote = report.get(pair.remoteCandidateId);
             const types = [local && local.candidateType, remote && remote.candidateType];
-            const kind = types.includes('relay') ? 'TURN 中继'
+            const kind = this.link?.enabled && this.trace?.last === 'unknown' ? '路径确认中' : types.includes('relay') ? 'TURN 中继'
                 : types.includes('srflx') || types.includes('prflx') ? 'NAT 打洞'
-                    : types.every(type => type === 'host') ? '局域网直连' : '';
+                    : types.every(type => type === 'host') ? '设备直连' : '';
             const count = this.mode === 'send' ? pair.bytesSent : pair.bytesReceived;
             const bytes = Number.isFinite(count) && count >= 0 ? count : null;
             const parts = [];

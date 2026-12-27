@@ -209,6 +209,7 @@ tests/rtc-repair-inflight.cjs
 tests/rtc-review.test.js
 tests/rtc-session.test.js
 tests/rtc-ui.test.js
+tests/rtc-v2.test.js
 tests/session.test.js
 tests/share-code.test.js
 tests/share-guards.test.js

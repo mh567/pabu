@@ -329,6 +329,8 @@ const RTC_WAITING_TTL_MS = positiveIntEnv('PABU_RTC_WAITING_TTL', 10 * 60 * 1000
 const RTC_ACTIVE_TTL_MS = positiveIntEnv('PABU_RTC_ACTIVE_TTL', 60 * 60 * 1000);
 // TURN 不返回长期凭据：公开的 /api/rtc/config 会把它们交给任何访客。
 // 配置 PABU_RTC_TURN_SECRET 后，按 coturn 的 REST 认证格式生成短期凭据。
+const RTC_CAPS = process.env.PABU_RTC_V2 === 'fixed' ? ['signal2','credit1','receipt1']
+    : process.env.PABU_RTC_V2 === 'signal2' ? ['signal2'] : [];
 const RTC_TURN_SECRET = process.env.PABU_RTC_TURN_SECRET || '';
 const RTC_TURN_TTL_SECONDS = positiveIntEnv('PABU_RTC_TURN_TTL', 600);
 const RTC_DEFAULT_ICE_SERVERS = [
@@ -793,6 +795,7 @@ async function init() {
     });
     await transferStore.ready();
     rtcSessions = createRtcSessionStore({
+        caps: RTC_CAPS,
         limits: {
             maxFileBytes: RTC_MAX_FILE_BYTES,
             pollTimeoutMs: RTC_POLL_TIMEOUT_MS,
@@ -1718,11 +1721,37 @@ function rtcReady(res) {
 
 app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (req.query.v === '2' && RTC_CAPS.length) {
+        return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, caps:RTC_CAPS,
+            iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
+    }
     res.json({
         maxFileBytes: RTC_MAX_FILE_BYTES,
         iceServers: buildRtcIceServers()
     });
 });
+
+for (const op of ['ice','result']) {
+    app.post('/api/rtc/' + op, (req,res) => {
+        res.setHeader('Cache-Control','no-store');
+        if (!rtcReady(res)) return;
+        const body = req.body || {};
+        const token = rtcToken(req);
+        if (rtcLimited(req,res,resolveClientIp(req)+':rtc:'+op,60000,120)) return;
+        if (!token) return res.status(403).json({error:'缺少会话凭据'});
+        if (op === 'result') {
+            const result = rtcSessions.result(body,token);
+            if (result.state !== 'unknown' && rtcLimited(req,res,'result:'+body.code,60000,90)) return;
+            return res.json(result);
+        }
+        const policy = rtcSessions.ice(body,token);
+        if (rtcLimited(req,res,'ice:'+body.code,60000,30)) return;
+        const iceServers = policy === 'direct-only'
+            ? resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls)) : buildRtcIceServers();
+        res.json({policy,generation:0,iceServers,turnTtlMs:iceServers.some(s=>isTurnServer(s.urls))
+            ? RTC_TURN_TTL_SECONDS*1000 : null});
+    });
+}
 
 app.post('/api/rtc/room', (req, res) => {
     if (!rtcReady(res)) return;
@@ -1741,7 +1770,7 @@ app.post('/api/rtc/room', (req, res) => {
 app.post('/api/rtc/join', (req, res) => {
     if (!rtcReady(res)) return;
     if (rtcLimited(req, res, `${resolveClientIp(req)}:rtc:join`, RTC_JOIN_WINDOW, RTC_JOIN_LIMIT)) return;
-    const result = rtcSessions.join((req.body || {}).code);
+    const result = rtcSessions.join((req.body || {}).code, req.body || {});
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 });
@@ -1751,9 +1780,12 @@ app.post('/api/rtc/send', (req, res) => {
     const body = req.body || {};
     // 先验令牌再扣限流：否则匿名请求可以按请求体里的码
     // 把任意会话的发送预算打满，而且限流键会随攻击者输入无界增长。
-    rtcSessions.authenticate(body.code, rtcToken(req));
+    res.setHeader('Cache-Control','no-store');
+    if (body.message?.event === 'received' && body.message.transferId) {
+        if (rtcLimited(req,res,resolveClientIp(req)+':rtc:receipt',60000,120)) return;
+    } else rtcSessions.authenticate(body.code, rtcToken(req));
     if (rtcLimited(req, res, `${resolveClientIp(req)}:rtc:send`, RTC_SEND_WINDOW, RTC_SEND_LIMIT)) return;
-    const result = rtcSessions.send(body.code, rtcToken(req), body.message, body.pairSeq);
+    const result = rtcSessions.send(body.code, rtcToken(req), body.message, body.pairSeq, body);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result);
 });
@@ -2334,6 +2366,7 @@ app.use((err, req, res, next) => {
     }
     const payload = { error: status >= 500 ? '服务器内部错误' : (err.message || '请求无效') };
     if (err.code && typeof err.code === 'string') payload.code = err.code;
+    if (err.code === 'signal_gap') payload.expectedTx = err.expectedTx;
     res.status(status).json(payload);
 });
 

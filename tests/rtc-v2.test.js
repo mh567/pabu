@@ -1,0 +1,156 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {createRtcSessionStore}=require('../lib/rtc-session');
+const {installation}=require('./helpers/installation');
+const caps=['signal2','credit1','receipt1'];
+const transferId='0123456789abcdef0123456789abcdef';
+const offer={type:'offer',sdp:'v=0'};
+const candidate={type:'candidate',candidate:{candidate:'candidate:fixture'}};
+const start={type:'control',event:'start',transferId,mode:'disk'};
+const received={type:'control',event:'received',transferId,outcome:'disk_closed'};
+function pair(options={}){
+    const s=createRtcSessionStore({caps,...options});
+    const a=s.create({size:1,caps});
+    const b=s.join(a.code,{caps});
+    const ref={code:a.code,pairSeq:1,generation:0,transferId};
+    const send=(message,tx,who=a)=>s.send(a.code,who.token,message,1,{...ref,tx});
+    return {s,a,b,ref,send};
+}
+test('R01 R02 pair binding, order, replay, replacement',async()=>{
+    const {s,a,b,send}=pair();
+    assert.deepEqual(b.caps,caps);
+    assert.equal(b.receiverBaseSeq,0);
+    assert.throws(()=>send(candidate,2),{expectedTx:1});
+    assert.equal(send(offer,1).acceptedThrough,1);
+    for(let i=0;i<2;i++)assert.equal(send(candidate,2).acceptedThrough,2);
+    assert.throws(()=>send({...candidate,candidate:{candidate:''}},2),{status:409});
+    assert.equal((await s.poll(a.code,b.token,0).promise).messages.length,2);
+    s.leave(a.code,b.token);
+    const next=s.join(a.code,{caps});
+    assert.equal(next.receiverBaseSeq,2);
+    assert.throws(()=>send(candidate,3),{status:409});
+    assert.throws(()=>s.poll(a.code,b.token,0),{status:403});
+});
+test('R09 strict and mixed versions',()=>{
+    const s=createRtcSessionStore({caps});
+    const a=s.create({size:1,caps,policy:'direct-only'});
+    assert.throws(()=>s.join(a.code),{status:409});
+    const b=s.join(a.code,{caps:['signal2','receipt1']});
+    assert.deepEqual(b.caps,['signal2']);
+    assert.equal(b.policy,'direct-only');
+    const relay='candidate:1 1 udp 1 127.0.0.1 9 typ relay';
+    const post=(m,tx)=>s.send(a.code,a.token,m,1,{generation:0,tx});
+    assert.throws(()=>post({type:'offer',sdp:'a='+relay},1),{status:409});
+    post(offer,1);
+    assert.throws(()=>post({type:'candidate',candidate:{candidate:relay}},2),{status:409});
+    assert.throws(()=>s.create({size:1,policy:'direct-only'}),{status:409});
+    assert.equal(s.join(s.create({size:1,caps}).code).caps,undefined);
+});
+test('R03 R07 R08 result retained across sweep, reuse and conflict',()=>{
+    let now=0;
+    const {s,a,b,ref,send}=pair({now:()=>now,newCode:()=>'12345'});
+    assert.throws(()=>send(received,undefined,b),{status:409});
+    send(start);send(start);
+    assert.equal(s.result(ref,a.token).state,'pending');
+    assert.throws(()=>send(received),{status:400});
+    send(received,undefined,b);
+    for(const seconds of [61,119,121,179]){
+        now=seconds*1000;s.sweep();
+        if(seconds===61)s.create({size:1});
+        assert.equal(s.result(ref,a.token).outcome,'disk_closed');
+        assert.equal(send(received,undefined,b).closed,true);
+        assert.throws(()=>send({...received,outcome:'download_requested'},undefined,b),{status:409});
+    }
+    now=181000;
+    assert.equal(s.result(ref,b.token).state,'unknown');
+    assert.equal(createRtcSessionStore({caps}).result(ref,a.token).state,'unknown');
+});
+test('R02 limits, cancellation wins',()=>{
+    const {s,a,b,send,ref}=pair();
+    assert.throws(()=>send({...offer,sdp:'x'.repeat(65537)},1),{status:413});
+    send({...offer,sdp:'x'.repeat(65536)},1);
+    assert.throws(()=>send({type:'candidate',candidate:{candidate:'x'.repeat(4096)}},2),{status:413});
+    send(start);
+    send({type:'control',event:'cancel'});
+    assert.throws(()=>send(received,undefined,b));
+    assert.equal(s.result(ref,a.token).reason,'cancelled');
+    assert.equal(s.result(ref,a.token).outcome,undefined);
+});
+test('B07 isolated HTTP v2 config, gap, start, terminal, cleanup', async t=>{
+    const app=await installation(t,{env:{PABU_RTC_V2:'fixed',NODE_OPTIONS:'--require="'+require.resolve('./helpers/rtc-clock.cjs')+'"',
+        PABU_RTC_ICE_SERVERS:'["stun:127.0.0.1:9","turn:127.0.0.1:9"]',PABU_RTC_TURN_SECRET:'fixture'}});
+    const clock=ms=>fs.writeFileSync(app.dir+'/test-clock',String(ms));
+    clock(0);await app.start();
+    const call=async(route,body,token,status=200)=>{
+        const r=await app.request('/api/rtc/'+route,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+        assert.equal(r.status,status,route);
+        if(status===200)assert.equal(r.headers.get('cache-control'),'no-store');
+        return r.json();
+    };
+    const config=await call('config?v=2');
+    assert.deepEqual(config.caps,caps);
+    assert.equal(config.iceServers.length,1);
+    const a=await call('room',{size:1,caps});
+    const {code}=a;
+    clock(570000);
+    const b=await call('join',{code,caps});
+    const ref={code,pairSeq:b.pairSeq,generation:0,transferId};
+    assert.equal((await call('ice',ref,a.token)).turnTtlMs,600000);
+    await call('ice',{...ref,generation:1},b.token,409);
+    const post=(message,tx,token=a.token,status)=>call('send',{...ref,message,tx},token,status);
+    assert.equal((await post(candidate,2,a.token,409)).expectedTx,1);
+    await post(offer,1);await post(offer,1);
+    await post(start);await post(start);
+    assert.equal((await call('poll',{code,after:0},b.token)).messages.length,2);
+    await post(received,undefined,b.token);
+    for(const seconds of [61,119,121,179,181]){
+        clock(570000+seconds*1000);
+        const result=await call('result',ref,a.token);
+        assert.equal(result.state,seconds<180?'finished':'unknown');
+        if(seconds<180) await post(received,undefined,b.token);
+    }
+});
+
+test('R02 queue count and byte ceilings reject overflowing tx before acknowledgement',async()=>{
+    for(const bytes of [false,true]){
+        const {s,a,b,send}=pair();
+        send(offer,1);
+        let count=1;
+        const ice=bytes?{type:'candidate',candidate:{candidate:'x'.repeat(3900)}}:candidate;
+        while(count<=400){
+            try{ send(ice,count+1);count++; }
+            catch(e){assert.equal(e.code,'overflow');break;}
+        }
+        assert.ok(bytes?count<70:count===400);
+        const data=await s.poll(a.code,b.token,0).promise;
+        assert.equal(data.state,'closed');
+        assert.equal(data.messages.at(-1).event,'overflow');
+        assert.equal(data.messages.length,count+1);
+        assert.ok(data.messages.slice(0,-1).reduce((n,m)=>n+m.size,0)<=262144);
+    }
+});
+
+test('B07 both mixed directions use legacy, signal2 alone accepts legacy receipt',async t=>{
+    const app=await installation(t,{env:{PABU_RTC_V2:'fixed'}});
+    await app.start();
+    const post=async(path,body,token)=>{
+        const r=await app.request('/api/rtc/'+path,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+        assert.equal(r.status,200);
+        return r.json();
+    };
+    for(const [left,right] of [[caps,[]],[[],caps],[caps,['signal2']]]){
+        const a=await post('room',{size:1,caps:left});
+        const {code}=a;
+        const b=await post('join',{code,caps:right});
+        const {messages:[event]}=await post('poll',{code},a.token);
+        assert.deepEqual(event.caps,b.caps);
+        const v2=left.length && right.length;
+        assert.deepEqual(event.caps,v2?['signal2']:undefined);
+        const ref=v2?{code,pairSeq:b.pairSeq,generation:0}:{code};
+        await post('send',{...ref,tx:1,message:offer},a.token);
+        assert.equal((await post('poll',{code},b.token)).messages[0].sdp,offer.sdp);
+        assert.equal((await post('send',{...ref,message:{type:'control',event:'received'}},b.token)).closed,true);
+    }
+});
