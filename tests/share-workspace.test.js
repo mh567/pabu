@@ -540,6 +540,7 @@ for(const mode of ['草稿','发送结果','空白','已有领取','解析中'])
             createElement:()=>({content:{firstChild:{}}})};
         const ctx={window,document,ShareCode,URL,location:{origin},crypto,TextEncoder,clearTimeout,clearInterval};
         vm.runInNewContext(read('app.js').replace('    let app;', '    window.App=App; let app;'),ctx);
+        ctx.performance=performance;
         vm.runInNewContext(read('rtc-transfer.js'),ctx);
         const app=window.app=Object.create(window.App.prototype);
         app.shareOnly=mode!=='发送结果';

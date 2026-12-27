@@ -2941,3 +2941,52 @@ test('080 未确认关闭、取消和迟到建房回执不能引发发送',async
     assert.equal(calls.at(-1).method,'DELETE');
     assert.equal(calls.at(-1).token,'second');
 });
+
+test('A04 reported time is monotone, exclusive and contains no private fields',()=>{
+    let now=0;
+    const {c}=client('send',undefined,{now:()=>now});
+    c.beginTrace();
+    c.waitReason({credit:true,buffer:true});
+    now=20;
+    c.waitReason({read:true});
+    now=10;
+    c.waitReason({read:true});
+    now=30;
+    c.waitReason({});
+    const d=c.diagnostics();
+    assert.equal(d.wait.credit,20);
+    assert.equal(d.wait.read,10);
+    assert.equal(d.overlap,20);
+    assert.ok(!JSON.stringify(d).includes(c.token));
+});
+
+test('A03 legacy suspended write does not throttle incoming bytes',async()=>{
+    const {c}=client('receive');
+    const pending=gate();
+    Object.assign(c,{streaming:true,writable:{write:()=>pending.promise},receivedBytes:0,expected:5*1024*1024});
+    for(let i=0;i<320;i++) c.onChannelMessage(new Uint8Array(16384));
+    assert.equal(c.receivedBytes,5242880);
+    pending.resolve();
+    await c.writeChain;
+});
+
+test('A02 R15 only selected pair establishes a path and missing samples stay unknown',async()=>{
+    const {c}=client();
+    const report=new Map();
+    c.pc={getStats:async()=>report};
+    c.beginTrace();
+    report.set('pair',{id:'pair',type:'candidate-pair',state:'succeeded',localCandidateId:'a',remoteCandidateId:'b'});
+    report.set('a',{candidateType:'host'});
+    report.set('b',{candidateType:'host'});
+    await c.sampleStats();
+    assert.equal(c.diagnostics().first,'unknown');
+    report.set('transport',{type:'transport',selectedCandidatePairId:'pair'});
+    await c.sampleStats();
+    assert.equal(c.diagnostics().last,'direct');
+    report.set('b',{candidateType:'relay'});
+    await c.sampleStats();
+    report.clear();
+    await c.sampleStats();
+    assert.deepEqual([...c.diagnostics().paths],['unknown','direct','relay']);
+    assert.equal(c.diagnostics().last,'unknown');
+});

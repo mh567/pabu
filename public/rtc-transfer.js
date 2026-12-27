@@ -241,6 +241,43 @@
             });
         }
 
+        beginTrace() {
+            this.trace = { origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
+                peak: 0, overlap: 0, written: 0, failures: 0 };
+            this.mark('paired');
+        }
+
+        traceTime() {
+            const t = this.trace;
+            return t.at = Math.max(t.at, performance.now() - t.origin);
+        }
+
+        mark(stage) {
+            if (this.trace) this.trace.stages[stage] ??= this.traceTime();
+        }
+
+        waitReason(flags) {
+            const t = this.trace;
+            if (!t) return;
+            const now = this.traceTime();
+            if (t.reason) {
+                const ms = now - t.since;
+                t.wait[t.reason] = (t.wait[t.reason] || 0) + ms;
+                if (t.multiple) t.overlap += ms;
+            }
+            const active = ['paused', 'connection', 'credit', 'buffer', 'read'].filter(k => flags?.[k]);
+            t.reason = flags && (active[0] || 'sending');
+            t.multiple = active.length > 1;
+            t.since = now;
+        }
+
+        diagnostics() {
+            if (!this.trace) return null;
+            const {stages, paths, wait, peak, overlap, written, failures, first, last} = this.trace;
+            return JSON.parse(JSON.stringify({stages, paths, wait, peak, overlap, written, failures,
+                first, last, bytes: this.mode === 'send' ? this.sentBytes : this.receivedBytes}));
+        }
+
         isSupported() {
             return supportsRtc();
         }
@@ -331,6 +368,7 @@
             if (this.fallbackActive) return;
             this.peerJoined = true;
             this.pairSeq = seq;
+            this.beginTrace();
             this.paint({
                 file: this.file,
                 code: this.code,
@@ -357,6 +395,7 @@
             const pc = this.pc;
             const offer = await pc.createOffer();
             if (pc !== this.pc || this.closed) return;
+            this.mark('sdp');
             await pc.setLocalDescription(offer);
             if (pc !== this.pc || this.closed) return;
             this.sendSignal({ type: 'offer', sdp: this.pc.localDescription.sdp }, binding);
@@ -407,6 +446,7 @@
             this.code = code;
             this.token = joined.token;
             this.room = joined.room;
+            this.beginTrace();
             this.incoming = { name: joined.room.name, size: joined.room.size, type: joined.room.type };
             this.createOverlay('接收文件');
             this.paint({
@@ -563,6 +603,7 @@
             if (pc !== this.pc || this.closed) return;
             const answer = await pc.createAnswer();
             if (pc !== this.pc || this.closed) return;
+            this.mark('sdp');
             await pc.setLocalDescription(answer);
             if (pc !== this.pc || this.closed) return;
             this.sendSignal({ type: 'answer', sdp: this.pc.localDescription.sdp });
@@ -652,6 +693,7 @@
             }
             if (event === 'received' && this.mode === 'send' && !this.finished) {
                 if (this.independentRelay) return this.onRoomGone();
+                this.mark('receipt');
                 this.confirmRelayReceipt?.();
                 this.finished = true;
                 this.transferring = false;
@@ -711,10 +753,12 @@
                 iceCandidatePoolSize: 2
             });
             this.pc = pc;
+            this.mark('config');
             const binding = this.signalBinding();
             pc.onicecandidate = event => {
                 if (pc !== this.pc || this.closed) return;
                 if (event.candidate) {
+                    this.mark('candidate');
                     this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() }, binding);
                 } else {
                     this.sendSignal({ type: 'candidate', candidate: null }, binding);
@@ -722,6 +766,7 @@
             };
             pc.oniceconnectionstatechange = () => {
                 if (pc !== this.pc || this.closed) return;
+                if (['connected','completed'].includes(pc.iceConnectionState)) this.mark('ice');
                 if (pc.iceConnectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
                 if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.clearIceTimer();
             };
@@ -755,11 +800,13 @@
         }
 
         async onChannelOpen() {
+            this.mark('open');
             this.clearIceTimer();
             const { pc, dc } = this;
             const sas = await deriveSas(pc).catch(() => '');
             if (this.closed || this.pc !== pc || this.dc !== dc) return;
             this.sas = sas;
+            this.mark('verify');
             if (sas.length !== SAS_LENGTH) return this.onConnectionFailed('无法生成确认码，请重新配对');
             if (this.mode === 'send') {
                 this.paint({
@@ -841,11 +888,14 @@
 
             const chunk = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer || data);
             if (!this.expected) return;
+            this.mark('first');
             this.receivedBytes += chunk.byteLength;
+            if (this.receivedBytes === this.expected) this.mark('full');
             if (this.receivedBytes > this.expected) {
                 this.onConnectionFailed('接收到的数据超过文件大小');
                 return;
             }
+            if (this.streaming && this.trace) this.trace.peak = Math.max(this.trace.peak, this.receivedBytes - this.trace.written);
             if (this.streaming) this.writeChunk(chunk);
             else this.receivedChunks.push(chunk);
             this.updateProgress(this.receivedBytes, this.expected);
@@ -868,6 +918,7 @@
             this.progressBar = null;
             this.transferActive(true);
             this.requestWakeLock();
+            this.mark('start');
             this.sendControl('start');
             this.paint({
                 file: this.file,
@@ -906,10 +957,13 @@
 
                 while (queue.length) {
                     if (this.closed) throw new DOMException('已取消', 'AbortError');
+                    this.waitReason({buffer: dc.bufferedAmount >= BUFFER_HIGH});
                     await this.waitForBuffer();
                     if (!current()) return;
                     if (!this.dc || this.dc.readyState !== 'open') throw new Error('连接已断开');
+                    this.waitReason({read:true});
                     const buffer = await queue.shift();
+                    this.waitReason({});
                     if (!current()) return;
                     enqueue();
                     this.dc.send(buffer);
@@ -918,6 +972,8 @@
                 }
 
                 this.dc.send(JSON.stringify({ type: 'done' }));
+                this.waitReason();
+                this.mark('done');
                 this.saveTimer = setTimeout(() => {
                     if (current() && !this.finished) this.onConnectionFailed('接收确认超时，请与对方核实');
                 }, RECEIPT_TIMEOUT_MS);
@@ -976,7 +1032,10 @@
             // 写入串行排队，保证分片顺序与 DataChannel 一致。
             this.writeChain = this.writeChain
                 .then(() => {
-                    if (writable === this.writable && !this.streamWriteError) return writable.write(chunk);
+                    if (writable !== this.writable || this.streamWriteError) return;
+                    return Promise.resolve(writable.write(chunk)).then(() => {
+                        if (writable === this.writable && this.trace) this.trace.written += chunk.byteLength;
+                    });
                 })
                 .catch(error => this.onStreamWriteFailed(writable, error));
         }
@@ -1100,6 +1159,7 @@
                 if (this.closed || writable !== this.writable) return;
                 this.writable = null;
                 this.streaming = false;
+                this.mark('close');
                 this.completeReceive('文件已保存到所选位置');
             } catch (error) {
                 if (this.closed || writable !== this.writable) return;
@@ -1624,6 +1684,15 @@
             });
             // 明确选中的记录可能暂缺。仅在报告未指定链路时采用兼容候选。
             const pair = selectedId ? report.get(selectedId) : fallback;
+            if (this.trace) {
+                const types = selectedId && pair && pair.state !== 'failed'
+                    ? [pair.localCandidateId, pair.remoteCandidateId].map(id => report.get(id)?.candidateType) : [];
+                const path = types.includes('relay') ? 'relay'
+                    : types.length && types.every(t => ['host','srflx','prflx'].includes(t)) ? 'direct' : 'unknown';
+                this.trace.first ??= path;
+                this.trace.last = path;
+                if (!this.trace.paths.includes(path)) this.trace.paths.push(path);
+            }
             if (!pair || pair.state === 'failed') {
                 this.statsSample = null;
                 this.statsText = '';

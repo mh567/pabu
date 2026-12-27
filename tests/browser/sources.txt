@@ -9,6 +9,7 @@ TESTING.md
 docs/architecture.md
 docs/current-work.md
 docs/development-workflow.md
+docs/rtc-candidate.md
 docs/test-matrix.md
 docs/favicon-client-mechanisms-research.md
 docs/favicon-implementation-plan.md
@@ -181,6 +182,8 @@ tests/helpers/installation.js
 tests/helpers/local-select.cjs
 tests/helpers/relay-download.cjs
 tests/helpers/rtc-capacity.cjs
+tests/helpers/rtc-clock.cjs
+tests/helpers/rtc-pairs.cjs
 tests/helpers/transfer-audit.cjs
 tests/helpers/transfer-checks.cjs
 tests/helpers/transfer-host.cjs
@@ -199,6 +202,7 @@ tests/paste-composer.test.js
 tests/paste-ttl.test.js
 tests/precompressed.test.js
 tests/release-version.test.js
+tests/rtc-baseline.test.js
 tests/rtc-c02-reuse.cjs
 tests/rtc-http.test.js
 tests/rtc-repair-inflight.cjs

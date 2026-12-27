@@ -19,7 +19,7 @@ function endpoint(mode, peer, code, base) {
         close() {}
     }
     vm.runInNewContext(source, {
-        window, document:{addEventListener(){}}, RTCPeerConnection:Peer, AbortController,
+        window, document:{addEventListener(){}}, RTCPeerConnection:Peer, AbortController, performance,
         clearTimeout,setTimeout,console,fetch:(path,opts)=>fetch(base+path,{...opts,headers:{...opts.headers,Origin:base}})
     });
     const c = Object.assign(window.RtcTransfer,{
