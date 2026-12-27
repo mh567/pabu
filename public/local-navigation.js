@@ -129,9 +129,11 @@
             this.worker = window.navigator?.serviceWorker;
             this.modeEpoch = 0;
             this.writeBlocked = false;
+            this.controllerSeen = !!this.worker?.controller;
             this.worker?.addEventListener('controllerchange', () => {
                 this.modeEpoch++;
-                this.writeBlocked = this.writeBlocked || !!this.worker.controller;
+                this.controllerSeen ||= !!this.worker.controller;
+                this.writeBlocked = this.controllerSeen;
                 this.modeRequest = null;
                 this.confirmedController = null;
                 if (this.writeBlocked) this.options.onModeChange?.(false);
@@ -148,10 +150,12 @@
             if (controller) this.checkMode(controller).catch(() => {});
         }
         assertMode(epoch) {
-            if (epoch !== this.modeEpoch || this.writeBlocked) throw this.readOnlyError();
+            if (epoch !== this.modeEpoch || this.writeBlocked ||
+                (this.controllerSeen && !this.worker?.controller)) throw this.readOnlyError();
         }
         // 只向本页的控制器询问，不依赖网络或缓存列表（旧只读包可能仍被保留）。
         checkMode(controller) {
+            this.controllerSeen = true;
             if (this.modeRequest?.controller === controller) return this.modeRequest.promise;
             const epoch = this.modeEpoch;
             const request = { controller };
