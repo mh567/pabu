@@ -2677,6 +2677,13 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
 :root[data-tinted] .help-content .help-close { color:var(--text); background:var(--wall-field); }
 
 /* home touch */
+/* 减少动态效果的全局短过渡会让背板内边距和工具栏下边距延迟一帧。 */
+@media (prefers-reduced-motion: reduce) and (pointer: coarse) {
+    :root[data-theme-style="classic"] .app > .backboard,
+    :root[data-theme-style="classic"] .app > .backboard .home-theme-toolbar {
+        transition-property: none;
+    }
+}
 /* 经典背板的触控入口高 44px，上下各留 8px，避免压住搜索框。 */
 @media (min-width: 1024px) and (pointer: coarse) {
     :root[data-theme-style="classic"] .app > .backboard {

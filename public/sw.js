@@ -1,17 +1,17 @@
-const CACHE = 'pabu-v328';
+const CACHE = 'pabu-v334';
 const ADMIN_STYLE = 'sha384-bUjDUEq+R73xwBwkFbmqczB3ldBkzk8lR0AVrbQWOLHG/E3kYcLrX9BDs6RN6lg9';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=328": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
-    "/core/share-code.js?v=328": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=328": "sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM",
-    "/core/app.js?v=328": "sha384-xO2n22oXfL8V04ngyPkY3CaEcnbfgB4a3VTdYJjaZy/GAkBmt+hLYOBIDZdjGImh",
-    "/styles.css": "sha384-7ORjQpzIrWdM7LDb9SKcL3dvGd0LmDAiaeU6OdjKHBDqo8eO+8PDSVn1kjgwYEcq",
+    "/core/navigation-schema.js?v=334": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
+    "/core/share-code.js?v=334": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=334": "sha384-T1OxaByy9rwDNclBGo3FQm/RiHvfpcUUPgE4IB2dJyJ2sjr97E5lbY+yugdn92YM",
+    "/core/app.js?v=334": "sha384-xO2n22oXfL8V04ngyPkY3CaEcnbfgB4a3VTdYJjaZy/GAkBmt+hLYOBIDZdjGImh",
+    "/styles.css": "sha384-VvyGzmthql0sxzI5oAqrygnqDAXhD8HjTmTW+sADYO5tiijAh9ptn/Mu07pexghA",
     "/themes.css": "sha384-BCoIai45THOMJKOVEW129QDV4URFqyqqfxyGxRYOpzRz0eAsQpKD4aU2dqDmJrTJ",
-    "/home-controls.css": "sha384-RXiUigyzz0NJ6/2sAkWZIQkvCfa/4vre8COWu2kfeJ4zRN6Se1aLbmb4E3ehrjVx",
+    "/home-controls.css": "sha384-OhTHAdUthpJyHJdyS2/B4o/VvW/FSXv68528pFDD9wou+xtjBMs7Kr0oFEBAD4Cb",
     "/wallpaper.js": "sha384-r4u3vH65sYup2i9TbVlBc60rOFsNIJrr63/fquOFMnY+IizC+GrqOVW78+i6Tevd",
-    "/index.html": "sha384-gYvIQ5KSZY9uDqb8iyrmNuW84c2dje2LDGiF2OxUQcc33bJYfY5j0mElCQgw8SuD",
-    "/": "sha384-gYvIQ5KSZY9uDqb8iyrmNuW84c2dje2LDGiF2OxUQcc33bJYfY5j0mElCQgw8SuD"
+    "/index.html": "sha384-OM4o8ZGGk+Ip2+n5eli0wELPb2lh6J1pvoBbW6TTUx5MAv6OVPfVTi1LNWdkQhcV",
+    "/": "sha384-OM4o8ZGGk+Ip2+n5eli0wELPb2lh6J1pvoBbW6TTUx5MAv6OVPfVTi1LNWdkQhcV"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-CUOll/jV4wa97ZqF06Sl3zi1ZaKDHmrPWGL+Zpl+h0mBOKu6o0zDKtTxO9gCT/DT",
