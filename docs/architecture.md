@@ -222,6 +222,8 @@ V3 的个人壁纸使用独立 IndexedDB `pabu-wallpaper`，对象仓库 `wall` 
 
 join 和 peer-joined 共享 pairSeq（发送队列加入事件号）、generation 0、policy 和交集。新接收者从 receiverBaseSeq 轮询，双方用 after 确认已消费的服务端 seq。换人清队列保留 seq，发送端仅允许队首 peer-left 跨缺口。代次内各方向 tx 从描述 1 开始，候选从 2 连续递增。例见 tests/rtc-v2.test.js。控制事件不占 tx。换人作废原配对和接收令牌。
 
+主轮询是唯一确认队列的消费者。旧版主轮询曾在分发前采用整批 next，新客户端对兼容与 signal2 都在处理单条消息后推进 after，下一次主轮询才据此裁剪。sendRelayCode 送码后以当时已处理的 after 查看状态，finishRelaySession 清房前及每次重试都沿用这份游标。两处发送 observe=true，服务端只返回游标之后的快照，不裁剪、不替换主轮询。仅发送方可观察，同一时刻第二个挂起观察返回 409，不能将被挤出的空响应当作稳定配对。旧服务忽略扩展字段，客户端仍只提交已处理游标。离开、换人、终态、异常或清房复核非空时禁止按稳定配对自动清房。最终取消还要由服务端原子核对 pairSeq。
+
 固定版发送页每轮生成随机 transferId。接收端 ready 后，发送者手动确认并登记 start（transferId、mode）。只有配对接收者能确认相同传输，disk 对应 disk_closed，download 对应 download_requested。result 使用角色头、code、pairSeq、generation、transferId，关闭后按实例独立保留 180 秒，查无结果一律未知。
 
 固定模式由接收方选择，download 仅接受整份内存下载，disk 在创建可写流后才允许准备。prepare、ready、meta、credit 和 done 使用有序通道。发送页须先确认 start，接收页只以 meta 推进。磁盘使用不大于 4 MiB 的环形缓冲和单写入泵，收到写入成功才公告新额度。每次累计 256 KiB 或有进展达到 40 ms 时反馈，窗口耗尽和尾部尽快反馈。写入中数据仍计入预算。预算不包括浏览器和系统缓存。停滞 30 秒提示、90 秒停止，done 后回执单独等待 120 秒。中断后不自动重发或上传。

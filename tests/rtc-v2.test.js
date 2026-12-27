@@ -185,3 +185,70 @@ test('R07 R08 concurrent HTTP cancellation, completion and replay bind one termi
         assert.equal(poll.messages[0].event,result.reason);
     }
 });
+
+test('B01 R11 observer neither acknowledges departure nor replaces the main consumer',async()=>{
+    const {s,a,b}=pair({limits:{pollTimeoutMs:500}});
+    const main=s.poll(a.code,a.token,1);
+    const watch=s.poll(a.code,a.token,1,true);
+    assert.throws(()=>s.poll(a.code,a.token,1,true),{status:409});
+    s.leave(a.code,b.token);
+    const replacement=s.join(a.code,{caps});
+    for(const read of [main,watch]) assert.equal((await read.promise).messages[0]?.event,'peer-left');
+    const peek=await s.poll(a.code,a.token,2,true).promise;
+    assert.deepEqual(peek.messages.map(m=>m.event),['peer-joined']);
+    const replay=await s.poll(a.code,a.token,1).promise;
+    assert.deepEqual(replay.messages.map(m=>m.event),['peer-left','peer-joined']);
+    assert.equal(replay.next,replacement.pairSeq);
+});
+
+test('R11 observer HTTP preserves peer-left for the next consuming poll',async t=>{
+    const app=await installation(t,{env:{PABU_RTC_V2:'fixed'}});
+    await app.start();
+    const post=async(path,body,token)=>{
+        const r=await app.request('/api/rtc/'+path,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+        assert.equal(r.status,200);
+        return r.json();
+    };
+    for(const enabled of [[],caps]){
+        const a=await post('room',{size:1,caps:enabled});
+        const {code}=a;
+        const b=await post('join',{code,caps:enabled});
+        const left=await app.request('/api/rtc/room/'+code,{method:'DELETE',
+            headers:{'X-Pabu-Rtc-Token':b.token,Origin:app.base,'X-Pabu-Request':'1'}});
+        assert.equal(left.status,200);
+        await post('join',{code,caps:enabled});
+        const peek=await post('poll',{code,after:2,observe:true},a.token);
+        assert.deepEqual(peek.messages.map(m=>m.event),['peer-joined']);
+        const main=await post('poll',{code,after:1},a.token);
+        assert.deepEqual(main.messages.map(m=>m.event),['peer-left','peer-joined']);
+    }
+});
+
+test('C07 capability changes require restart and do not preserve live rooms or results',async t=>{
+    const env={PABU_RTC_V2:'fixed'};
+    const app=await installation(t,{env});
+    await app.start();
+    const call=async(route,body,token,status=200)=>{
+        const reply=await app.request('/api/rtc/'+route,{body,headers:token?{'X-Pabu-Rtc-Token':token}:{}});
+        assert.equal(reply.status,status,route);
+        return reply.json();
+    };
+    const live=await call('room',{size:1,caps});
+    const a=await call('room',{size:1,caps});
+    const b=await call('join',{code:a.code,caps});
+    const ref={code:a.code,pairSeq:b.pairSeq,generation:0,transferId};
+    await call('send',{...ref,message:start},a.token);
+    await call('send',{...ref,message:received},b.token);
+    env.PABU_RTC_V2='signal2';
+    assert.deepEqual((await call('config?v=2')).caps,caps);
+    assert.equal((await call('result',ref,a.token)).outcome,'disk_closed');
+    await app.stop();
+    await app.start();
+    assert.deepEqual((await call('config?v=2')).caps,['signal2']);
+    await call('poll',{code:live.code,after:0},live.token,404);
+    assert.equal((await call('result',ref,a.token)).state,'unknown');
+    await app.stop();
+    env.PABU_RTC_V2='';
+    await app.start();
+    assert.equal((await call('config?v=2')).caps,undefined);
+});

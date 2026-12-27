@@ -199,3 +199,59 @@ for (const width of [1440,390]) test('CACHE-001 双标签草稿与兼容恢复�
     assert.ok(own(await modern.evaluate(()=>app.config),1));
     await ctx.checkIdle();
 });
+
+for(const upgrade of [true,false]) test('C07 已开标签首次加载 RTC '+(upgrade?'628 到候选':'候选到 628'),async t=>{
+    const {execFileSync}=require('node:child_process');
+    const root=process.env.PABU_GIT_ROOT || process.cwd();
+    const base='e1b48411bf457b1c67b6235b98793f4d255e9eb8';
+    const site=await installation(t);
+    const previous=site.dir+'/previous';
+    fs.mkdirSync(previous);
+    const archive=execFileSync('git',['archive',base,'public','lib/precompressed'],{cwd:root,maxBuffer:64*1024*1024});
+    execFileSync('tar',['-xf','-','-C',previous],{input:archive});
+    const files=['public','lib/precompressed'];
+    function swap(){
+        for(const name of files){
+            fs.renameSync(site.dir+'/'+name,site.dir+'/swap');
+            fs.renameSync(previous+'/'+name,site.dir+'/'+name);
+            fs.renameSync(site.dir+'/swap',previous+'/'+name);
+        }
+    }
+    assert.match(fs.readFileSync(previous+'/public/sw.js','utf8'),/const CACHE = 'pabu-v628'/);
+    if(upgrade)swap();
+    await site.start();
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const ctx=await browser.newContext();
+    const page=await ctx.newPage();
+    await page.goto(site.base+'/classic/');
+    await page.waitForFunction(()=>!!window.app?.ensureRtcTransfer && app.localSaved && !app.localPending && !!navigator.serviceWorker.controller);
+    const shell=()=>page.evaluate(()=>[...document.scripts]
+        .map(s=>s.textContent.match(/const coreVersion = '([0-9]+)'/)?.[1]).find(Boolean));
+    const version=await shell();
+    assert.equal(version,upgrade?'628':'652');
+    assert.equal(await page.evaluate(()=>!!window.RtcTransfer),false);
+    await ctx.checkIdle();
+    swap();
+    await page.evaluate(async()=>{
+        const reg=await navigator.serviceWorker.ready;
+        const changed=new Promise(resolve=>navigator.serviceWorker.addEventListener('controllerchange',()=>resolve(),{once:true}));
+        await reg.update();
+        await changed;
+    });
+    await page.waitForFunction(()=>navigator.serviceWorker.controller.state==='activated');
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/rtc-transfer.js');
+    const loaded=await page.evaluate(async()=>{
+        const rtc=await app.ensureRtcTransfer();
+        return [typeof rtc.installPair==='function',typeof rtc.receive,typeof rtc.share];
+    });
+    assert.equal(await shell(),version);
+    assert.deepEqual(loaded,[upgrade,'function','function']);
+    assert.deepEqual(await (await response).body(),fs.readFileSync(site.dir+'/public/rtc-transfer.js'));
+    for(const encoding of ['gzip','br']){
+        const r=await site.request('/classic/',{headers:{'Accept-Encoding':encoding}});
+        assert.equal(r.headers.get('content-encoding'),encoding);
+        assert.deepEqual(Buffer.from(await r.arrayBuffer()),fs.readFileSync(site.dir+'/public/index.html'));
+    }
+    await ctx.checkIdle();
+});

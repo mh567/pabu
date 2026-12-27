@@ -3327,3 +3327,32 @@ test('C03 channel loss with pending save keeps independent receipt protection',a
     assert.equal(c.finished,false);
     c.close({keepRoom:true});
 });
+
+test('B01 R11 legacy fallback commits only dispatched messages and both relay checks observe',async()=>{
+    const left=gate();
+    const {c,calls}=client('send',()=>Response.json({role:'sender',state:'paired',peerPresent:true,
+        messages:[{seq:2,type:'control',event:'peer-left'},{seq:3,type:'control',event:'peer-joined'}],next:3}));
+    Object.assign(c,{after:1,fallbackActive:true,pairSeq:1});
+    const cursors=[];
+    c.handleSignal=async m=>{
+        cursors.push(c.after);
+        if(m.seq===2) await left.promise;
+        else c.closed=true;
+    };
+    const reading=c.pollLoop();
+    await tick();
+    assert.equal(c.after,1);
+    left.resolve();
+    await reading;
+    assert.deepEqual(cursors,[1,2]);
+    assert.equal(calls[0].observe,undefined);
+    const second=client('send',()=>Response.json({role:'sender',state:'paired',peerPresent:true,messages:[],next:1}));
+    const sender=second.c;
+    Object.assign(sender,{after:1,pairSeq:1,fallbackActive:true});
+    sender.sendControl=async()=>({ok:true,closed:false});
+    let verify;
+    sender.trackTermination=(action,reason,notice,options)=>{verify=options.mayEnd;};
+    await sender.sendRelayCode('fixture',()=>true,true);
+    assert.equal(await verify(),true);
+    assert.deepEqual(second.calls.map(r=>[r.after,r.observe]),[[1,true],[1,true]]);
+});

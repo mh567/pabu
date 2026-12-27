@@ -532,8 +532,8 @@ for(const mode of ['关闭','同文重开','逆序','继续编辑','同文重写
     });
 }
 
-for(const mode of ['草稿','发送结果','空白','已有领取','解析中']){
-    test('U03 中转到达保留原工作区 '+mode,async()=>{
+for(const shareOnly of [false,true]) for(const mode of ['草稿','发送结果','空白','已有领取','解析中']){
+    test('U03 中转到达保留原工作区 '+mode+(shareOnly?' 独立':' 内嵌'),async()=>{
         const redirects=[],messages=[];
         const window={addEventListener(){},ShareCode,location:{assign:url=>redirects.push(url)}};
         const document={readyState:'loading',addEventListener(){},querySelector(){},
@@ -543,7 +543,7 @@ for(const mode of ['草稿','发送结果','空白','已有领取','解析中'])
         ctx.performance=performance;
         vm.runInNewContext(read('rtc-transfer.js'),ctx);
         const app=window.app=Object.create(window.App.prototype);
-        app.shareOnly=mode!=='发送结果';
+        app.shareOnly=shareOnly;
         app.showToast=m=>messages.push(m);
         const {output}=desk(app);
         const root=app.workspace, editor=root.querySelector('textarea');

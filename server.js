@@ -1796,7 +1796,7 @@ app.post('/api/rtc/poll', asyncRoute(async (req, res) => {
     rtcSessions.authenticate(body.code, rtcToken(req));
     if (rtcLimited(req, res, `${resolveClientIp(req)}:rtc:poll`, RTC_POLL_WINDOW, RTC_POLL_LIMIT)) return;
     const after = Number.isInteger(body.after) ? body.after : Number(body.after) || 0;
-    const wait = rtcSessions.poll(body.code, rtcToken(req), after);
+    const wait = rtcSessions.poll(body.code, rtcToken(req), after, body.observe === true);
     // 客户端关闭页面或取消时释放挂起的轮询，避免等满超时。
     res.once('close', wait.cancel);
     const result = await wait.promise;

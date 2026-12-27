@@ -667,7 +667,7 @@
                     continue;
                 }
                 gapUntil = null;
-                if (!reliable) this.after = Number(data.next) || this.after || 0;
+                // 主轮询逐条处理后才确认。旁路只能看到已处理的游标。
                 for (const message of data.messages || []) {
                     if (this.closed || token !== this.token || reader !== this.reader) return;
                     if (reliable && message.seq <= this.after) continue;
@@ -677,7 +677,7 @@
                         return;
                     }
                     if (reader !== this.reader || token !== this.token) return;
-                    if (reliable) this.after = message.seq;
+                    if (Number.isSafeInteger(message.seq) && message.seq > (this.after || 0)) this.after = message.seq;
                 }
                 if (!this.closed && token === this.token && data.state === 'closed' && !(data.messages || []).length) {
                     this.onRoomGone(Object.assign(new Error('会话已结束'), { status: 410 }));
@@ -1892,7 +1892,7 @@
                 const queued = reply?.ok === true && reply.closed === false;
                 const after = this.after || 0;
                 const reading = signalRequest('/api/rtc/poll', {
-                    token: this.token, body: { code: this.code, after }
+                    token: this.token, body: { code: this.code, after, observe: true }
                 }, false, queued ? 25000 : 5000);
                 // 五秒后先反馈入队状态。上传方继续持有原文件，直到这次读取结束。
                 let timer;
@@ -2097,7 +2097,7 @@
             }
             // 原轮次的每次清房尝试均重新核对。保留原游标，避免确认掉尚未处理的离开事件。
             const mayEnd = async () => {
-                const data = await signalRequest('/api/rtc/poll', { token, body: { code, after } }, false, 25000);
+                const data = await signalRequest('/api/rtc/poll', { token, body: { code, after, observe: true } }, false, 25000);
                 if (this.code === code && (this.token !== token || this.round !== round)) return false;
                 return senderSnapshot(data, after, peerJoined) && data.state === 'paired' && data.messages.length === 0;
             };
