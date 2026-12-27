@@ -127,32 +127,62 @@
             this.options = options;
             this.pendingWrites = new Set();
             this.worker = window.navigator?.serviceWorker;
+            this.modeEpoch = 0;
+            this.writeBlocked = false;
             this.worker?.addEventListener('controllerchange', () => {
+                this.modeEpoch++;
+                this.writeBlocked = this.writeBlocked || !!this.worker.controller;
+                this.modeRequest = null;
+                this.confirmedController = null;
+                if (this.writeBlocked) this.options.onModeChange?.(false);
                 for (const tx of this.pendingWrites) {
                     try { tx.abort(); } catch { /* 已提交的事务无法撤销 */ }
                 }
+                Promise.resolve().then(() => this.refreshMode());
             });
+            if (this.worker?.controller) this.refreshMode();
+        }
+        // 没有控制器的首次离线使用沿用本地模式。接管后的失联不能作为恢复凭据。
+        refreshMode() {
+            const controller = this.worker?.controller;
+            if (controller) this.checkMode(controller).catch(() => {});
+        }
+        assertMode(epoch) {
+            if (epoch !== this.modeEpoch || this.writeBlocked) throw this.readOnlyError();
         }
         // 只向本页的控制器询问，不依赖网络或缓存列表（旧只读包可能仍被保留）。
         checkMode(controller) {
-            return new Promise((resolve, reject) => {
+            if (this.modeRequest?.controller === controller) return this.modeRequest.promise;
+            const epoch = this.modeEpoch;
+            const request = { controller };
+            this.modeRequest = request;
+            request.promise = new Promise((resolve, reject) => {
                 const { port1, port2 } = new window.MessageChannel();
                 const finish = writable => {
                     window.clearTimeout(timer);
                     port1.close();
+                    if (epoch !== this.modeEpoch || controller !== this.worker?.controller ||
+                        request !== this.modeRequest) return reject(this.readOnlyError());
+                    this.modeRequest = null;
+                    this.confirmedController = writable ? controller : null;
+                    const wasBlocked = this.writeBlocked;
+                    this.writeBlocked = !writable;
                     if (writable) resolve();
                     else reject(this.readOnlyError());
+                    if (wasBlocked !== this.writeBlocked) this.options.onModeChange?.(writable);
                 };
                 const timer = window.setTimeout(() => finish(false), 4000);
                 port1.onmessage = event => finish(event.data?.readOnly === false);
                 try { controller.postMessage({ type: 'pabu-write-mode' }, [port2]); }
                 catch { finish(false); }
             });
+            return request.promise;
         }
         readOnlyError() {
             return Object.assign(new Error('只读恢复中或未能确认写入权限，请保留草稿，恢复后重试'), { code: 'readonly' });
         }
-        beginWrite(db, controller) {
+        beginWrite(db, controller, epoch) {
+            this.assertMode(epoch);
             if (controller !== this.worker?.controller) throw this.readOnlyError();
             const tx = db.transaction('navigation', 'readwrite');
             this.pendingWrites.add(tx);
@@ -219,11 +249,12 @@
         async write(config, revision, undo = false, replacement = null, owner = null, siteDefault = false) {
             window.NavigationSchema.normalizeLegacy?.(config);
             window.NavigationSchema.validate(config);
+            const epoch = this.modeEpoch;
             const db = await this.open();
             const controller = this.worker?.controller;
             if (controller) await this.checkMode(controller);
             return new Promise((resolve, reject) => {
-                const tx = this.beginWrite(db, controller);
+                const tx = this.beginWrite(db, controller, epoch);
                 const store = tx.objectStore('navigation');
                 let result, failure;
                 store.get('ordinary').onsuccess = event => {
@@ -328,11 +359,12 @@
          * 「已连接」再补写，用户会以为下一次打开还在，实际打开就是未连接。
          */
         async writeSync(patch, revision, expectedEpoch, network = null) {
+            const epoch = this.modeEpoch;
             const db = await this.open();
             const controller = this.worker?.controller;
             if (controller) await this.checkMode(controller);
             return new Promise((resolve, reject) => {
-                const tx = this.beginWrite(db, controller);
+                const tx = this.beginWrite(db, controller, epoch);
                 const store = tx.objectStore('navigation');
                 let result, failure;
                 const guard = patch?.guard;

@@ -95,3 +95,107 @@ for (const width of [1440,390]) for (const classic of [false,true]) {
         assert.ok(queued&&direct&&sync&&retained);
     });
 }
+
+for (const width of [1440,390]) test('CACHE-001 双标签草稿与兼容恢复冲突 '+width, async t=>{
+    const site=await installation(t);
+    const dir=site.dir+'/public';
+    const version=Number(fs.readFileSync(dir+'/sw.js','utf8').match(/const CACHE = 'pabu-v(\d+)'/)[1]);
+    pin.rollback(site.dir+'/safe');
+    pin.compat(site.dir+'/compat');
+    pin.restore(site.dir+'/normal',String(version+1));
+    await site.start();
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const touch=width===390;
+    const ctx=await browser.newContext({viewport:{width,height:touch?844:900},hasTouch:touch,isMobile:touch});
+    const act=el=>touch?el.tap():el.click();
+    const modern=await ctx.newPage(), classic=await ctx.newPage();
+    const pages=[modern,classic];
+    const home=modern.locator('#v3Home');
+    const pick=name=>act(home.getByText(name,{exact:true}));
+    const click=selector=>act(classic.locator(selector));
+    const output=process.env.PABU_EVIDENCE;
+    const read=()=>modern.evaluate(()=>app.localStore.read());
+    const names=['新版独立草稿','经典独立草稿'];
+    const own=(config,i)=>names.map(n=>config.categories.some(c=>c.name===n)).every((v,j)=>v===(i===j));
+    async function change(name){
+        await ctx.checkIdle();
+        const epochs=await Promise.all(pages.map(p=>p.evaluate(()=>app.localStore.modeEpoch)));
+        fs.renameSync(dir,dir+'-before-'+name);
+        fs.renameSync(site.dir+'/'+name,dir);
+        await modern.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+        for(const [i,p] of pages.entries()){
+            await p.waitForFunction(([epoch,blocked])=>navigator.serviceWorker.controller?.state==='activated'&&
+                app.localStore.modeEpoch>epoch&&!app.localStore.modeRequest&&app.localStore.writeBlocked===blocked,
+                [epochs[i],name==='safe']);
+        }
+        console.log(width,name,'both controllers verified');
+    }
+    async function exportDraft(i,stage){
+        const p=pages[i];
+        const downloading=p.waitForEvent('download');
+        if(i)await click('#localExportBtn');
+        else await pick('导出当前草稿');
+        const file=await downloading;
+        assert.equal(file.suggestedFilename(),'pabu-navigation.json');
+        const bytes=fs.readFileSync(await file.path());
+        assert.ok(own(JSON.parse(bytes).config,i));
+        if(output)fs.writeFileSync(output+'/draft-'+width+'-'+i+'-'+stage+'.json',bytes);
+        return bytes;
+    }
+    for(const [i,p] of pages.entries()){
+        p.setDefaultTimeout(10000);
+        await p.goto(site.base+(i?'/classic/':'/'));
+        await p.waitForFunction(()=>navigator.serviceWorker.controller&&window.app?.localSaved&&!app.localPending);
+    }
+    const before=await read();
+    await act(home.locator('[aria-label="编辑导航"]'));
+    await act(home.getByRole('button',{name:'新增分类',exact:true}));
+    await home.locator('dialog input[name=name]').fill(names[0]);
+    await pick('应用到草稿');
+    await click('#layoutBtn');
+    await change('safe');
+    await ctx.setOffline(true);
+    try {
+        await act(home.locator('.editActions').getByText('保存',{exact:true}));
+        await click('.category-add');
+        await classic.fill('.ui-dialog input',names[1]);
+        await click('.ui-dialog button[type=submit]');
+        for(const p of pages)await p.waitForFunction(()=>!app.localPending&&!app.localSettingsSaving&&app.localError?.includes('只读'));
+        if(!await classic.locator('#localDataDetails').evaluate(e=>e.open))await click('#localDataDetails > summary');
+        assert.deepEqual(await read(),before);
+        await exportDraft(1,'safe');
+        await exportDraft(0,'safe');
+        const fresh=await ctx.newPage();
+        for(const route of ['/','/classic/']){
+            const response=await fresh.goto(site.base+route);
+            assert.ok(response.fromServiceWorker());
+            await fresh.locator('.storage-notice').filter({hasText:'旧标签可能仍能写入'}).waitFor();
+            if(output)await fresh.screenshot({path:output+'/notice-'+width+(route==='/'?'-v3':'-classic')+'.png'});
+        }
+    } finally {await ctx.setOffline(false);}
+    for(const p of pages){
+        await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await p.waitForFunction(()=>!app.localStore.modeRequest&&app.localStore.writeBlocked);
+    }
+    await change('compat');
+    assert.deepEqual(await read(),before);
+    await click('#localDoneBtn');
+    await classic.waitForFunction(()=>!app.editLayout&&!app.localError&&!app.localPending);
+    const saved=await read();
+    assert.equal(saved.revision,before.revision+1);
+    assert.ok(own(saved.config,1));
+    const draft=await exportDraft(0,'compat');
+    await change('normal');
+    await pick('重试保存');
+    await modern.waitForFunction(()=>!app.localPending&&!app.localSettingsSaving&&app.localError?.includes('其他标签页'));
+    assert.deepEqual(await read(),saved);
+    assert.deepEqual(await exportDraft(0,'conflict'),draft);
+    console.log(width,'separate exports, one commit, stale save rejected');
+    // 仅在核对两个合成导出文件后，确认采用同库已保存版本。
+    await pick('采用其他标签页版本');
+    await act(modern.locator('.ui-dialog button[type=submit]'));
+    await modern.waitForFunction(()=>!app.editLayout&&!app.localError);
+    assert.ok(own(await modern.evaluate(()=>app.config),1));
+    await ctx.checkIdle();
+});

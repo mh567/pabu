@@ -202,6 +202,13 @@
                     return await Promise.race([API.request(url, { ...options, signal: controller.signal }, binary), deadline]);
                 } finally { clearTimeout(timer); }
             }
+            const store = window.app?.localStore;
+            if (options.method === 'POST' && url.startsWith('/api/sync/') && store?.assertMode) {
+                const epoch = store.modeEpoch;
+                const controller = store.worker?.controller;
+                if (controller && store.confirmedController !== controller) await store.checkMode(controller);
+                store.assertMode(epoch);
+            }
             const adminRequest = url.startsWith('/api/admin/') || url === '/api/session';
             if (url.startsWith('/api/admin/') && !window.app?.authenticated) throw new Error('需要管理员登录');
             const sessionBound = adminRequest || ['/api/verify-password', '/api/change-password', '/api/logout', '/api/trust-device'].includes(url);
@@ -572,6 +579,7 @@
 
         async saveEditSession() {
             if (this.localSettingsSaving) return;
+            const editMode = this.localStore?.modeEpoch;
             this.localSettingsSaving = true;
             $('#localSettingsForm').inert = true;
             $('#grid').inert = true;
@@ -584,7 +592,7 @@
                 const candidate = window.NavigationSchema.normalizeLegacy(this.localNavigationCandidate());
                 window.NavigationSchema.validate(candidate);
                 if (JSON.stringify(candidate) !== JSON.stringify(this.localSaved) || this.localError) {
-                    if (!await this.saveLocalNavigation(candidate)) return;
+                    if (!await this.saveLocalNavigation(candidate, false, null, editMode)) return;
                 }
                 this.setLocalStatus('仅保存在本机');
                 this.config = candidate;
@@ -662,6 +670,16 @@
             if (window.LocalNavigation?.version !== 2) throw new Error('个人存储脚本版本不匹配');
             this.localStore = new window.LocalNavigation({
                 version: 2,
+                onModeChange: writable => {
+                    if (!writable) {
+                        this.syncVerified = null;
+                        this.syncChecking = false;
+                        this.stopSyncTimers();
+                    } else if (this.syncConnection && !this.storagePaused && !document.hidden) {
+                        this.watchPersonalPause();
+                        this.onSyncOnline('visible').catch(() => {});
+                    }
+                },
                 onBlocked: () => {
                     const loader = $('#loader');
                     loader.className = 'storage-notice';
@@ -680,6 +698,7 @@
             });
             this.localQueue = Promise.resolve();
             this.localPending = 0;
+            const initialMode = this.localStore.modeEpoch;
             let record = await this.localStore.read();
             if (retired) return;
             this.storagePaused = false;
@@ -691,6 +710,7 @@
                     window.NavigationSchema.validate(latest);
                     if (editing()) return;
                     if (JSON.stringify(latest) !== JSON.stringify(record.config)) {
+                        this.localStore.assertMode?.(initialMode);
                         record = await this.localStore.write(latest, record.revision, false, null, null, true);
                     }
                 } catch {
@@ -707,7 +727,10 @@
                 window.NavigationSchema.normalizeLegacy(config);
                 window.NavigationSchema.validate(config);
                 if (!this.localUnavailable) {
-                    try { record = await this.localStore.write(config, 0, false, null, null, siteDefault); }
+                    try {
+                        this.localStore.assertMode?.(initialMode);
+                        record = await this.localStore.write(config, 0, false, null, null, siteDefault);
+                    }
                     catch (error) {
                         // 另一个首次访问标签页可能已经建立了副本。
                         try { record = await this.localStore.read(); }
@@ -724,7 +747,7 @@
             this.updateLocalBackup(record);
         }
 
-        saveLocalNavigation(config = this.config, undo = false, replacement = null) {
+        saveLocalNavigation(config = this.config, undo = false, replacement = null, mode = this.localStore?.modeEpoch) {
             const candidate = window.NavigationSchema.normalizeLegacy(
                 window.NavigationSchema.publicConfig(structuredClone(config))
             );
@@ -736,6 +759,10 @@
             this.setLocalStatus('正在保存到本机');
             const task = this.localQueue.then(async () => {
                 try {
+                    if (this.localStore?.writeBlocked && this.localStore.worker?.controller) {
+                        await this.localStore.checkMode(this.localStore.worker.controller);
+                    }
+                    this.localStore?.assertMode?.(mode);
                     if (this.localUnavailable) throw new Error('本地存储不可用，请导出导航保留副本');
                     if (!owner) throw new Error(this.syncError || '本机同步归属尚未确认，请保留输入并稍后重试保存');
                     if (replacement && replacement.revision !== this.localRevision) throw new Error('导航已变化，请重新预览');
@@ -746,6 +773,7 @@
                         await this.persistSyncRecord({ connection: { ...this.syncConnection, comparison } });
                     }
                     if (followsIcons) candidate.showBookmarkIcons = this.localSaved.showBookmarkIcons;
+                    this.localStore.assertMode?.(mode);
                     const record = await this.localStore.write(candidate, this.localRevision, undo, replacement, owner);
                     if (this.storagePaused) return false;
                     this.updateLocalBackup(record);
@@ -2106,7 +2134,9 @@
          * 断开时仅允许相同空间、设备和代次的修订冲突重试一次。
          */
         async writeSyncWithEpochRetry(patch, options = {}) {
+            const mode = this.localStore?.modeEpoch;
             for (let attempt = 0; attempt < 2; attempt++) {
+                this.localStore?.assertMode?.(mode);
                 // ⚠️ 代次要在**循环内**重算：`patch` 里的 `+1` 只在调用处求值一次，
                 // 而重试前刚做过一次重读，记录里的代次可能已经比它高——拿旧值写回去
                 // 会让「只增不减」的代次回退，之后内存代次更高的标签页每次落盘都被拒。
@@ -2732,7 +2762,9 @@
         // 仅绑定本次网络操作，不能混入持久化的设备、任务或重试身份。
         syncNetworkGuard() {
             const epoch = this.syncNetworkEpoch;
-            const current = () => epoch === this.syncNetworkEpoch && (!this.v3 || navigator.onLine !== false);
+            const mode = this.localStore?.modeEpoch;
+            const current = () => mode === this.localStore?.modeEpoch && !this.localStore?.writeBlocked &&
+                epoch === this.syncNetworkEpoch && (!this.v3 || navigator.onLine !== false);
             const check = () => {
                 if (!current()) throw new Error('网络已变化，请联网后重新核对');
             };
@@ -3074,6 +3106,7 @@
             let cloud = material.cloud || null;
             try {
                 if (direction === 'local') {
+                    network.check();
                     const written = await this.writeCloudConfig(material.deviceToken, connection.revision);
                     if (this.storagePaused) return;
                     network.check();
@@ -3571,6 +3604,8 @@
                     await this.refreshSyncRecord();
                     return;
                 }
+                // 普通离线仍须先记下待传任务。复网后核对云端再上传。
+                if (navigator.onLine === false) return this.setSyncStatus('pending');
                 this.setSyncStatus('syncing');
                 submitted = pending;
                 network.check();
@@ -4301,7 +4336,7 @@
          */
         startSyncPolling(intervalMs = SYNC_POLL_MS) {
             this.stopSyncPolling();
-            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection || this.syncConnection.personalPaused) return;
+            if (document.hidden || this.storagePaused || this.localStore?.writeBlocked || this.syncStopRetry || !this.syncConnection || this.syncConnection.personalPaused) return;
             if (this.syncHalted === 'disabled') return;
             if (this.syncHalted === 'paused') intervalMs = SYNC_PAUSED_POLL_MS;
             this.syncPollMs = intervalMs;
@@ -4312,7 +4347,7 @@
 
         // 暂停期间只查同库记录。广播缺失时由记录变化触发恢复核对。
         watchPersonalPause() {
-            if (document.hidden || this.storagePaused || this.syncStopRetry || !this.syncConnection?.personalPaused || this.syncPauseTimer) return;
+            if (document.hidden || this.storagePaused || this.localStore?.writeBlocked || this.syncStopRetry || !this.syncConnection?.personalPaused || this.syncPauseTimer) return;
             const context = this.syncContextSnapshot();
             const timer = this.syncPauseTimer = setTimeout(async () => {
                 if (this.syncPauseTimer !== timer) return;
@@ -4351,7 +4386,7 @@
          */
         canRunOrdinarySync(allowReset = false) {
             const attempt = this.syncResetAttempt;
-            return !this.identityPending && !this.syncRestoring && !this.storagePaused && !this.syncStopRetry &&
+            return !this.localStore?.writeBlocked && !this.identityPending && !this.syncRestoring && !this.storagePaused && !this.syncStopRetry &&
                 (allowReset || !(this.syncConnection?.personalPaused || attempt?.posting || attempt?.material));
         }
 
@@ -4382,6 +4417,7 @@
         /** 自动读取前先查同库暂停状态。定时轮询保留上传退避和原有轮询周期。 */
         async onSyncOnline(trigger = 'online') {
             const polling = trigger === 'poll';
+            if (!polling && this.localStore?.writeBlocked) this.localStore.refreshMode?.();
             if (!polling) {
                 this.syncBackoffMs = 0;
                 clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
