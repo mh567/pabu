@@ -18,7 +18,13 @@
 import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
 import type { ReactNode } from 'react'
 
-import { GlassLens } from './glass-lens'
+import { GlassLens, ForegroundLens } from './glass-lens'
+
+type Renderer = typeof import('./engine').getGlassEngine
+
+export function ForegroundTabs<T extends string>(props: GlassTabsProps<T> & { renderer?: Renderer }) {
+  return <Tabs {...props} Lens={ForegroundLens} />
+}
 
 export type GlassTabOption<T extends string> = { value: T; label: ReactNode; icon?: ReactNode; 'aria-label'?: string }
 
@@ -51,7 +57,13 @@ const stacked = {
   lg: 'rounded-[24px]',
 }
 
-export function GlassTabs<T extends string>({
+export function GlassTabs<T extends string>(props: GlassTabsProps<T>) {
+  return <Tabs {...props} Lens={GlassLens} />
+}
+
+function Tabs<T extends string>({
+  Lens,
+  renderer,
   options,
   value,
   onValueChange,
@@ -62,7 +74,7 @@ export function GlassTabs<T extends string>({
   foregroundLabels = false,
   className = '',
   ...aria
-}: GlassTabsProps<T>) {
+}: GlassTabsProps<T> & { Lens: typeof ForegroundLens; renderer?: Renderer }) {
   const vertical = orientation === 'vertical'
   const corners = /(^|\s)!?rounded-/.test(className) ? '' : vertical ? stacked[size] : 'rounded-full'
   return (
@@ -77,7 +89,7 @@ export function GlassTabs<T extends string>({
       data-glass-host=""
       className={`relative isolate inline-flex ${vertical ? 'flex-col items-stretch' : 'items-center'} gap-1 ${corners} bg-black/[0.05] p-1 dark:bg-white/[0.08] ${className}`}
     >
-      <GlassLens foregroundLabels={foregroundLabels} value={value} orientation={orientation} />
+      <Lens renderer={renderer} foregroundLabels={foregroundLabels} value={value} orientation={orientation} />
       {options.map((o) => {
         const selected = o.value === value
         return (

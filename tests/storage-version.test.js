@@ -259,10 +259,11 @@ function shell(root='public',broken=false){
             const staged=new Map();
             for(const entry of entries){
                 const path=new URL(entry.url||entry,url).pathname;
+                if(broken===path)throw Error('模拟缺件');
                 const bytes=fs.readFileSync(root+(path==='/'?'/index.html':path));
                 if(['/','/index.html',...core.map(x=>'/core/'+x)].includes(path)){
                     assert.equal(entry.integrity,integrity(bytes),path);
-                    if(broken&&path==='/core/app.js')throw Error('资源切换中');
+                    if(broken===true&&path==='/core/app.js')throw Error('资源切换中');
                 }
                 staged.set(entry.url||new URL(entry,url).href,new Response(bytes));
             }
@@ -293,7 +294,7 @@ test('缓存安装不完整时拒绝接管，完整后离线命中同一版本�
     const html=await (await sw.read('/')).text();
     assert.equal(html,source('public/index.html'));
     for(const name of core){
-        const path='core/'+name+'?v=496';
+        const path='core/'+name+'?v=532';
         const bytes=source('public/core/'+name);
         assert.ok(html.includes(JSON.stringify({src:path,integrity:integrity(bytes)})));
         assert.equal(await (await sw.read(path)).text(),bytes);
@@ -327,7 +328,7 @@ test('独立回退包支持离线浏览与导出，后台保留，v1 与 v2 数�
     assert.equal(sw.deleted.includes('pabu-v56'),false);
     const html=await (await sw.read('/')).text();
     assert.ok(html.includes('data-storage-readonly'));
-    const app=await (await sw.read('/core/app.js?v=496-safe')).text();
+    const app=await (await sw.read('/core/app.js?v=532-safe')).text();
     for(const version of [1,2]){
         const db=database(version),nodes=[],events={};
         db.records.get(key('ordinary')).config.categories=[{id:'a',name:'个人',bookmarks:[
@@ -608,7 +609,7 @@ for(const stage of [0,1,2,3,'failed','waiting','active']){
         await old.run('fetch');
         const loaded=[];
         for(const name of core.slice(0,Number(stage)||0)){
-            loaded.push(await (await old.run('fetch','/core/'+name+'?v=496')).text());
+            loaded.push(await (await old.run('fetch','/core/'+name+'?v=532')).text());
         }
         if(stage==='failed'){
             net.bad='/core/app.js';
@@ -625,9 +626,9 @@ for(const stage of [0,1,2,3,'failed','waiting','active']){
         assert.equal(html,source('public/index.html'));
         assert.equal(await previous.get(href('/local-navigation.js')).clone().text(),source(legacy));
         if(next.state.claimed){
-            for(const name of core)assert.equal(await (await next.run('fetch','/core/'+name+'?v=496')).text(),source('public/core/'+name));
+            for(const name of core)assert.equal(await (await next.run('fetch','/core/'+name+'?v=532')).text(),source('public/core/'+name));
         }else{
-            await assert.rejects(old.run('fetch','/core/app.js?v=496'),/offline/);
+            await assert.rejects(old.run('fetch','/core/app.js?v=532'),/offline/);
             const db=database(),nodes=[],events={},window={addEventListener(){},removeEventListener(){}};
             const document={documentElement:{dataset:{}},querySelector:()=>({append:n=>nodes.push(n)}),
                 createElement:()=>({dataset:{}}),head:{append:n=>{
@@ -665,7 +666,7 @@ test('B0903 旧入口兼容包与正常包往返编辑并保留比较和双向�
     const old=root+'/old',normal=root+'/normal';
     assert.equal(typeof pin.compat,'function');
     pin.compat(old);
-    pin.restore(normal,'497');
+    pin.restore(normal,'533');
     const historic=name=>require('node:child_process').execFileSync('git',['show','7064d2a:public/'+name],{encoding:'utf8'});
     const html=source(old+'/index.html');
     assert.ok(html.includes(historic('index.html').split('<body>')[1].split('<details class="local-settings-disclosure local-settings-span" id="localDataDetails"')[0]));
@@ -694,7 +695,7 @@ test('B0903 旧入口兼容包与正常包往返编辑并保留比较和双向�
     }
 });
 
-for(const prior of [52,53,54,55,56,57,61,62,66,67,71,72,86,87,91,96,101,106,111,116,121,132,136,140,142,144,146,148,150,152,158,164,170,176,182,188,194,200,206,212,218,224,230,236,242,248,250,254,260,266,272,278,284,290,296,302,308,310,316,322,328,334,340,346,352,358,364,370,376,382,388,394,400,406,412,418,424,430,436,442,448,454,460,466,472,478,484])test('B0904 从历史版连续切换 '+prior,async t=>{
+for(const prior of [52,53,54,55,56,57,61,62,66,67,71,72,86,87,91,96,101,106,111,116,121,132,136,140,142,144,146,148,150,152,158,164,170,176,182,188,194,200,206,212,218,224,230,236,242,248,250,254,260,266,272,278,284,290,296,302,308,310,316,322,328,334,340,346,352,358,364,370,376,382,388,394,400,406,412,418,424,430,436,442,448,454,460,466,472,478,484,490,496,502,508,514,520,526])test('B0904 从历史版连续切换 '+prior,async t=>{
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
     const {stores,net,worker,href}=transition();
     for(const name of ['pabu-bookmark-icons-v1','unrelated','pabu-v'+prior]){
@@ -706,39 +707,39 @@ for(const prior of [52,53,54,55,56,57,61,62,66,67,71,72,86,87,91,96,101,106,111,
         await sw.run('install');await sw.run('activate');
         assert.deepEqual([...stores.keys()].sort(),['pabu-bookmark-icons-v1','unrelated',...expected.map(v=>'pabu-v'+v)].sort());
     };
-    await apply('public',[prior,496]);
+    await apply('public',[prior,532]);
     pin.rollback(root+'/safe');
-    await apply(root+'/safe',[496,'496-safe']);
-    pin.rollback(root+'/safe2','497');
-    await apply(root+'/safe2',[496,'497-safe']);
-    pin.restore(root+'/restore','498');
-    await apply(root+'/restore',[496,'497-safe',498]);
-    pin.compat(root+'/compat','499');
-    await apply(root+'/compat',[498,'497-safe','499-compat']);
-    pin.restore(root+'/next','500');
-    await apply(root+'/next',[498,'497-safe','499-compat',500]);
+    await apply(root+'/safe',[532,'532-safe']);
+    pin.rollback(root+'/safe2','533');
+    await apply(root+'/safe2',[532,'533-safe']);
+    pin.restore(root+'/restore','534');
+    await apply(root+'/restore',[532,'533-safe',534]);
+    pin.compat(root+'/compat','535');
+    await apply(root+'/compat',[534,'533-safe','535-compat']);
+    pin.restore(root+'/next','536');
+    await apply(root+'/next',[534,'533-safe','535-compat',536]);
 });
 test('B0904 同代号不同摘要拒绝安装并保护原缓存',async()=>{
     const {worker,stores,href}=transition();
     const existing=new Map([[href('/'),new Response('previous')]]);
-    stores.set('pabu-v496',existing);
+    stores.set('pabu-v532',existing);
     await assert.rejects(worker('public/sw.js').run('install'),/代号/);
     assert.equal(existing.size,1);
     assert.equal(await existing.get(href('/')).text(),'previous');
 });
 test('B0904 打包时阻止重复使用已登记的缓存代号',t=>{
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
-    pin.restore(root+'/first','500');
-    assert.throws(()=>pin.restore(root+'/second','500'),/代号/);
+    pin.restore(root+'/first','536');
+    assert.throws(()=>pin.restore(root+'/second','536'),/代号/);
     assert.equal(fs.existsSync(root+'/second'),false);
 });
 
-for(const item of ['/','/index.html','/styles.css','/themes.css','/home-controls.css','/wallpaper.js',...core.map(n=>'/core/'+n+'?v=496')]){
+for(const item of ['/','/index.html','/styles.css','/themes.css','/home-controls.css','/wallpaper.js',...core.map(n=>'/core/'+n+'?v=532')]){
     test('B0905 缺件只接受同一批次 '+item,async t=>{
         const root=tempShell(t),{stores,worker,net,href}=transition();
         const active=worker('public/sw.js');
         await active.run('install');await active.run('activate');
-        const cache=stores.get('pabu-v496'),original=await cache.get(href(item)).text();
+        const cache=stores.get('pabu-v532'),original=await cache.get(href(item)).text();
         cache.delete(href(item));
         require('../scripts/storage-shell.cjs').rollback(root+'/safe');
         net.root=root+'/safe';
@@ -773,7 +774,7 @@ test('B0906 隔离 HTTP 迁移后实际客户端调度、回执重放与授权�
     }
     const [[a,a2],[b,b2]]=users;
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
-    pin.compat(root+'/old');pin.restore(root+'/next','497');
+    pin.compat(root+'/old');pin.restore(root+'/next','533');
     const read=async device=>(await server.request('/api/sync/config',{headers:{Authorization:'Bearer '+device.deviceToken}})).json();
     for(const mode of ['compare','device','space','replay','legacy','legacyEdited','created','late']){
         const dir=mode==='replay'?root+'/old':root+'/next';
@@ -927,7 +928,7 @@ test('B0901boot 首页首次读取返回前退役，禁止恢复同步写入',as
 
 test('B0904id 恢复正常版本拒绝占用历史及开发中代号',t=>{
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
-    for(const version of Array.from({length:496-51},(_,i)=>String(i+52)).flatMap(v=>[v,'0'+v])){
+    for(const version of Array.from({length:532-51},(_,i)=>String(i+52)).flatMap(v=>[v,'0'+v])){
         assert.throws(()=>pin.restore(root+'/'+version,version),/版本/);
         assert.ok(!fs.existsSync(root+'/'+version));
     }
@@ -935,7 +936,7 @@ test('B0904id 恢复正常版本拒绝占用历史及开发中代号',t=>{
 
 test('B0904previous 兼容入口直接切回正常入口时可取上一有效版本',async t=>{
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
-    pin.compat(root+'/compat');pin.restore(root+'/next','497');
+    pin.compat(root+'/compat');pin.restore(root+'/next','533');
     const {worker,net,caches,href}=transition();
     for(const dir of [root+'/compat',root+'/next']){
         net.root=dir;
@@ -943,7 +944,7 @@ test('B0904previous 兼容入口直接切回正常入口时可取上一有效版
         await sw.run('install');await sw.run('activate');
     }
     net.online=false;
-    const previous=await caches.match(href('/'),{cacheName:'pabu-v496-compat'});
+    const previous=await caches.match(href('/'),{cacheName:'pabu-v532-compat'});
     assert.ok(previous);
     assert.equal(await previous.text(),source(root+'/compat/index.html'));
 });
@@ -1136,7 +1137,7 @@ test('B0905style 后台样式按需加载，缺件拒绝错误摘要',async t=>{
     const root=tempShell(t),{stores,worker,net,href}=transition();
     const sw=worker('public/sw.js');
     await sw.run('install');
-    const cache=stores.get('pabu-v496'),path='/admin.css';
+    const cache=stores.get('pabu-v532'),path='/admin.css';
     assert.equal(cache.has(href(path)),false);
     require('../scripts/storage-shell.cjs').rollback(root+'/safe');
     fs.appendFileSync(root+'/safe/admin.css','/* different */');
@@ -1153,7 +1154,7 @@ test('B0905style 命中损坏样式且脚本缺件，离线拒绝并发恢复后
     const {stores,worker,net,href}=transition();
     const sw=worker('public/sw.js');
     await sw.run('install');
-    const cache=stores.get('pabu-v496'),paths=['/themes.css','/core/app.js?v=496'];
+    const cache=stores.get('pabu-v532'),paths=['/themes.css','/core/app.js?v=532'];
     cache.set(href(paths[0]),new Response('corrupt'));
     cache.delete(href(paths[1]));
     net.online=false;
@@ -1169,7 +1170,7 @@ test('B0905quota 样式缺失且整组写入超额时保留已有入口',async()
     const {stores,worker,net,href}=transition();
     const sw=worker('public/sw.js');
     await sw.run('install');
-    const cache=stores.get('pabu-v496');
+    const cache=stores.get('pabu-v532');
     cache.delete(href('/styles.css'));
     const saved=cache.get(href('/'));
     net.quota=true;
@@ -1229,7 +1230,7 @@ test('B0906A 历史归属未确认时比较与离线入口保留导出，避免�
 
 test('H01 正常、兼容和恢复入口的预览滚动、换行和操作区', t=>{
     const root=tempShell(t),pin=require('../scripts/storage-shell.cjs');
-    pin.compat(root+'/old');pin.restore(root+'/next','497');
+    pin.compat(root+'/old');pin.restore(root+'/next','533');
     for(const dir of ['public',root+'/old',root+'/next']){
         const css=source(dir+'/home-controls.css');
         for(const rule of [/\.publish-preview\{[^}]*overflow:auto/,/\.preview-url\{[^}]*overflow-wrap:anywhere/,
@@ -1474,8 +1475,8 @@ for(const variant of ['开发','正常','兼容']) test('H60 v52 仅取得新 HT
     if(variant!=='开发'){
         const pin=require('../scripts/storage-shell.cjs');
         net.root=tempShell(t)+'/release';
-        if(variant==='兼容')pin.compat(net.root,'496');
-        else pin.restore(net.root,'497');
+        if(variant==='兼容')pin.compat(net.root,'532');
+        else pin.restore(net.root,'533');
     }
     const old=worker('tests/fixtures/sw-7064d2a.js');
     net.legacy=true;
@@ -1541,9 +1542,9 @@ test('H60 新控制器只离线复用同版按需模块',async()=>{
     await sw.run('install');await sw.run('activate');
     for(const path of ['/liquid-glass.js','/bookmark-icons.js']){
         net.online=true;
-        await sw.run('fetch',path+'?v=496');
+        await sw.run('fetch',path+'?v=532');
         net.online=false;
-        assert.equal(await (await sw.run('fetch',path+'?v=496')).text(),source('public'+path));
+        assert.equal(await (await sw.run('fetch',path+'?v=532')).text(),source('public'+path));
         await assert.rejects(sw.run('fetch',path+'?v=53'),/offline/);
     }
 });
@@ -2360,7 +2361,7 @@ test('候选冻结 入口清单、只读与兼容包共用新代号', t => {
     const pin = require('../scripts/storage-shell.cjs');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pabu-freeze-'));
     t.after(() => fs.rmSync(root, {recursive:true, force:true}));
-    for (const [dir, version] of [['public','496'], ['safe','496-safe'], ['compat','496-compat'], ['restore','497']]) {
+    for (const [dir, version] of [['public','532'], ['safe','532-safe'], ['compat','532-compat'], ['restore','533']]) {
         const base = dir === 'public' ? path.join(ROOT,dir) : path.join(root,dir);
         if (dir === 'safe') pin.rollback(base);
         if (dir === 'compat') pin.compat(base);
@@ -2512,7 +2513,7 @@ for (const mode of ['正常','后台','解压失败','摘要不符','外部损�
     test('PAB37 单载荷 启动归属 '+mode, async()=>{
         const html=source('public/index.html');
         let boot=html.match(/<script id="storage-rescue">([\s\S]*?)<\/script>/)[1];
-        if(mode==='代号错配')boot=boot.replace('core/app.js?v=496','core/app.js?v=65');
+        if(mode==='代号错配')boot=boot.replace('core/app.js?v=532','core/app.js?v=65');
         if(mode==='解压失败')boot=boot.replace(/const packed = '[^']+'/,"const packed = 'bad'");
         if(['摘要不符','外部损坏'].includes(mode)){
             const packed=boot.match(/const packed = '([^']+)'/)[1],z=require('node:zlib');
@@ -2546,22 +2547,22 @@ for (const mode of ['正常','后台','解压失败','摘要不符','外部损�
             }});
         if(mode==='旧缓存留存'){
             ctx.navigator.serviceWorker={controller:{}};
-            ctx.caches={has:async key=>key==='pabu-v52'||key==='pabu-v496',
-                match:async(_request,options)=>options.cacheName==='pabu-v496'?new Response('{}'):undefined};
+            ctx.caches={has:async key=>key==='pabu-v52'||key==='pabu-v532',
+                match:async(_request,options)=>options.cacheName==='pabu-v532'?new Response('{}'):undefined};
         }
         ctx.window=ctx;
         vm.runInContext(boot,ctx);
         assert.deepEqual(executed,[]);
         document.readyState='interactive';
         await events.DOMContentLoaded();await tick();
-        const paths=core.map(name=>'core/'+name+'?v=496');
+        const paths=core.map(name=>'core/'+name+'?v=532');
         assert.deepEqual(calls,['解压失败','摘要不符','外部损坏'].includes(mode)?paths:[]);
         assert.deepEqual(executed,paths.slice(0,['外部损坏','代号错配'].includes(mode)?0:mode==='执行中断'?2:4));
         if(['外部损坏','执行中断','代号错配'].includes(mode)){
             assert.equal(ctx.app,undefined);
             assert.equal(db.opens,1);
         }else{
-            assert.equal(ctx.app.version,'?v=496');
+            assert.equal(ctx.app.version,'?v=532');
             assert.equal(ctx.__pabuBasicHome,undefined);
             assert.equal(db.opens,0);
         }
@@ -2571,11 +2572,11 @@ for (const mode of ['正常','后台','解压失败','摘要不符','外部损�
     });
 }
 
-for(const path of ['/index.html','/.pabu-shell-integrity','/core/app.js?v=496']){
+for(const path of ['/index.html','/.pabu-shell-integrity','/core/app.js?v=532']){
     test('PAB37 运行期脚本缺件后续写失败，同一键重试恢复完整批次 '+path,async()=>{
         const {worker,stores,href,net}=transition(),sw=worker('public/sw.js');
         await sw.run('install');await sw.run('activate');
-        const cache=stores.get('pabu-v496'),target='/core/share-code.js?v=496';
+        const cache=stores.get('pabu-v532'),target='/core/share-code.js?v=532';
         cache.delete(href(target));cache.delete(href(path));
         net.rejectPut=href(path);
         assert.equal((await sw.run('fetch',target)).status,503);
@@ -2589,12 +2590,12 @@ for(const path of ['/index.html','/.pabu-shell-integrity','/core/app.js?v=496'])
     });
 }
 
-for(const version of ['496','496-compat','497'])
+for(const version of ['532','532-compat','533'])
 test('PAB37 单载荷 原样执行四份构建产物，首页只打开一次个人库且按需模块携带版本 '+version,async t=>{
     const pin=require('../scripts/storage-shell.cjs');
-    const dir=version==='496'?'public':tempShell(t)+'/entry';
-    if(version==='496-compat')pin.compat(dir);
-    if(version==='497')pin.restore(dir,version);
+    const dir=version==='532'?'public':tempShell(t)+'/entry';
+    if(version==='532-compat')pin.compat(dir);
+    if(version==='533')pin.restore(dir,version);
     const events={},requests=[],opened=[],modules=[];
     const document={readyState:'loading',documentElement:{dataset:{},classList:{contains:()=>false}},
         addEventListener:(name,fn)=>events[name]=fn,querySelector:()=>({}),createElement:()=>({dataset:{},hasAttribute:()=>false}),
@@ -2632,13 +2633,13 @@ test('PAB37 单载荷 校验失败时不提交任何核心键或接管',async t=
     fs.cpSync('public',dir,{recursive:true});
     net.root=dir;
     const path=dir+'/sw.js',text=source(path);
-    const broken=text.replace(/(".*\/app\.js\?v=496": ")sha384-[^"]+"/,'$1'+integrity('wrong')+'"');
+    const broken=text.replace(/(".*\/app\.js\?v=532": ")sha384-[^"]+"/,'$1'+integrity('wrong')+'"');
     assert.notEqual(broken,text);
     fs.writeFileSync(path,broken);
     const sw=worker(path);
     await assert.rejects(sw.run('install'),/摘要错误/);
     assert.equal(sw.state.waiting,undefined);
-    assert.equal([...stores.get('pabu-v496').keys()].some(k=>k.includes('/core/')||k.includes('shell-integrity')),false);
+    assert.equal([...stores.get('pabu-v532').keys()].some(k=>k.includes('/core/')||k.includes('shell-integrity')),false);
 });
 
 for(const kind of ['pin','rollback','compat','restore']){
@@ -2830,7 +2831,7 @@ test('新版预热后断网保持入口及静态资源，不缓存管理、取�
     assert.equal(sw.saved.has('https://pabu.test/v3/home.js'),false);
     await sw.run('message',{type:'warm-v3'});
     for(const path of ['/','/classic','/classic/'])assert.equal(await (await sw.read(path)).text(),source('public/index.html'));
-    for(const file of ['home.js','home.css','share.css','ui.css','surfaces.css','sky.webp','manifest.json']){
+    for(const file of ['home.js','optics.js','home.css','share.css','ui.css','surfaces.css','sky.webp','manifest.json']){
         const response=await sw.read('/v3/'+file);
         assert.ok(Buffer.from(await response.arrayBuffer()).equals(fs.readFileSync('public/v3/'+file)),file);
     }
@@ -3148,4 +3149,16 @@ test('C9 控制器超时后同一控制器重试，迟到授权不能覆盖只�
     answer(false);
     await recovery;
     assert.equal(store.writeBlocked,false);
+});
+
+
+test('V3 动效预热失败不撤销首页离线资源',async()=>{
+    const sw=shell('public','/v3/optics.js');
+    await sw.run('install');
+    await sw.run('activate');
+    await sw.run('message',{type:'warm-v3'});
+    for(const name of ['home.js','home.css','ui.css','surfaces.css','sky.webp']){
+        assert.ok(sw.saved.has('https://pabu.test/v3/'+name),name);
+    }
+    assert.equal(sw.saved.has('https://pabu.test/v3/optics.js'),false);
 });

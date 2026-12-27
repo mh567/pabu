@@ -34,8 +34,27 @@ function Clock({compact=false,preview=false}){
     </div>
 }
 import {watchWallpaper,surfaceTone} from '../../public/wallpaper.js'
-import {GlassTabs} from '../components/liquid-glass/glass-tabs'
-import {GlassSearch} from '../components/liquid-glass/glass-search'
+import {ForegroundTabs, type GlassTabsProps} from '../components/liquid-glass/glass-tabs'
+import {DetachedGlassSearch as GlassSearch} from '../components/liquid-glass/glass-search'
+
+const opticsUrl = '/v3/optics.js'
+type Optics = typeof import('./optics')
+
+function GlassTabs<T extends string>(props: GlassTabsProps<T>) {
+  const [optics, setOptics] = useState<Optics>()
+  useEffect(() => {
+    let live = true
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        import(opticsUrl).then(module => {
+          if (live) setOptics(module)
+        }).catch(() => { /* The static pill remains available offline. */ })
+      })
+    })
+    return () => { live = false; cancelAnimationFrame(frame) }
+  }, [])
+  return <ForegroundTabs {...props} renderer={optics?.getGlassEngine} />
+}
 
 const byId = id => document.getElementById(id)
 function setting(key, fallback) {
@@ -1602,6 +1621,7 @@ export async function mount(app, signal) {
     observer.observe(byId('localNavigationStatus'),{childList:true})
     observer.observe(byId('localSettingsError'),{attributes:true,attributeFilter:['hidden']})
     observer.observe(byId('syncBtn'),{attributes:true,attributeFilter:['data-state']})
+    observer.observe(byId('layoutBtn'),{attributes:true,attributeFilter:['hidden']})
     observer.observe(byId('engineDropdown'),{childList:true,subtree:true,attributes:true,attributeFilter:['aria-checked']})
     refresh()
     return firstRender

@@ -229,7 +229,8 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         assert.deepEqual(hints,v3&&!admin?[
             ['/v3/home.js','modulepreload',undefined,'anonymous'],
             ['/v3/ui.css','preload','fetch','anonymous'],
-            ['/v3/surfaces.css','preload','fetch','anonymous']
+            ['/v3/surfaces.css','preload','fetch','anonymous'],
+            ['/v3/share.css','preload','style',undefined]
         ]:[]);
         assert.deepEqual(sheets,v3?[admin?'/v3/admin.css':'/v3/home.css']:[]);
     }
@@ -249,7 +250,7 @@ test('双版本首屏按路径加载，管理入口跳过个人偏好与访客�
         });
         assert.deepEqual(sheets, path.startsWith('/classic/') ? [] : ['/v3/share.css']);
     }
-    for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','sky.webp']){
+    for(const file of ['admin.css','home.css','share.css','ui.css','surfaces.css','home.js','optics.js','sky.webp']){
         const res = await site.request('/v3/'+file);
         assert.equal(res.status,200,file);
         assert.ok((await res.arrayBuffer()).byteLength>0);

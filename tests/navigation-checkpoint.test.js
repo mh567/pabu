@@ -6089,3 +6089,23 @@ for (const themeStyle of ['prism', 'graphite']) test('N01 旧主题超额任务�
     assert.equal(saved.revision,seed.revision+1);
     assert.deepEqual(saved.config,structuredClone(page.config));
 });
+
+test('V3 默认副本短等后丢弃迟到结果，下次允许完整刷新',async()=>{
+    const db=fixture(),remote=Promise.withResolvers(),store=new Map();
+    const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+    const cached=await visit(db,config('旧缓存'));
+    let timeout,delay;
+    const env={localStorage,setTimeout(fn,ms){timeout=fn;delay=ms;return 1;},clearTimeout(){}};
+    const pending=visit(db,remote.promise,{v3:true},env);
+    await new Promise(r=>setImmediate(r));
+    assert.ok(delay>0&&delay<=200);
+    timeout();
+    assert.deepEqual(await pending,cached);
+    remote.resolve(config('迟到'));
+    await new Promise(r=>setImmediate(r));
+    assert.deepEqual((await db.read()).config,cached);
+    assert.deepEqual(await visit(db,config('更新'),{v3:true},env),config('更新'));
+    assert.equal(delay,3000);
+    await visit(db,config('更新'),{v3:true},env);
+    assert.ok(delay<=200);
+});

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const { transformSync } = require('esbuild');
-const development = '496';
+const development = '532';
 // 单载荷入口固定使用 core/，历史根路径只用于识别旧缓存。
 function validateVersion(version) {
     const number = /^([1-9]\d*)(?:-safe|-compat)?$/.exec(version)?.[1];
@@ -63,7 +63,7 @@ function pin(root, version) {
     const packed = require('node:zlib').gzipSync(JSON.stringify(sources), { level: 9 }).toString('base64');
     html = html.replace(/const packed = '[^']*';/, "const packed = '" + packed + "';");
     const v3 = {};
-    for (const name of ['manifest.json','home.js','home.css','share.css','ui.css','surfaces.css','sky.webp']) {
+    for (const name of ['manifest.json','home.js','optics.js','home.css','share.css','ui.css','surfaces.css','sky.webp']) {
         v3['/v3/' + name] = hash(fs.readFileSync(file('v3/' + name)));
     }
     shell['/'] = shell['/index.html'] = hash(html);
@@ -131,6 +131,9 @@ if (require.main === module) {
     if (process.argv[2] === '--rollback') pin.rollback(process.argv[3], process.argv[4]);
     else if (process.argv[2] === '--compat') pin.compat(process.argv[3], process.argv[4]);
     else if (process.argv[2] === '--restore') pin.restore(process.argv[3], process.argv[4]);
-    else if (process.argv.length === 2) pin('public', development);
+    else if (process.argv.length === 2) {
+        pin('public', development);
+        require('./precompress.cjs')();
+    }
     else throw Error('未知构建参数');
 }

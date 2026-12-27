@@ -166,7 +166,17 @@ export type GlassLensProps = {
   foregroundLabels?: boolean
 }
 
-export function GlassLens({ value, orientation, disabled = false, foregroundLabels = false }: GlassLensProps) {
+export function GlassLens(props: GlassLensProps) {
+  return useLens(props, getGlassEngine, props.foregroundLabels ? undefined : drawAround)
+}
+
+// Keep foreground labels and the selected pill usable while the renderer loads.
+export function ForegroundLens(props: GlassLensProps & { renderer?: typeof getGlassEngine }) {
+  return useLens({ ...props, foregroundLabels: true }, props.renderer)
+}
+
+function useLens({ value, orientation, disabled = false, foregroundLabels = false }: GlassLensProps,
+  renderer?: typeof getGlassEngine, reflect?: typeof drawAround) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const syncRef = useRef<((slide: boolean) => void) | null>(null)
 
@@ -174,7 +184,7 @@ export function GlassLens({ value, orientation, disabled = false, foregroundLabe
     const canvas = canvasRef.current
     const root = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
-    const engine = disabled ? null : getGlassEngine()
+    const engine = disabled ? null : renderer?.()
     if (!canvas || !root || !ctx || !engine) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -437,7 +447,7 @@ export function GlassLens({ value, orientation, disabled = false, foregroundLabe
           reflection: foregroundLabels ? undefined : {
             height: tall,
             paint: (around, reach) => {
-              drawAround(around, document.body, { left: box.left - padX, top: box.top - padTop, width: root.offsetWidth + 2 * padX, height: root.offsetHeight + padTop + padBottom }, reach, {
+              reflect?.(around, document.body, { left: box.left - padX, top: box.top - padTop, width: root.offsetWidth + 2 * padX, height: root.offsetHeight + padTop + padBottom }, reach, {
                 skip: (el) => el === canvas || el.hasAttribute('data-glass-skip'),
                 onStale: () => {
                   view.dirty = true
@@ -679,7 +689,7 @@ export function GlassLens({ value, orientation, disabled = false, foregroundLabe
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
     }
-  }, [disabled, orientation, foregroundLabels])
+  }, [disabled, orientation, foregroundLabels, renderer, reflect])
 
   useLayoutEffect(() => {
     syncRef.current?.(true)

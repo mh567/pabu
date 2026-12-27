@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v496');
+            assert.equal((await res.json()).cache,'pabu-v532');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -1391,4 +1391,26 @@ test('组件报错并触发核心回退时，不重复构建基础网格',async(
     });
     assert.equal(writes.length,1);
     assert.ok(writes[0][0].includes('原书签'));
+});
+
+test('V3 慢偏好先保留时钟布局，访客编辑只跟随本轮结果',async()=>{
+    for(const guestEditing of [true,false]){
+        const defaults=Promise.withResolvers();
+        const window={__pabuSiteDefaults:defaults.promise};
+        const document={readyState:'loading',addEventListener(){},documentElement:{dataset:{}}};
+        vm.runInNewContext(read('app.js').replace('    let app;', '    window.App = App; let app;'),
+            {window,document,TextEncoder,setTimeout,clearTimeout,localStorage:{getItem:()=> '0'}});
+        let refreshed=0;
+        const app=Object.assign(Object.create(window.App.prototype),{
+            v3:true,localRevision:1,syncGuestEditEntry(){refreshed++}
+        });
+        await app.applySiteDefaults(Date.now()-100);
+        assert.equal(document.documentElement.dataset.showClock,'false');
+        assert.equal(app.canEditHome(),false);
+        defaults.resolve({showClock:true,guestEditing});
+        await defaults.promise;
+        assert.equal(app.canEditHome(),guestEditing);
+        assert.equal(refreshed,1);
+        assert.equal(document.documentElement.dataset.showClock,'false');
+    }
 });

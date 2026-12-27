@@ -1,21 +1,22 @@
-const CACHE = 'pabu-v496';
+const CACHE = 'pabu-v532';
 const ADMIN_STYLE = 'sha384-mBJtTHyEsMHWKQ4KWAY/GY8Cx6oA15n0O5KNenRNXYXybdfSSmWvgoNPYVstNdi7';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=496": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
-    "/core/share-code.js?v=496": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=496": "sha384-rna/o09c08anVUwfzx8EKUm/MEupJy+zOMZ2uWU/w0+nld5gsTVALOxrG60PSurF",
-    "/core/app.js?v=496": "sha384-jcogTI9J4YChTjxvYxn7QldXoJhOm3ossVZi0uth51AVOr8lOTgSVea2yt59j5vd",
+    "/core/navigation-schema.js?v=532": "sha384-dy1Zmem+aZIopan4Rk+1cwkXVJxWUiLOZgb/ymxqwpyvKNm11gpXgcb2ufZssohs",
+    "/core/share-code.js?v=532": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=532": "sha384-rna/o09c08anVUwfzx8EKUm/MEupJy+zOMZ2uWU/w0+nld5gsTVALOxrG60PSurF",
+    "/core/app.js?v=532": "sha384-4Qorgr3f/4d1qbf9uN87F3iLRJzJDN1vHsrYbq0m4P2Gxr+okxufb4tEefNoakIr",
     "/styles.css": "sha384-naXug7g17SjSePCrA8aToH7aHK+g7vlyAZ9TwhWKfxg7YVEggw/CWPbo+VnFdmW3",
     "/themes.css": "sha384-HNzjosnmUL9iD7iy/oGm1g4rgb80SmpWKeZG/frZXSU2BK/4wm/3Xk3Fbz4gUa/W",
     "/home-controls.css": "sha384-LAKz6AOkEjjLHnea1SIys8HI+Q5a0MadLTLVVKA9derxjULnXe2ZUgnvs+anyOIb",
     "/wallpaper.js": "sha384-fyF8vhpUNqQ3xIErZjLUzV332NhF3N3ph33e8dgZAW6wJjqsL/t7pMyNGWgh5AAx",
-    "/index.html": "sha384-E6stWwRI0Det5VaVpNRCyUKc3gR+RJ92MAP+zORdLtdFo3KQRthoJBQ8CLAAnLcP",
-    "/": "sha384-E6stWwRI0Det5VaVpNRCyUKc3gR+RJ92MAP+zORdLtdFo3KQRthoJBQ8CLAAnLcP"
+    "/index.html": "sha384-CEjZ/jvYkaA8DNze3Gg2WF+W2qwFsDT19pXIrin2cRjw+TvXWnUGSLy5dOvVTIyw",
+    "/": "sha384-CEjZ/jvYkaA8DNze3Gg2WF+W2qwFsDT19pXIrin2cRjw+TvXWnUGSLy5dOvVTIyw"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-CUOll/jV4wa97ZqF06Sl3zi1ZaKDHmrPWGL+Zpl+h0mBOKu6o0zDKtTxO9gCT/DT",
-    "/v3/home.js": "sha384-QRBTtr9HtpOeJnHUET/wMVuyNAQN2562LmX+Uj5QocxAhDDXRO0ZgAJpiiT2XqZX",
+    "/v3/home.js": "sha384-78otGOgOL1fJz2m3+3q+apIXcgvjpurTmrTKlxqDyuuU7ybnmjugk+HYkp1NovQk",
+    "/v3/optics.js": "sha384-vCSs1Hlcqf4eb9lsyY7Ki4k9TZAKjkKLA5hKLNizX+hyUE2CkugHzh6ScrNpRRwz",
     "/v3/home.css": "sha384-7x7Ng66aMzx93pjE+rLpEnqoK3zVOvKXwB+AxB7RDoKXqcnhfJduWI4lmG69sCC2",
     "/v3/share.css": "sha384-xHtqi3XVFRY5dTSSgBJhEhFHgPR+0fbdf8SQR+haP2BDYOzedCCjXj+DYqvv7diI",
     "/v3/ui.css": "sha384-Oa6uLfeKVHxBzj/2oEaVjqfrlavHAtYzbn5TNHHhsRGo5iSo3pWqBDATIiPpyTNh",
@@ -26,13 +27,17 @@ const V3 = {
 let warming;
 async function warmV3() {
     warming ??= caches.open(CACHE).then(async cache => {
-        const missing = [];
+        const missing = [], optional = [];
         for (const [path, integrity] of Object.entries(V3)) {
             const request = new Request(new URL(path, self.location.origin), { integrity, cache: 'no-cache' });
             const hit = await cache.match(request);
-            if (!hit || !await matchesDigest(hit, integrity)) missing.push(request);
+            if (!hit || !await matchesDigest(hit, integrity)) {
+                // 动效缺件时仍可离线搜索和切换分类。
+                (path === '/v3/optics.js' ? optional : missing).push(request);
+            }
         }
         if (missing.length) await cache.addAll(missing);
+        if (optional.length) await cache.addAll(optional);
     }).finally(() => { warming = null; });
     return warming;
 }

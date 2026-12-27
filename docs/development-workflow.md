@@ -16,6 +16,10 @@
 
 ## 个人存储与静态入口
 
+首页性能初测使用 502，保留 503 至 506。第二轮使用 508，恢复演练预留 509，510 至 512 用于合成切换。传输优化试验使用 514、520，分别保留其后四个代号。提速开发缓存 526，恢复演练预留 527，528 至 530 用于合成切换。v0.10.13 本地候选缓存 532，恢复演练预留 533，534 至 536 用于合成切换。
+
+- V3 构建会同时生成 home.js 与 optics.js。完成静态改动或版本切换后执行 `node scripts/storage-shell.cjs`，该命令在更新清单后生成 `lib/precompressed/` 内的 Brotli 和 gzip 文件。用 `node --test tests/precompressed.test.js` 校验。单独制作只读、兼容与恢复副本时，不覆盖正式压缩件，服务端自动识别不匹配的副本并回退。
+
 - 修改 public/index.html、navigation-schema.js、share-code.js、local-navigation.js、app.js、styles.css、admin.css、themes.css 或 wallpaper.js 后，执行 `node scripts/storage-shell.cjs` 更新首页标记和 public/sw.js 的完整性清单。该命令使用已有 esbuild，生成 public/core 下的 navigation-schema.js、share-code.js、local-navigation.js 和 app.js，连同首页内载荷一起逐项核验。发布白名单应包含四个新文件，原 public 根目录脚本仍保留。脚本同时从 public/admin.css 中的 `/* home */` 至 `/* /home */` 区段生成 public/home-controls.css，媒体条件写在起始标记的 home 后。共享控件修改源区段并核对生成文件，避免手改产物。首页样式失败回退由同一流程生成，各包同时读取 public/themes.css 中 `/* home controls */` 后的控件规则和 public/styles.css 中 `/* home touch */` 后的触屏规则。两段均延伸至文件末尾，其他样式应放在标记前。保持响应字节与构建产物一致，避免代理改写。开发清单版本由脚本的 development 指定。切换发布时另取新代号，并核对对应版本测试。禁止用同一缓存代号覆盖已发布的不同版本。
 - 执行 `node --test tests/storage-version.test.js`。旧写入器夹具来自 7064d2a 的 public/local-navigation.js，只在隔离模拟中执行。生产目录只包含 public 资源。
 - 在切换前保留已验证的整套静态目录和清单。执行 `node scripts/storage-shell.cjs --rollback tmp/pabu-readonly` 创建全新目录，父目录应已存在。只读版本使用独立缓存代号。需要应急回退时整体切换静态资源并核对入口及缓存，不单独覆盖脚本。恢复正常服务时使用完整的版本 2 兼容包并切换缓存代号。保留用户草稿及所有本地数据库，避免部署仅支持版本 1 的历史写入器。已打开页面需用户保存或导出后自行切换。
@@ -38,9 +42,9 @@ v0.10.10 经典触控修复候选缓存为 334，恢复演练预留 335，336 �
 
 ```sh
 mkdir tmp/pabu-shell
-node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 496
-node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 496
-node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 497
+node scripts/storage-shell.cjs --rollback tmp/pabu-shell/readonly 526
+node scripts/storage-shell.cjs --compat tmp/pabu-shell/compat 526
+node scripts/storage-shell.cjs --restore tmp/pabu-shell/normal 527
 ```
 
 脚本在父目录创建 .pabu-v 开头的独占登记文件，已登记或构建中断的代号均需更换。跨构建机或跨目录仍需核对实际发布台账。归档每套目录外的 SHA-256 文件清单，逐项校验并确认兼容包与正常包的 app.js 和 local-navigation.js 一致。仅打包公开静态目录。保留历史只读包与本地数据库，禁止恢复旧写入器或强制刷新已有页面。演练覆盖离线中断、两级回退及恢复。按下方隔离环境运行 `node --test tests/browser/active-rollback.cjs`，核对新版、经典、排队保存、只读接管后离线拒写和恢复后手动重试。另核对双标签分别导出草稿、兼容页保存和恢复页冲突。

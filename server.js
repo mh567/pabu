@@ -476,6 +476,8 @@ app.use('/api', (req, res, next) => {
     next();
 });
 
+app.use(require('./lib/precompressed').precompressed(config.rootDir));
+
 const publicIndex = path.join(config.rootDir, 'public', 'index.html');
 app.get(['/admin', '/admin/', '/classic', '/classic/', '/classic/admin', '/classic/admin/'], (req, res) => res.sendFile(publicIndex));
 
@@ -800,9 +802,16 @@ async function init() {
     });
 }
 
+// 仅复用公开正文。每次查库核对修订，其他进程发布、事务回滚和回执重放均以实际提交为准。
+let publicNavigation;
 app.get('/api/config', publicReadLimit, (req, res) => {
+    if (!publicNavigation || publicNavigation.revision !== navigation.siteRevision()) {
+        const { config, revision } = navigation.read('site');
+        const body = Buffer.from(JSON.stringify(config));
+        publicNavigation = { revision, body, etag: app.get('etag fn')(body) };
+    }
     res.setHeader('Cache-Control', 'no-cache');
-    res.json(navigation.read('site').config);
+    res.set('ETag', publicNavigation.etag).type('json').send(publicNavigation.body);
 });
 
 app.get('/api/icon', createIconHandler(defaultIconService, resolveClientIp));

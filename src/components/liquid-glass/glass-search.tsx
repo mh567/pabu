@@ -245,7 +245,18 @@ function rank(item: GlassSearchItem, typed: string) {
 
 type Row = { key: string; item: GlassSearchItem; layer: GlassSearchLayer; score: number }
 
-export function GlassSearch({
+export function GlassSearch(props: GlassSearchProps) {
+  return <SearchField {...props} Layer={GlassLayer} engineForMotion={getGlassEngine} />
+}
+
+// The detached result panel animates its DOM height and needs no WebGL surface.
+export function DetachedGlassSearch(props: GlassSearchProps) {
+  return <SearchField {...props} detachedResults />
+}
+
+function SearchField({
+  Layer,
+  engineForMotion,
   layers,
   label,
   placeholder,
@@ -266,7 +277,7 @@ export function GlassSearch({
   optics,
   tempo,
   className = '',
-}: GlassSearchProps) {
+}: GlassSearchProps & { Layer?: typeof GlassLayer; engineForMotion?: typeof getGlassEngine }) {
   const { gap: GAP, bodyMin: BODY_MIN, meltMs: MELT_MS } = SEARCH
   const quick = useGlassTempo(tempo) === 'quick'
   const time = detachedResults ? PANEL_MOTION : quick ? SEARCH_QUICK : SEARCH
@@ -460,7 +471,7 @@ export function GlassSearch({
       return moving
     }
     let done = false
-    const engine = getGlassEngine()
+    const engine = engineForMotion?.()
     if (engine) {
       const release = engine.drive((dt) => !done && advance(dt))
       return () => {
@@ -478,7 +489,7 @@ export function GlassSearch({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [goal, open, time, detachedResults])
+  }, [goal, open, time, detachedResults, engineForMotion])
 
   // The placeholder is the field's own text (not the input's), so one too long for the field can
   // flow through it: measured against the room the text has, which narrows as the droplets come out.
@@ -577,7 +588,7 @@ export function GlassSearch({
         className={`group/glass absolute inset-x-0 top-0 h-12 cursor-text rounded-[24px] text-[16px] ${fallback[material]}`}
       >
         {/* The glass layer must be the host's first child. It is shaded for the field's height, however far it has opened. */}
-        {!detachedResults && <GlassLayer material={material} backdrop={backdrop} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />}
+        {!detachedResults && Layer && <Layer material={material} backdrop={backdrop} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />}
         <div ref={clip} data-search-clip="" className="absolute inset-x-0 top-0 h-12 overflow-hidden rounded-[inherit]">
           <div className="flex h-12 items-center gap-2.5 pl-4 transition-[padding] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none" style={{ paddingRight: apart ? room + 8 : 14, transitionDuration: `${apart ? time.rowMs : time.rowBackMs}ms` }}>
             <Lens />

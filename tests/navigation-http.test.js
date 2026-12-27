@@ -128,3 +128,27 @@ test('HTTP: factory defaults and supported legacy bookmarks seed the site naviga
     assert.deepEqual((await (await old.request('/api/admin/navigation', { cookie })).json()).config, migrated,
         '管理员读取与公开读取是同一份站点导航');
 });
+
+test('公开导航条件请求在发布和回执重放后按实际修订重新验证', async t => {
+    const {app,cookie}=await setup(t);
+    const initial=await app.request('/api/config');
+    const tag=initial.headers.get('etag');
+    assert.ok(tag);
+    const config=await initial.json();
+    const check=etag=>app.request('/api/config',{headers:{'If-None-Match':etag,'Cache-Control':'max-age=0'}});
+    assert.equal((await check(tag)).status,304);
+    for(const revision of [1,2]){
+        config.categories[0].name='更新'+revision;
+        const body={config,revision,operationId:'publish-'+revision};
+        assert.equal((await app.request('/api/admin/navigation',{cookie,body})).status,200);
+        const current=await check(tag);
+        assert.equal(current.status,200);
+        assert.equal(current.headers.get('cache-control'),'no-cache');
+        assert.deepEqual(await current.json(),config);
+        assert.equal((await check(current.headers.get('etag'))).status,304);
+    }
+    const replay={config:structuredClone(config),revision:1,operationId:'publish-1'};
+    replay.config.categories[0].name='更新1';
+    assert.equal((await app.request('/api/admin/navigation',{cookie,body:replay})).status,200);
+    assert.deepEqual(await (await app.request('/api/config')).json(),config);
+});

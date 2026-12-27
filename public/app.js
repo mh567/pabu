@@ -648,18 +648,54 @@
         }
 
         async refreshDefaultConfig() {
-            // 已有默认副本时限制首屏等待。超时后只沿用本机记录，迟到的预取结果没有写入路径。
+            // 短等超时后下次给发布更新一次完整的读取机会，避免慢网永久停留在旧副本。
+            const key = 'pabu.v3.retryDefaults';
+            let shortWait = false;
+            if (this.v3) {
+                try {
+                    shortWait = !localStorage.getItem(key);
+                    if (!shortWait) localStorage.removeItem(key);
+                } catch {}
+            }
             let timer;
             try {
                 return await Promise.race([
                     window.__navPabuConfigPromise || API.get('/api/config'),
                     new Promise((_, reject) => {
-                        timer = setTimeout(() => reject(new Error('站点默认配置读取超时')), 3000);
+                        timer = setTimeout(() => {
+                            if (shortWait) {
+                                try { localStorage.setItem(key, '1'); } catch {}
+                            }
+                            reject(new Error('站点默认配置读取超时'));
+                        }, shortWait ? 160 : 3000);
                     })
                 ]);
             } finally {
                 clearTimeout(timer);
             }
+        }
+
+        async applySiteDefaults(started) {
+            const defaults = window.__pabuSiteDefaults;
+            if (!defaults) return;
+            let clock;
+            if (this.v3 && this.localRevision > 0) {
+                try { clock = localStorage.getItem('pabu.v3.siteClock'); } catch {}
+            }
+            let timer;
+            // 偏好与导航共用启动时间，避免两次等待串行累加。
+            const remaining = Math.max(0, 80 - (Date.now() - started));
+            const current = await (clock === '0' || clock === '1' ? Promise.race([
+                defaults, new Promise(resolve => { timer = setTimeout(() => resolve(null), remaining); })
+            ]) : defaults);
+            clearTimeout(timer);
+            // 只借用上次的时钟布局。访客编辑沿用本轮策略，迟到时不移动书签。
+            this.guestEditing = current?.guestEditing ?? false;
+            document.documentElement.dataset.showClock = String(current ? current.showClock : clock === '1');
+            if (!current) defaults.then(value => {
+                this.guestEditing = value.guestEditing;
+                this.syncGuestEditEntry();
+            });
         }
 
         async loadLocalNavigation() {
@@ -4950,17 +4986,14 @@
                     this.homeGridRestored = false;
                     this.initialSession = this.boundedSessionProbe();
                     this.initialSession.catch(() => {});
+                    const started = Date.now();
                     await this.loadLocalNavigation();
                     if (this.storagePaused) throw new Error('个人存储已暂停');
                     this.migrateConfig();
                     // 首页可以先编辑，云端操作等身份探测和第二次归属核对。
                     this.syncRestoring = true;
                     await this.loadSyncState(true);
-                    if (window.__pabuSiteDefaults) {
-                        const defaults = await window.__pabuSiteDefaults;
-                        this.guestEditing = defaults.guestEditing;
-                        document.documentElement.dataset.showClock = String(defaults.showClock);
-                    }
+                    await this.applySiteDefaults(started);
                     this.applyTheme();
                     this.render();
                 }
