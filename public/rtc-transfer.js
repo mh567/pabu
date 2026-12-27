@@ -309,6 +309,7 @@
             return JSON.parse(JSON.stringify({stages, paths, wait, peak, overlap, written, failures,
                 writeMs:summary(this.trace.writeMs), feedbackMs:summary(this.trace.feedbackMs),
                 interruptedWriteMs:summary(this.trace.interruptedWriteMs),
+                interruptedFeedbackMs:summary(this.trace.interruptedFeedbackMs),
                 suspendedMs:this.trace.suspendedMs, resumeCheckMs:this.trace.resumeCheckMs,
                 firstFeedbackMs:this.trace.firstFeedbackMs,
                 feedbackBytes:this.trace.feedbackBytes || 0, failureStage:this.trace.failureStage,
@@ -647,39 +648,70 @@
             return data.next === cursor;
         }
 
+        async readPoll(token) {
+            // 旧服务默认等 20 秒。额外 5 秒覆盖往返和正文，与建连时限独立。
+            const wait = this.config?.pollTimeoutMs;
+            const budget = Number.isSafeInteger(wait) && wait > 0 ? wait : 20000;
+            const controller = this.pollController = new AbortController();
+            const signal = controller.signal;
+            let timer;
+            try {
+                const cancelled = new Promise((_,reject) => {
+                    signal.addEventListener('abort',()=>reject(Object.assign(new Error('轮询已取消'),{name:'AbortError'})),{once:true});
+                    timer = setTimeout(()=>{
+                        reject(new Error('主轮询超时'));
+                        controller.abort();
+                    },Math.min(2147483647,budget+5000));
+                });
+                return await Promise.race([cancelled,request('/api/rtc/poll',{
+                    token, body:{code:this.code,after:this.after || 0}, signal
+                })]);
+            } finally {
+                clearTimeout(timer);
+                if (this.pollController === controller) this.pollController = null;
+            }
+        }
+
+        async pollBackoff(ms) {
+            // 主轮询与观察请求同时超时时，关闭或替换读者也应立即结束退避。
+            const controller = this.pollController = new AbortController();
+            await new Promise(resolve=>{
+                const timer = setTimeout(resolve,ms);
+                controller.signal.addEventListener('abort',()=>{
+                    clearTimeout(timer);
+                    resolve();
+                },{once:true});
+            });
+            if (this.pollController === controller) this.pollController = null;
+        }
+
         async pollLoop() {
             const token = this.token;
             let warned = false, gapUntil, gapReported = false;
             const reader = this.reader = {};
+            this.pollController?.abort();
             while (!this.closed && !this.finished && token === this.token && reader === this.reader) {
                 let data;
                 try {
-                    this.pollController = new AbortController();
-                    data = await request('/api/rtc/poll', {
-                        token: this.token,
-                        body: { code: this.code, after: this.after || 0 },
-                        signal: this.pollController.signal
-                    });
+                    data = await this.readPoll(token);
                 } catch (error) {
-                    if (token !== this.token || reader !== this.reader) return;
-                    this.pollController = null;
-                    if (this.closed || error.name === 'AbortError') return;
+                    if (token !== this.token || reader !== this.reader || this.closed || this.finished) return;
+                    if (error?.name === 'AbortError') return;
                     if ([403, 404, 410].includes(error.status)) {
                         this.onRoomGone(error);
                         return;
                     }
-                    await delay(error.status === 429 ? 5000 : 1000);
+                    await this.pollBackoff(error.status === 429 ? 5000 : 1000);
                     continue;
                 }
                 if (token !== this.token || reader !== this.reader) return;
-                this.pollController = null;
                 if (this.closed || this.finished) return;
                 if (this.mode === 'send' && this.fallbackActive) {
                     const snapshot = senderSnapshot(data, this.after || 0, this.peerJoined);
                     if (!snapshot) {
                         if (!warned) this.toast('直链接收状态未确认，正在重试。', 'info');
                         warned = true;
-                        await delay(1000);
+                        await this.pollBackoff(1000);
                         continue;
                     }
                     warned = false;
@@ -700,7 +732,7 @@
                         if (!this.link?.opened && !this.link?.stopped) this.onConnectionFailed('信令不连续');
                         this.toast('控制消息未确认，正在从上次位置重试。请与对方核实取件码。','info');
                     }
-                    await delay(gapReported ? 1000 : 200);
+                    await this.pollBackoff(gapReported ? 1000 : 200);
                     continue;
                 }
                 gapUntil = null;
@@ -714,7 +746,7 @@
                         if (token !== this.token || reader !== this.reader) return;
                         if (message.type === 'control') {
                             // Leave the cursor before an unhandled control, including in legacy rooms.
-                            await delay(1000);
+                            await this.pollBackoff(1000);
                             break;
                         }
                         this.failedDescription = this.round;
@@ -1363,7 +1395,9 @@
                 f.dc.send(frame);
                 const now = performance.now();
                 if (!f.lastCredit) this.trace.firstFeedbackMs = now-f.metaAt;
-                else this.sampleTiming('feedbackMs',now-f.lastFeedbackAt);
+                else this.sampleTiming(f.feedbackEpoch === f.freezeCount ? 'feedbackMs' : 'interruptedFeedbackMs',
+                    now-f.lastFeedbackAt);
+                f.feedbackEpoch = f.freezeCount;
                 f.lastFeedbackAt = now;
                 // Transfer IDs and the other credit fields are ASCII.
                 this.trace.feedbackBytes = (this.trace.feedbackBytes || 0)+frame.length;
@@ -1416,12 +1450,14 @@
             f.phase = 'register';
             this.paint({file:this.file,status:'正在确认本次发送…',
                 buttons:[{label:'取消',action:'cancel',danger:true}]});
-            this.started = this.transferring = true;
-            this.transferActive(true);
-            this.requestWakeLock();
             try {
                 const meta = this.encodeFrame('meta',{name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream'});
                 const done = this.encodeFrame('done',{});
+                // register 防重复确认。两帧预检通过后才锁定直连，响应丢失也不解锁。
+                this.transferring = true;
+                this.transferActive(true);
+                this.requestWakeLock();
+                this.started = true;
                 const reply = await this.sendControl('start',{transferId:f.id,mode:f.mode});
                 while (this.owns(f) && f.paused) await f.barrier;
                 if (!this.owns(f)) return;

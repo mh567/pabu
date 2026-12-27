@@ -1729,11 +1729,12 @@ function rtcReady(res) {
 app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.query.v === '2' && rtcAdmissionOpen()) {
-        return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, caps:RTC_CAPS,
+        return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, caps:RTC_CAPS, pollTimeoutMs:RTC_POLL_TIMEOUT_MS,
             iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
     }
     res.json({
         maxFileBytes: RTC_MAX_FILE_BYTES,
+        ...(req.query.v === '2' ? {pollTimeoutMs:RTC_POLL_TIMEOUT_MS} : {}),
         iceServers: buildRtcIceServers()
     });
 });

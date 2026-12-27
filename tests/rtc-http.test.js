@@ -484,3 +484,12 @@ test('PAB-35 旧分片写入失败和数据通道关闭不能中断新接收', a
 });
 
 require('./rtc-repair-inflight.cjs');
+
+for(const mode of ['fixed','']){
+    test('G01 长轮询配置随服务端返回 '+(mode||'兼容'),async t=>{
+        const app=await installation(t,{env:{PABU_RTC_V2:mode,PABU_RTC_POLL_TIMEOUT:'43000'}});
+        await app.start();
+        const config=await (await app.request('/api/rtc/config?v=2')).json();
+        assert.equal(config.pollTimeoutMs,43000);
+    });
+}

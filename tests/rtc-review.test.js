@@ -3634,3 +3634,99 @@ test('F04 首次反馈从 META 计，稳态不含核码等待',async()=>{
     assert.equal(c.diagnostics().writeMs.p95,5);
     c.close({keepRoom:true});
 });
+
+for(const kind of ['request','body','replace','terminal','close']){
+    test('G01 主轮询有界且旧响应不推进游标 '+kind,async()=>{
+        const held=gate(),seen=[],sender=kind==='replace';
+        const role=sender?'sender':'receiver';
+        const messages=(...events)=>events.map((event,i)=>({type:'control',event,seq:i+4}));
+        const snapshot=(...events)=>({messages:messages(...events),role,state:'paired',next:3+events.length,peerPresent:true});
+        let signal;
+        const expected=sender?['peer-left','peer-joined']:kind==='terminal'?['cancelled']:['relay-pending','relay'];
+        const {c,calls,advance,timers}=client(sender?'send':'receive',(call,opts)=>{
+            if(calls.length===1){
+                signal=opts.signal;
+                return kind==='request'?held.promise:{ok:true,json:()=>held.promise};
+            }
+            return Response.json(snapshot(...expected));
+        });
+        Object.assign(c,{after:3,link:{enabled:true,opened:true}});
+        if(kind==='body')c.config.pollTimeoutMs=43000;
+        c.handleControl=m=>{seen.push(m.event);if(seen.length===expected.length)c.finished=true;};
+        const job=c.pollLoop();
+        await tick();
+        const budget=kind==='body'?48000:25000;
+        await advance(budget-1);
+        assert.equal(signal.aborted,false);
+        if(kind==='close')c.close({keepRoom:true});
+        else await advance(budget);
+        assert.ok(signal.aborted);
+        assert.equal(c.after,3);
+        await advance(1000);
+        assert.deepEqual(calls.map(x=>x.after),kind==='close'?[3]:[3,3]);
+        assert.deepEqual(seen,kind==='close'?[]:expected);
+        assert.ok(![...timers.values()].includes(budget));
+        await job;
+        const stale=snapshot('expired');
+        held.resolve(kind==='request'?Response.json(stale):stale);
+        await tick();
+        assert.deepEqual(seen,kind==='close'?[]:expected);
+        assert.equal(c.after,kind==='close'?3:3+expected.length);
+    });
+}
+
+test('G02 本地 META 超限未提交登记，允许显式配对中转',async()=>{
+    let reads=0,uploads=0;
+    const {c,frame,calls,views}=fixedClient('send',()=>Response.json({ok:true,closed:false}));
+    c.pc.sctp.maxMessageSize=160;
+    c.file.name='名'.repeat(80);
+    c.file.slice=()=>{reads++;throw Error('unexpected read');};
+    c.options={onFallback:async()=>{uploads++;}};
+    frame('ready',{mode:'disk',limit:1});
+    await c.startSending();
+    assert.equal(reads+uploads,0);
+    assert.equal(calls.length,0);
+    assert.match(views.at(-1).status,/控制消息/);
+    assert.ok(views.at(-1).buttons.some(b=>b.action==='fallback'));
+    await c.fallback();
+    assert.deepEqual(calls.map(x=>x.message.event),['relay-pending']);
+    assert.equal(uploads,1);
+    c.close({keepRoom:true});
+});
+
+test('G03 跨挂起反馈保留墙钟值，不进入稳态间隔',async()=>{
+    let now=0;
+    const {c,events,frame}=fixedClient('receive',()=>Response.json({state:'pending'}),3,{now:()=>now});
+    c.writable={async write(){now+=5;},async abort(){}};
+    c.streaming=true;
+    c.readyFixed('disk');
+    frame('meta',{size:3});
+    const write=async()=>{c.onChannelMessage(new Uint8Array([1]));await tick();c.credit(c.flow,true);};
+    await write();
+    events.get('freeze')();
+    now+=30000;
+    await c.resumeFixed();
+    await write();
+    now+=12;
+    await write();
+    const m=c.diagnostics();
+    assert.equal(m.feedbackMs.count,1);
+    assert.equal(m.feedbackMs.p95,17);
+    assert.equal(m.interruptedFeedbackMs.count,1);
+    assert.equal(m.interruptedFeedbackMs.max,30005);
+    assert.equal(m.firstFeedbackMs,5);
+    c.close({keepRoom:true});
+});
+
+test('G01 同时超时后主动关闭立即解除主读者退避',async()=>{
+    const {c,advance,timers,calls}=client('receive',()=>new Promise(()=>{}));
+    let done=false;
+    const job=c.pollLoop().then(()=>{done=true;});
+    await advance(25000);
+    c.close({keepRoom:true});
+    await tick();
+    assert.equal(done,true);
+    assert.equal(timers.size,0);
+    assert.equal(calls.length,1);
+    await job;
+});
