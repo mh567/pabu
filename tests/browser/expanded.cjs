@@ -248,3 +248,86 @@ test('两版触屏编辑、登录、策略及下拉命中区',async t=>{
     }
     assert.deepEqual(failures,[]);
 });
+
+for(const width of [1440,390])test('后台概览、快照恢复与默认引擎禁用状态 '+width,async t=>{
+    const s=await installation(t),pass=require('node:crypto').randomUUID()+'Z0!';
+    fs.writeFileSync(s.dir+'/.admin-password.json',JSON.stringify({passwordHash:await require('bcrypt').hash(pass,4)}));
+    await s.start();
+    const b=await chromium.launch();t.after(()=>b.close());
+    const c=await b.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,isMobile:width===390,serviceWorkers:'block',deviceScaleFactor:2});
+    const p=await c.newPage();p.setDefaultTimeout(8000);
+    const el=x=>p.locator(x),click=x=>width===390?el(x).tap():el(x).click(), submit=()=>click('.ui-dialog button[type=submit]');
+    const shot=name=>process.env.PABU_EVIDENCE && p.screenshot({path:path.join(process.env.PABU_EVIDENCE,name+'-'+width+'.png')});
+    await p.goto(s.base+'/admin/');
+    try{
+        await el('.ui-dialog input[type=password]').fill(pass);
+        await submit();
+        await click('#adminTabOverview');
+        await c.checkIdle();
+        const response=p.waitForResponse(r=>r.url().endsWith('/api/health'));
+        await click('#refreshOverview');
+        assert.equal((await response).status(),200);
+        await c.checkIdle();
+        assert.ok((await el('#adminOverview').innerText()).length>12);
+        console.log(width,'088 089 090');
+        await click('#adminTabSite');
+        await click('[data-site-view=list]');
+        const filter=el('input[aria-label="搜索名称或分类"]');
+        await filter.fill('zzz-unmatched');
+        await shot('site-empty');
+        await filter.fill('');
+        await click('[data-site-view=canvas]');
+        await el('#siteGrid').waitFor();
+        console.log(width,'092 093');
+        await click('#adminTabData');
+        const file=p.waitForEvent('download');
+        await click('#siteSnapshotExport');
+        const snap=JSON.parse(fs.readFileSync(await (await file).path(),'utf8'));
+        assert.equal(snap.kind,'pabu-site');
+        const original=snap.config.categories[0].name;
+        snap.config.categories[0].name='临时分类';
+        await el('#siteSnapshotFile').setInputFiles({name:'snapshot.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(snap))});
+        await el('.ui-dialog').waitFor();
+        await shot('snapshot');
+        await submit();
+        await p.waitForFunction(()=>app.siteConfig.categories[0].name==='临时分类');
+        await click('#siteReinstate');
+        await submit();
+        await p.waitForFunction(name=>app.siteConfig.categories[0].name===name&&!app.originalSiteDraft,original);
+        console.log(width,'116 117 118');
+        await click('#adminTabSettings');
+        if(!await el('#addEngine').isVisible())await click('[aria-controls=enginesSection]');
+        await click('#addEngine');
+        const fields=el('.ui-dialog input');
+        await fields.nth(0).fill('测试一');
+        await fields.nth(1).fill('https://example.test/?q=');
+        await shot('engine-add');
+        await submit();
+        const row='#enginesEditor .devrow:last-child';
+        await el(row+' span').filter({hasText:'测试一'}).waitFor();
+        await click(row+' button:first-of-type');
+        await fields.first().fill('测试二');
+        await submit();
+        await el(row+' span').filter({hasText:'测试二'}).waitFor();
+        console.log(width,'121 122');
+        await click('#defaultEngineSelectButton');
+        await click('#defaultEngineSelectMenu [role=option]:last-child');
+        await p.waitForFunction(()=>app.siteConfig.searchEngine===app.siteConfig.searchEngines.at(-1).id);
+        assert.ok(await el(row+' button:last-child').isDisabled());
+        assert.ok(await el('#enginesEditor .devrow:first-child button:last-child').isEnabled());
+        await click('#defaultEngineSelectButton');
+        await click('#defaultEngineSelectMenu [role=option]:first-child');
+        await click(row+' button:last-child');
+        await submit();
+        await p.waitForFunction(()=>!app.siteConfig.searchEngines.some(e=>e.name==='测试二'));
+        console.log(width,'123 124');
+    }finally{
+        if(await el('.ui-dialog').isVisible())await p.keyboard.press('Escape');
+        if(await el('#cancelBtn').isVisible()){
+            await click('#cancelBtn');
+            await p.waitForTimeout(250);
+            if(await el('.ui-dialog').isVisible())await submit();
+        }
+        await c.checkIdle();
+    }
+});
