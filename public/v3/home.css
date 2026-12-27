@@ -162,6 +162,9 @@
     color:var(--pabu-pop-solid);background:var(--pabu-pop-ink)
 }
 :root[data-edition=v3] #syncDialog .sync-dialog .sync-actions .btn:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+/* 立即同步在指针贴边时也保持命中边界，按下反馈用内描边。 */
+:root[data-edition=v3] #syncDialog #syncNow{transform:none;scale:none}
+:root[data-edition=v3] #syncDialog #syncNow:enabled:active{box-shadow:inset 0 0 0 2px currentColor}
 :root[data-edition=v3] #syncDialog .sync-dialog .sync-devices summary{
     list-style:none;display:flex;align-items:center;justify-content:space-between
 }

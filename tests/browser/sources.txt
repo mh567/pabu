@@ -155,6 +155,7 @@ tests/browser/site-admin.cjs
 tests/browser/site-editor.cjs
 tests/browser/sources.txt
 tests/browser/sync-governance.cjs
+tests/browser/sync-now.cjs
 tests/browser/sync-space.cjs
 tests/browser/themes.cjs
 tests/browser/transfer-flows.cjs
