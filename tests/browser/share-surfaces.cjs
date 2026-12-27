@@ -18,11 +18,24 @@ async function contrast(p,el,name,pseudo=null){
     const old=await el.getAttribute('style');
     let bg;
     try{
-        await el.evaluate(e=>e.style.setProperty('-webkit-text-fill-color','transparent','important'));
+        await el.evaluate(e=>{
+            if (!matchMedia('(forced-colors: active)').matches)
+                return e.style.setProperty('-webkit-text-fill-color','transparent','important');
+            const mask=document.createElement('span');
+            mask.dataset.measureInk='';
+            mask.style.visibility='hidden';
+            mask.append(...e.childNodes);
+            e.append(mask);
+        });
         await settle(p);
         bg=PNG.sync.read(await p.screenshot());
     }finally{
-        await el.evaluate((e,old)=>old===null?e.removeAttribute('style'):e.setAttribute('style',old),old);
+        await el.evaluate((e,old)=>{
+            const mask=e.querySelector(':scope > [data-measure-ink]');
+            if(mask)mask.replaceWith(...mask.childNodes);
+            if(old===null)e.removeAttribute('style');
+            else e.setAttribute('style',old);
+        },old);
         await settle(p);
     }
     const y=a=>[.2126,.7152,.0722].reduce((s,w,i)=>{
@@ -146,4 +159,109 @@ for(const edition of ['classic','liquid'])test('文件中转及再次保存 '+ed
         await shot(r,'saved-'+edition);
     }finally{await clearReceipt(r,f);}
     assert.ok(same&&checks.every(Boolean));
+}));
+
+for (const width of [320, 390, 768, 1440]) test('失效取件对比度 ' + width, async t => {
+    const {installation} = require('../helpers/installation');
+    const {chromium} = require('../helpers/browser-host.cjs');
+    const site = await installation(t);
+    await site.start();
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const checks = [];
+    for (const mode of ['initial','light','dark','reduce','forced']) {
+        const touch = width < 1440;
+        const context = await browser.newContext({
+            viewport:{width,height:({320:568,390:844,768:1024,1440:900})[width]},hasTouch:touch,isMobile:touch,serviceWorkers:'block',
+            colorScheme:mode==='dark'?'dark':'light',forcedColors:mode==='forced'?'active':'none'
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(6000);
+        if (mode==='reduce') {
+            const cdp = await context.newCDPSession(page);
+            await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+            assert.ok(await page.evaluate(()=>matchMedia('(prefers-reduced-transparency: reduce)').matches));
+        }
+        for (const kind of ['file','text']) {
+            const route = kind==='file'?'/f/demo-000':'/p/'+'a'.repeat(26);
+            await page.goto(site.base+route);
+            const back = page.locator('[data-receipt-home]');
+            await back.waitFor();
+            if (mode==='dark'||mode==='light') {
+                await page.evaluate(light=>{
+                    document.documentElement.toggleAttribute('data-tinted',true);
+                    document.documentElement.toggleAttribute('data-wall-light',light);
+                },mode==='light');
+            }
+            await page.evaluate(async()=>{
+                await document.fonts.ready;
+                await Promise.allSettled(document.getAnimations().filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished));
+            });
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+            await settle(page);
+            console.log('entry focus',kind,await page.evaluate(()=>document.activeElement.outerHTML.slice(0,85)));
+            assert.ok(await back.evaluate(e=>e===document.activeElement||
+                document.activeElement.matches('[data-tab=receive][aria-pressed=true]')));
+            const name = [width,mode,kind].join('-');
+            await settle(page);
+            await page.screenshot({path:path.join(out,name+'.png')});
+            checks.push(await contrast(page,page.locator('.error p').last(),name+' detail'));
+            checks.push(await contrast(page,back,name+' back'));
+            if (touch) await back.tap(); else await back.click();
+            await page.waitForURL(site.base+'/');
+            await page.locator('#v3Home .screen').waitFor();
+            await context.checkIdle();
+        }
+    }
+    assert.ok(checks.every(Boolean),'取件失败说明或返回按钮不足 4.5');
+});
+
+for (const width of [1440,390]) test('076 中转独立上限 '+width,()=>withSite('limit'+width,async(site,launch)=>{
+    const touch=width===390;
+    const browser=await launch();
+    const context=await browser.newContext({viewport:{width,height:touch?844:900},hasTouch:touch,isMobile:touch});
+    const page=await context.newPage();
+    page.setDefaultTimeout(8000);
+    const act=selector=>touch?page.tap(selector):page.click(selector);
+    let checked=0, writes=0;
+    const failures=[];
+    await context.route(site.base+'/api/file/limits',route=>{
+        checked++;
+        return route.fulfill({json:{maxFileBytes:4}});
+    });
+    page.on('request',r=>{
+        if(r.url().startsWith(site.base+'/api/file/')&&r.method()!=='GET')writes++;
+    });
+    page.on('requestfailed',r=>{
+        if(r.method()!=='GET')failures.push(r.url()===site.base+'/api/rtc/poll'?'poll':'other');
+    });
+    await page.goto(site.base+'/');
+    await act('#v3Home .shareAction');
+    await act('[data-tab=file]');
+    const picker=page.locator('[data-panel=file] input');
+    const sample={name:'five.txt',mimeType:'text/plain',buffer:Buffer.from('abcde')};
+    // Independent relay without an RTC room, then real RTC to relay fallback.
+    await context.route(site.base+'/api/rtc/config',r=>r.fulfill({status:503,json:{error:'offline'}}),{times:1});
+    await picker.setInputFiles(sample);
+    const error=page.locator('#toast').filter({hasText:/文件过大，单文件上限/});
+    await error.waitFor();
+    assert.equal(checked,1);
+    await error.waitFor({state:'hidden'});
+    await picker.setInputFiles(sample);
+    await page.locator('.rtc-code').waitFor();
+    await page.waitForFunction(()=>window.RtcTransfer?.active&&!RtcTransfer.opening);
+    const closed=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().startsWith(site.base+'/api/rtc/room/'));
+    await act('[data-action=fallback]');
+    await error.waitFor();
+    assert.ok((await closed).ok());
+    await page.waitForFunction(()=>!window.RtcTransfer.active&&!app.transferActive);
+    await page.evaluate(()=>window.RtcTransfer.termination);
+    await error.waitFor();
+    assert.match(await error.innerText(),/4 B.*直连会话已结束/);
+    assert.equal(checked,2);
+    assert.equal(writes,0);
+    assert.equal(await page.locator('.paste-result').count(),0);
+    await act('.share-shell [data-close]');
+    console.log('076 relay', {checked,writes,failures});
+    assert.ok(failures.every(kind=>kind==='poll'));
 }));

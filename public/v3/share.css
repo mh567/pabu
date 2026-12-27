@@ -191,3 +191,29 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 :root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary {background:var(--text);color:var(--pabu-pop-solid)}
 :root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible {outline-color:var(--text)}
 :root body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error,.v3-share [role=alert]) {color:light-dark(#81152a,#ffd2d9)}
+
+/* 直开失效取件时，独立错误卡也使用同一对实色前景和背景。 */
+:root body .share-shell.v3-share .share-desk [data-output] .container .error {
+    background:var(--pabu-pop-solid);
+    color:var(--pabu-pop-ink);
+    border-radius:22px;
+    padding:20px;
+}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error p {color:inherit}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
+    background:var(--pabu-pop-ink);
+    color:var(--pabu-pop-solid);
+    border:1px solid currentColor;
+}
+:root body .share-shell.v3-share .share-desk [data-output] .container .error .btn:focus-visible {
+    outline:2px solid var(--pabu-pop-ink);
+    outline-offset:2px;
+}
+@media (forced-colors: active) {
+    :root body .share-shell.v3-share .share-desk [data-output] .container .error .btn {
+        forced-color-adjust:none;
+        background:ButtonFace;
+        color:ButtonText;
+        outline-color:Highlight;
+    }
+}

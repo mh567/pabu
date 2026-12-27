@@ -7649,9 +7649,9 @@
         async shareFileRelay(file, notifyRelay = null) {
             // 从实时直连回退过来时，任何没走到上传的出口都要告诉对端已取消，
             // 否则接收方会一直停在「等待取件码」。
-            const abortRelay = () => {
+            const abortRelay = notice => {
                 if (typeof notifyRelay === 'function') {
-                    try { notifyRelay(null); } catch {}
+                    try { if (notice) notifyRelay(null, notice); else notifyRelay(null); } catch {}
                 }
             };
             if (!file) return abortRelay();
@@ -7669,8 +7669,9 @@
             }
             if (notifyRelay?.current?.() === false) return;
             if (file.size > limits.maxFileBytes) {
-                this.showToast(`文件过大，单文件上限 ${this.formatBytes(limits.maxFileBytes)}`, 'error');
-                return abortRelay();
+                const notice = `文件过大，单文件上限 ${this.formatBytes(limits.maxFileBytes)}`;
+                this.showToast(notice, 'error');
+                return abortRelay(notice + '。');
             }
 
             const TTL_LABELS = { 5: '5 分钟', 15: '15 分钟', 60: '1 小时', 1440: '1 天' };
