@@ -218,6 +218,8 @@ V3 的个人壁纸使用独立 IndexedDB `pabu-wallpaper`，对象仓库 `wall` 
 
 ## RTC 首版协议契约
 
+在 server.js 同目录创建空文件 `.rtc-v2-disabled` 可立即停止新配对协商新版能力，已配对传输和结果查询继续运行。删除标记恢复启动配置。重启会丢失内存会话。
+
 服务端 PABU_RTC_V2 仅接受 signal2 或 fixed，其他值关闭新配对能力。客户端从 config?v=2 取得能力，room 与 join 声明 caps 与可选 policy。缺失能力的旧端沿用旧文件协议和配置。仅 signal2 仍发送旧文件控制帧。fixed 允许双方共同协商 signal2、credit1、receipt1，后两项成组。任一方指定 direct-only 时三方必须支持 signal2 且禁止中继。实验能力不参与。
 
 join 和 peer-joined 共享 pairSeq（发送队列加入事件号）、generation 0、policy 和交集。新接收者从 receiverBaseSeq 轮询，双方用 after 确认已消费的服务端 seq。换人清队列保留 seq，发送端仅允许队首 peer-left 跨缺口。代次内各方向 tx 从描述 1 开始，候选从 2 连续递增。例见 tests/rtc-v2.test.js。控制事件不占 tx。换人作废原配对和接收令牌。
