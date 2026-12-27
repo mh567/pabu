@@ -63,6 +63,8 @@ test('R03 R07 R08 result retained across sweep, reuse and conflict',()=>{
         assert.equal(send(received,undefined,b).closed,true);
         assert.throws(()=>send({...received,outcome:'download_requested'},undefined,b),{status:409});
     }
+    now=180000;
+    assert.equal(s.result(ref,a.token).state,'unknown');
     now=181000;
     assert.equal(s.result(ref,b.token).state,'unknown');
     assert.equal(createRtcSessionStore({caps}).result(ref,a.token).state,'unknown');
@@ -105,7 +107,7 @@ test('B07 isolated HTTP v2 config, gap, start, terminal, cleanup', async t=>{
     await post(start);await post(start);
     assert.equal((await call('poll',{code,after:0},b.token)).messages.length,2);
     await post(received,undefined,b.token);
-    for(const seconds of [61,119,121,179,181]){
+    for(const seconds of [61,119,121,179,180,181]){
         clock(570000+seconds*1000);
         const result=await call('result',ref,a.token);
         assert.equal(result.state,seconds<180?'finished':'unknown');
@@ -224,7 +226,7 @@ test('R11 observer HTTP preserves peer-left for the next consuming poll',async t
     }
 });
 
-test('C07 capability changes require restart and do not preserve live rooms or results',async t=>{
+test('C07 capability drain preserves live rooms and results until restart',async t=>{
     const env={PABU_RTC_V2:'fixed'};
     const app=await installation(t,{env});
     await app.start();
@@ -239,6 +241,20 @@ test('C07 capability changes require restart and do not preserve live rooms or r
     const ref={code:a.code,pairSeq:b.pairSeq,generation:0,transferId};
     await call('send',{...ref,message:start},a.token);
     await call('send',{...ref,message:received},b.token);
+    const waiting=await call('room',{size:1,caps});
+    const peer=await call('join',{code:live.code,caps});
+    const active={code:live.code,pairSeq:peer.pairSeq,generation:0,transferId};
+    await call('send',{...active,message:start},live.token);
+    fs.writeFileSync(app.dir+'/.rtc-v2-disabled','');
+    assert.equal((await call('config?v=2')).caps,undefined);
+    await call('join',{code:waiting.code,caps,policy:'direct-only'},null,409);
+    assert.equal((await call('join',{code:waiting.code,caps})).caps,undefined);
+    const next=await call('room',{size:1,caps});
+    assert.equal((await call('join',{code:next.code,caps})).caps,undefined);
+    assert.equal((await call('result',ref,a.token)).outcome,'disk_closed');
+    await call('send',{...active,message:received},peer.token);
+    assert.equal((await call('result',active,live.token)).outcome,'disk_closed');
+    fs.unlinkSync(app.dir+'/.rtc-v2-disabled');
     env.PABU_RTC_V2='signal2';
     assert.deepEqual((await call('config?v=2')).caps,caps);
     assert.equal((await call('result',ref,a.token)).outcome,'disk_closed');

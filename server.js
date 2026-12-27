@@ -329,6 +329,13 @@ const RTC_WAITING_TTL_MS = positiveIntEnv('PABU_RTC_WAITING_TTL', 10 * 60 * 1000
 const RTC_ACTIVE_TTL_MS = positiveIntEnv('PABU_RTC_ACTIVE_TTL', 60 * 60 * 1000);
 // TURN 不返回长期凭据：公开的 /api/rtc/config 会把它们交给任何访客。
 // 配置 PABU_RTC_TURN_SECRET 后，按 coturn 的 REST 认证格式生成短期凭据。
+// Local admission brake. Existing pairs keep their negotiated handlers and results.
+function rtcAdmissionOpen() {
+    if (!RTC_CAPS.length) return false;
+    try { fsSync.lstatSync(path.join(__dirname, '.rtc-v2-disabled')); }
+    catch (error) { return error.code === 'ENOENT'; }
+    return false;
+}
 const RTC_CAPS = process.env.PABU_RTC_V2 === 'fixed' ? ['signal2','credit1','receipt1']
     : process.env.PABU_RTC_V2 === 'signal2' ? ['signal2'] : [];
 const RTC_TURN_SECRET = process.env.PABU_RTC_TURN_SECRET || '';
@@ -795,7 +802,7 @@ async function init() {
     });
     await transferStore.ready();
     rtcSessions = createRtcSessionStore({
-        caps: RTC_CAPS,
+        caps: RTC_CAPS, admissionOpen: rtcAdmissionOpen,
         limits: {
             maxFileBytes: RTC_MAX_FILE_BYTES,
             pollTimeoutMs: RTC_POLL_TIMEOUT_MS,
@@ -1721,7 +1728,7 @@ function rtcReady(res) {
 
 app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.query.v === '2' && RTC_CAPS.length) {
+    if (req.query.v === '2' && rtcAdmissionOpen()) {
         return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, caps:RTC_CAPS,
             iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
     }

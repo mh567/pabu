@@ -3356,3 +3356,50 @@ test('B01 R11 legacy fallback commits only dispatched messages and both relay ch
     assert.equal(await verify(),true);
     assert.deepEqual(second.calls.map(r=>[r.after,r.observe]),[[1,true],[1,true]]);
 });
+
+test('修订B P1-01 通道打开使排队和迟到的 ICE 退出建连预算',async()=>{
+    const ack=gate();
+    const {c}=client('send',call=>call.tx?ack.promise:Response.json({policy:'direct-or-turn',generation:0,iceServers:[]}));
+    c.pairSeq=1;
+    c.installPair({caps:['signal2'],generation:0,pairSeq:1,policy:'direct-or-turn'});
+    const link=c.link;
+    await link.config;
+    c.queueSignal({type:'offer',sdp:'v=0'});
+    c.queueSignal({type:'candidate',candidate:{candidate:'candidate:queued'}});
+    await tick();
+    c.pc={get localDescription(){return null;}};
+    c.dc=channel();
+    const open=c.onChannelOpen();
+    c.pc=null; // 隔离异步核码，本例只观察打开事件同步建立的边界
+    await open;
+    c.deadline=-1;
+    ack.resolve(Response.json({},{status:503}));
+    c.queueSignal({type:'candidate',candidate:{candidate:'candidate:late'}});
+    await link.tail;
+    assert.equal(link.stopped,undefined);
+    assert.equal(c.dc.readyState,'open');
+});
+test('修订B P2-02 描述前候选溢出显式失败',()=>{
+    const {c,views}=client();
+    c.link={early:[],tx:0};
+    for(let i=0;i<=400;i++)c.queueSignal({type:'candidate',candidate:{candidate:'candidate:'+i}});
+    assert.match(views.at(-1)?.status||'',/候选/);
+});
+test('修订B P2-01 仅直连拒绝与占用分开',async()=>{
+    const {c,notices}=client('send',()=>Response.json({code:'policy',error:'仅直连需要新版双方支持'},{status:409}));
+    c.active=false;
+    c.getConfig=async()=>c.config;
+    assert.equal(await c.receive('12345'),false);
+    assert.match(notices.at(-1),/仅直连/);
+});
+test('修订B P1-04 描述失败后同批和下一批控制事件仍由唯一读者消费',async()=>{
+    const events=[];
+    const {c}=client('receive',({after})=>Response.json({role:'receiver',state:'paired',peerPresent:true,
+        next:after?3:2,messages:after?[{type:'control',event:'relay',seq:3}]:
+        [{type:'offer',tx:1,generation:0,pairSeq:1,seq:1},{type:'control',event:'relay-pending',seq:2}]}));
+    Object.assign(c,{after:0,pairSeq:1,link:{enabled:true,rx:0},handleOffer:async()=>{throw Error('fixture');},
+        handleControl:m=>{events.push(m.event);if(m.seq===3)c.finished=true;}});
+    await c.pollLoop();
+    assert.deepEqual(events,['relay-pending','relay']);
+    assert.equal(c.after,3);
+});

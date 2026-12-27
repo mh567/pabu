@@ -381,19 +381,21 @@
 
         queueSignal(message) {
             const link = this.link;
-            if (link.stopped) return;
+            if (link.stopped || link.opened) return;
             if (link.strict && /\btyp\s+relay\b/i.test(message.sdp || message.candidate?.candidate)) {
                 return this.onConnectionFailed('仅直连禁止中继');
             }
             if (!link.tx && message.type === 'candidate') {
-                if (message.candidate && link.early.length < 400) link.early.push(message);
+                if (!message.candidate) return;
+                if (link.early.length >= 400) return this.onConnectionFailed('描述前网络候选过多，请重新配对');
+                link.early.push(message);
                 return;
             }
             if (!this.uniqueIce(link,message)) return;
             const {code,token,pairSeq} = link.binding;
             const tx = ++link.tx;
             const body = {code,pairSeq,generation:0,tx,message};
-            const current = () => link === this.link && !link.stopped && !this.closed && link.binding.matches();
+            const current = () => link === this.link && !link.opened && !link.stopped && !this.closed && link.binding.matches();
             link.tail = link.tail.then(async () => {
                 for (let n=0; current() && n<3; n++) {
                     const remaining = this.deadline-performance.now();
@@ -561,6 +563,7 @@
                 joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config) } });
             } catch (error) {
                 if (error.status === 404) this.toast('取件码不存在或已过期', 'error');
+                else if (error.status === 409 && error.code === 'policy') this.toast('仅直连需要新版双方支持', 'error');
                 else if (error.status === 409) this.toast('这个取件码已被接收方使用', 'error');
                 else this.toast(error.message || '加入会话失败', 'error');
                 return false;
@@ -673,8 +676,14 @@
                     if (reliable && message.seq <= this.after) continue;
                     try { await this.handleSignal(message); }
                     catch {
-                        if (token === this.token && reader === this.reader) this.onConnectionFailed('连接描述处理失败');
-                        return;
+                        if (token !== this.token || reader !== this.reader) return;
+                        if (message.type === 'control') {
+                            // Leave the cursor before an unhandled control, including in legacy rooms.
+                            await delay(1000);
+                            break;
+                        }
+                        this.failedDescription = this.round;
+                        this.onConnectionFailed('连接描述处理失败');
                     }
                     if (reader !== this.reader || token !== this.token) return;
                     if (Number.isSafeInteger(message.seq) && message.seq > (this.after || 0)) this.after = message.seq;
@@ -689,6 +698,7 @@
         async handleSignal(message) {
             if (!message || typeof message !== 'object') return;
             const link = this.link;
+            if (message.type !== 'control' && this.failedDescription != null && this.failedDescription === this.round) return;
             if (link?.enabled && message.type !== 'control') {
                 if (link.stopped || message.generation !== 0 || message.pairSeq !== this.pairSeq || message.tx <= link.rx) return;
                 if (message.tx !== link.rx+1 || (message.tx === 1) === (message.type === 'candidate')) throw Error('信令顺序无效');
@@ -1011,6 +1021,7 @@
         }
 
         async onChannelOpen() {
+            if (this.link) this.link.opened = true;
             this.mark('open');
             this.clearIceTimer();
             const { pc, dc } = this;
