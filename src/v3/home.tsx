@@ -446,6 +446,7 @@ function Home({app,root,revision,onReady}) {
     const [group,filter] = useState(null)
     const [fold,collapse] = useState([])
     const searchText=useRef('')
+    const navigatedResults=useRef(false)
     const [hint,suggest] = useState('')
     const [searchKey,resetSearch] = useState(0)
     const [prefs,update] = useState(() => ({
@@ -600,9 +601,14 @@ function Home({app,root,revision,onReady}) {
     const layers=useMemo(()=>[
         {label:'本地书签',value:'local',icon:<Icon id="book"/>,items:data.sites.map(s=>({
             value:s.id,label:s.name,description:s.group,keywords:[s.group,s.url]}))},
-        {label:engine.name,value:'web',icon:<Icon id="web"/>,search:async q=>[{label:'搜索网页「'+q+'」',value:q}]}
-    ],[data,engine])
+        {label:engine.name,value:'web',icon:<Icon id="web"/>,search:async q=>{
+            // 本站领取链接包含凭据，不能把它作为网页搜索目标。
+            if(/^https?:\/\//i.test(q.trim())&&app.parsePickup(q))return []
+            return [{label:'搜索网页「'+q+'」',value:q}]
+        }}
+    ],[data,engine,app])
     function query(value) {
+        navigatedResults.current=false
         searchText.current=value.trim()
         suggest(value.startsWith('>')?'text':value.startsWith('》')?'file':app.resolvePickup(value).active?'pickup':'')
     }
@@ -623,7 +629,6 @@ function Home({app,root,revision,onReady}) {
         }
     }
     function action(item,layer) {
-        if(hint) return openShare(hint)
         if(layer.value==='web'){
             byId('searchInput').value=item.value
             app.search()
@@ -1303,8 +1308,15 @@ function Home({app,root,revision,onReady}) {
             <button className="engine" title={engine.name} aria-label={'切换搜索引擎，当前为'+engine.name} aria-haspopup="dialog" aria-expanded={panel==='切换引擎'} onClick={()=>show('切换引擎')}>
                 <span>{engine.name}{quick&&<small>仅下次</small>}</span><Icon id="right"/>
             </button>
-            <div className="find" ref={input} onKeyDownCapture={e=>{
-                if(!hint||e.nativeEvent.isComposing||!['Escape','Enter'].includes(e.key))return
+            <div className="find" ref={input} onBlur={()=>{navigatedResults.current=false}} onKeyDownCapture={e=>{
+                if(!hint||e.nativeEvent.isComposing)return
+                // 初始高亮不代表用户选择。方向键选过结果后交给列表处理回车。
+                if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+                    navigatedResults.current=!!e.currentTarget.querySelector('[role=option]')
+                    return
+                }
+                if(e.key==='Enter'&&navigatedResults.current&&e.currentTarget.querySelector('[role=option]'))return
+                if(e.key!=='Escape'&&e.key!=='Enter')return
                 e.preventDefault();e.stopPropagation()
                 if(e.key==='Escape')suggest('')
                 else openShare(hint)

@@ -5,6 +5,70 @@ const { installation } = require('../helpers/installation');
 const { chromium } = require('../helpers/browser-host.cjs');
 
 const viewports = [[320,568],[390,844],[768,1024],[1440,900]];
+for (const [width,height] of viewports) test('V3 明确选择搜索结果优先于快捷提示 '+width, async t => {
+    const site = await installation(t);
+    await site.start();
+    const config = await (await site.request('/api/config')).json();
+    const bookmark = config.categories[0].bookmarks[0];
+    bookmark.title = '铁路 12306';
+    bookmark.url = site.base+'/rail';
+    const prefix = site.base+'/search?q=';
+    config.searchEngines.forEach(engine => engine.url = prefix);
+    const browser = await chromium.launch();
+    t.after(()=>browser.close());
+    const touch = width <= 768;
+    const ctx = await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+    const requests = [];
+    await ctx.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== site.base) return route.abort();
+        if (url.pathname === '/api/config') return route.fulfill({json:config});
+        if (/^\/api\/(p|file|rtc)\//.test(url.pathname)) requests.push(url.pathname);
+        return route.continue();
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(()=>{
+        window.destinations = [];
+        window.open = url => window.destinations.push(url);
+    });
+    await page.goto(site.base+'/');
+    const input = page.locator('#v3Home .find input');
+    const options = page.getByRole('option');
+    const press = el => touch ? el.tap() : el.click();
+    async function choose(value, target, keyboard=false) {
+        await input.fill(value);
+        await page.locator('#v3Home .shortcuts').waitFor();
+        const row = options.filter({hasText:target === bookmark.url ? '铁路' : '搜索网页'});
+        await row.waitFor();
+        if (keyboard) {
+            await input.press('ArrowDown');
+            assert.equal(await row.getAttribute('aria-selected'), 'true');
+            await input.press('Enter');
+        } else await press(row);
+        await page.waitForFunction(()=>window.destinations.length || document.querySelector('.share-desk'));
+        assert.deepEqual(await page.evaluate(()=>window.destinations.splice(0)), [target]);
+        assert.equal(await page.locator('.share-desk').count(), 0);
+        await page.waitForFunction(el=>el.value === '', await input.elementHandle());
+    }
+    await choose('12306', bookmark.url);
+    for (const value of ['12306','123456','trip-321','>hello','》'])
+        await choose(value, prefix+encodeURIComponent(value));
+    await choose('12306', prefix+'12306', true);
+    assert.deepEqual(requests, []);
+    await input.fill(site.base+'/p/abcdefghijklmnopqrstuvwxyz#123456');
+    await page.locator('#v3Home .shortcuts').waitFor();
+    await page.locator('#v3Home .find').getByText('没有匹配项').waitFor();
+    assert.equal(await options.count(), 0);
+    await input.fill('12306');
+    await input.press('Escape');
+    assert.equal(await input.inputValue(), '12306');
+    await input.fill('》');
+    await input.press('Enter');
+    await page.locator('[data-tab=file][aria-pressed=true]').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.destinations), []);
+});
+
 for (const [width,height] of viewports) test('V3 长列表、搜索和表单保护 ' + width + '×' + height, async t => {
     assert.equal(process.env.PABU_BROWSER_ISOLATED,'1');
     const site = await installation(t);
