@@ -265,3 +265,72 @@ for (const width of [1440,390]) test('076 中转独立上限 '+width,()=>withSit
     console.log('076 relay', {checked,writes,failures});
     assert.ok(failures.every(kind=>kind==='poll'));
 }));
+
+// 同一面板同时命中壁纸和浮层规则时，双向别名会让整组颜色失效。
+for (const width of [1440,390]) test('壁纸收发与帮助浮层 '+width,async t=>{
+    const {installation}=require('../helpers/installation');
+    const {chromium}=require('../helpers/browser-host.cjs');
+    const site=await installation(t);
+    await site.start();
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const touch=width===390;
+    const context=await browser.newContext({viewport:{width,height:touch?844:900},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+    const page=await context.newPage();
+    page.setDefaultTimeout(7000);
+    const home=page.locator('#v3Home');
+    const act=el=>touch?el.tap():el.click();
+    const checks=[];
+    async function palette(panel,label){
+        await panel.waitFor();
+        const missing=await panel.evaluate(async el=>{
+            await document.fonts.ready;
+            await Promise.allSettled(el.getAnimations().filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
+            const style=getComputedStyle(el);
+            return ['--text','--text-secondary','--border','--pabu-glass-ink','--pabu-glass-sub','--pabu-glass-rim']
+                .filter(key=>!style.getPropertyValue(key).trim());
+        });
+        console.log(label,'未解析变量',missing);
+        checks.push(!missing.length);
+    }
+    await page.goto(site.base+'/');
+    for(const [name,color] of [['dark','#161220'],['light','#fffbd0']]){
+        await act(home.locator('[aria-label="偏好设置"]'));
+        const dialog=home.locator('dialog[open]');
+        await act(dialog.getByText('外观与布局',{exact:true}));
+        const png=await page.evaluate(fill=>{
+            const c=document.createElement('canvas');
+            c.width=640;c.height=480;
+            const g=c.getContext('2d');
+            g.fillStyle=fill;g.fillRect(0,0,c.width,c.height);
+            return c.toDataURL().split(',')[1];
+        },color);
+        await dialog.locator('input[type=file]').setInputFiles({name:name+'.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+        await dialog.locator('.wallSetting[aria-busy=false]').waitFor();
+        await home.locator('[data-wall=custom]').waitFor();
+        assert.equal(await page.locator('html[data-wall-light]').count(),Number(name==='light'));
+        await act(dialog.getByText('完成',{exact:true}));
+        await dialog.waitFor({state:'hidden'});
+        await act(home.locator('.shareAction'));
+        const desk=page.locator('.share-shell .share-desk');
+        await palette(desk,name);
+        for(const [tab,selector] of [['text','[data-send]'],['file','[data-file]'],['receive','form button']]){
+            const button=desk.locator('[data-tab='+tab+']');
+            await act(button);
+            assert.equal(await button.getAttribute('aria-pressed'),'true');
+            const action=desk.locator('[data-panel='+tab+'] '+selector);
+            await page.mouse.move(0,0);
+            checks.push(await contrast(page,button,name+' '+tab+' tab'),await contrast(page,action,name+' '+tab+' action'));
+        }
+        await page.screenshot({path:path.join(out,'share-'+name+'-'+width+'.png')});
+        await act(desk.locator('[data-close]'));
+        await desk.waitFor({state:'hidden'});
+        await act(home.getByText('使用说明',{exact:true}));
+        await palette(page.locator('.help-content'),name+' help');
+        checks.push(await contrast(page,page.locator('#helpTitle'),name+' help'));
+        await page.keyboard.press('Escape');
+        await page.locator('.help-content').waitFor({state:'hidden'});
+        await context.checkIdle();
+    }
+    assert.ok(checks.every(Boolean),'壁纸下需解析全部颜色，文字最低对比度 4.5');
+});

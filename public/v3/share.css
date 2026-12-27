@@ -151,7 +151,8 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     color-scheme:light;
     --text:var(--pabu-pop-ink); --text-secondary:var(--pabu-pop-sub); --text-muted:var(--text-secondary);
     --accent:var(--text); --border:var(--pabu-pop-line); --focus:var(--text);
-    --pabu-glass-ink:var(--text); --pabu-glass-sub:var(--text-secondary); --pabu-glass-rim:var(--border);
+    /* 壁纸规则从玻璃变量读取正文和边框，避免反向引用。 */
+    --pabu-glass-ink:var(--pabu-pop-ink); --pabu-glass-sub:var(--pabu-pop-sub); --pabu-glass-rim:var(--pabu-pop-line);
     color:var(--text); background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
     border-radius:var(--pabu-dialog-radius); border:1px solid var(--border);
     backdrop-filter:var(--pabu-dialog-blur); box-shadow:var(--pabu-dialog-shadow);
