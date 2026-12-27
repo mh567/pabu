@@ -104,7 +104,7 @@ for(const [width,height] of [[390,844],[1440,900]])test('固定壁纸跨分区�
     const config=await (await site.request('/api/config')).json();
     config.showBookmarkIcons=true;
     config.categories=[{id:'sample',name:'示例',bookmarks:Array.from({length:120},(_,i)=>({
-        id:'site'+i,title:'网页'+i,url:site.base+'/test/'+i,iconUrl:site.base+'/icon.svg'
+        id:'site'+i,title:'网页'+i,url:site.base+'/test/'+i,iconUrl:site.base+'/pabu.svg'
     }))}];
     await ctx.route(site.base+'/api/config*',r=>r.fulfill({json:config}));
     await page.goto(site.base+'/');

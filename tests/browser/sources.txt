@@ -67,13 +67,11 @@ public/core/app.js
 public/core/local-navigation.js
 public/core/navigation-schema.js
 public/core/share-code.js
-public/favicon.svg
 public/file.html
 public/fonts/Inter-Tight-OFL.txt
 public/fonts/SOURCE.md
 public/fonts/inter-tight-latin-variable.woff2
 public/home-controls.css
-public/icon.svg
 public/index.html
 public/lib/highlight.min.js
 public/lib/qrcode.js
@@ -81,6 +79,8 @@ public/liquid-glass.js
 public/local-navigation.js
 public/manifest.json
 public/navigation-schema.js
+public/pabu-tab.svg
+public/pabu.svg
 public/rtc-transfer.js
 public/share-code.js
 public/share.html

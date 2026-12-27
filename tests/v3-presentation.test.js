@@ -3,6 +3,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const read = file => fs.readFileSync('public/'+file,'utf8');
 
+test('浏览器、安装清单和离线资源共用新版首页 P 标志',()=>{
+    const brand=fs.readFileSync('src/v3/home.tsx','utf8').match(/function Brand\(\)[\s\S]*?<path d="([^"]+)"/)[1];
+    assert.ok(read('pabu.svg').includes('d="'+brand+'"'));
+    assert.match(read('pabu.svg'),/<rect [^>]*fill="#0b1628"/);
+    const tab=read('pabu-tab.svg');
+    assert.ok(tab.includes('d="'+brand+'"'));
+    assert.doesNotMatch(tab,/<rect|background/);
+    assert.match(tab,/stroke="#19191c"[^>]*fill="none"/);
+    assert.match(tab,/@media \(prefers-color-scheme: dark\)\s*\{\s*path\s*\{\s*stroke: #fff;/);
+    for(const file of ['index.html','share.html','file.html']){
+        assert.match(read(file),/<link rel="icon" type="image\/svg\+xml" href="\/pabu-tab\.svg">/);
+    }
+    assert.match(fs.readFileSync('server.js','utf8'),/rel="icon" type="image\/svg\+xml" href="\/pabu-tab\.svg"/);
+    assert.match(read('index.html'),/rel="apple-touch-icon" href="\/pabu\.svg"/);
+    for(const file of ['manifest.json','v3/manifest.json']){
+        assert.deepEqual(JSON.parse(read(file)).icons.map(icon=>icon.src),['/pabu.svg']);
+    }
+    assert.match(read('sw.js'),/const ASSETS = \[[^\]]*'\/pabu\.svg'/);
+    assert.match(read('sw.js'),/const ASSETS = \[[^\]]*'\/pabu-tab\.svg'/);
+    assert.doesNotMatch(read('sw.js'),/'\/(?:favicon|icon)\.svg'/);
+});
+
 test('吸顶按钮与分类按内容居中，仅分类容器可收缩横滚',()=>{
     const css=read('v3/surfaces.css');
     assert.ok(/\.rail \.category\s*\{[^}]*flex:0 1 auto[^}]*width:max-content/.test(css));

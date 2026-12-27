@@ -1822,6 +1822,7 @@ app.get('/p/:code', (req, res) => {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>分享内容</title>
+    <link rel="icon" type="image/svg+xml" href="/pabu-tab.svg">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/admin.css">
     <script type="module">

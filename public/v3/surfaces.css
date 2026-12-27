@@ -167,16 +167,20 @@ dialog.guard33[open]{display:block}
  opacity:clamp(0,calc(1.4 - 1.4 * var(--compact,0)),1);
 }
 .screen .rail{
- --compact:0;--bar:#19191c;--slot:82px;
+ --compact:0;--slot:82px;
+ /* 晨山顶部的蓝灰色。自定义壁纸沿用上传时的取色，滚动只改变图层透明度。 */
+ --bar-tone:212 30%;--bar-light:90%;--bar-alpha:.94;
+ --bar:hsl(var(--bar-tone) var(--bar-light) / var(--bar-alpha));
+ --bar-ink:var(--silver);--bar-button:#ffffff85;--bar-hover:#ffffffbd;--bar-rim:#ffffffb3;
  padding-top:env(safe-area-inset-top);
 }
 .screen .rail::before,.screen .rail::after{
- content:"";position:absolute;left:-100vw;right:-100vw;pointer-events:none;
+ content:"";position:absolute;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;
  opacity:calc(var(--compact) * var(--compact));z-index:-1;
 }
-.screen .rail::before{top:0;bottom:-1px;background:var(--bar)}
+.screen .rail::before{top:0;bottom:0;background:var(--bar)}
 .screen .rail.pinned::before{pointer-events:auto}
-/* 在栏底留出 10px 实色区，再按非线性梯度过渡到壁纸。 */
+/* 在栏底留出 10px 同色区，再按非线性梯度过渡到壁纸。 */
 .screen .rail::after{
  top:100%;height:46px;
  background:linear-gradient(to bottom,var(--bar) 10px,
@@ -187,17 +191,34 @@ dialog.guard33[open]{display:block}
  width:calc(var(--compact) * var(--slot));flex:none;overflow:clip;border-radius:22px;
  margin-right:calc((var(--compact) - 1) * 6px);opacity:var(--compact);
 }
-.screen .compactSlot:not(:has(time)){--slot:44px}
+.screen .rail:has(.compactSlot:not(:has(time))){--slot:44px}
+/* 保持原来的居中轨迹。两侧留白用完后，分类右缘固定。端点恢复原生横滑范围。 */
+@supports (clip-path:inset(0 round 22px)){
+ .screen main:not(.editing) .rail.merging:not(.pinned,.shifted,.near-fit,:focus-within){
+  --occupied:calc((var(--slot) + 6px) * var(--compact));
+  --cut:max(0px,calc(var(--occupied) - 2 * var(--side-room,0px)));
+  --shift:calc((var(--occupied) + var(--cut)) / 2);
+ }
+ .screen main:not(.editing) .rail.merging:not(.pinned,.shifted,.near-fit,:focus-within) .compactSlot{
+  width:var(--slot);margin-right:calc(-1 * var(--slot) - 6px);
+  transform:translateX(calc(var(--shift) - var(--occupied)));
+  clip-path:inset(0 calc(100% * (1 - var(--compact))) 0 0 round 22px);
+ }
+ .screen main:not(.editing) .rail.merging:not(.pinned,.shifted,.near-fit,:focus-within) .category{
+  transform:translateX(var(--shift));
+  clip-path:inset(0 var(--cut) 0 0 round var(--pabu-radius-pill));
+ }
+}
 .screen .compactSearch{
  width:var(--slot);height:44px;display:flex;flex-direction:row-reverse;gap:6px;align-items:center;justify-content:center;
- color:white;background:#ffffff10;border:1px solid #ffffff29;border-radius:var(--pabu-radius-panel);visibility:hidden;
+ color:var(--bar-ink);background:var(--bar-button);border:1px solid var(--bar-rim);border-radius:var(--pabu-radius-panel);visibility:hidden;
 }
 .screen .rail.merging .compactSearch{
  visibility:visible;transform:translateX(calc((var(--compact) - 1) * 100%));
 }
 .screen .rail + .layoutRow,.screen .rail + .manage{margin-top:24px}
 .screen .rail.pinned .category{scroll-padding-inline:8px}
-.screen .compactSearch:hover{background:#ffffff20}
+.screen .compactSearch:hover{background:var(--bar-hover)}
 .screen .compactSearch:focus-visible{outline-offset:-3px}
 .screen .compactSearch svg{width:17px;flex:none}
 /* 留够完整时间的宽度后再淡入数字，避免滚到一半时只显示分钟。 */
@@ -531,7 +552,11 @@ dialog.guard33[open]{display:block}
  --alpha:var(--tab-alpha);padding:2px 5px;gap:0;min-height:48px;
 }
 .screen[data-look=liquid] main:not(.editing) .rail [role=radiogroup]{
- --alpha:calc(var(--tab-alpha) + (1 - var(--tab-alpha)) * var(--compact) * .9)
+ isolation:isolate;
+}
+.screen[data-look=liquid] main:not(.editing) .rail [role=radiogroup]::after{
+ content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+ background:white;opacity:calc(var(--compact) * .9);
 }
 .screen[data-look=liquid] main:not(.editing) .category [role=radio]{
  color:var(--silver);font:500 var(--pabu-text-label)/1.4 "Helvetica Neue","PingFang SC",var(--pabu-font-ui);
@@ -590,6 +615,7 @@ dialog.guard33[open]{display:block}
  .screen[data-look=liquid] .query{margin-inline:clamp(-5px,50% - 145px,0px)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ .screen[data-look=liquid] .rail{--bar-alpha:1}
  .screen[data-look=liquid]{--search-alpha:1!important;--tab-alpha:1!important;--share-alpha:1!important}
 }
 @media(forced-colors:active){
@@ -677,7 +703,10 @@ dialog.guard33[open]{display:block}
 .screen[data-wall=custom] main.editing>section>.site{padding-top:26px}
 .screen[data-wall=custom] main.editing>section .pencil{align-items:start;background:none;top:3px}
 .screen[data-wall=custom] main.editing>section .pencil svg{width:21px;height:21px;padding:3px}
-.screen[data-wall=custom] .rail{--bar:hsl(var(--tone) 16%)}
+.screen[data-wall=custom] .rail{--bar-tone:var(--tone,212 30%);--bar-ink:var(--top-ink)}
+.screen[data-wall=custom]:not([data-bright-top]) .rail{
+ --bar-light:19%;--bar-button:#ffffff17;--bar-hover:#ffffff26;--bar-rim:#ffffff38;
+}
 .screen[data-wall=custom] :is(.editTabs,.editOption,.catHead,.allCats){background:hsl(var(--tone) 14% / .88);color:white}
 .screen[data-wall=custom] dialog{color-scheme:var(--wall-scheme);--ink32:var(--pabu-glass-ink);--panel32:var(--pabu-glass-panel)}
 .screen[data-wall=custom] dialog :is(.importFile,.rows button[aria-pressed=true],.syncChoices button,.plain){

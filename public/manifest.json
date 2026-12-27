@@ -9,7 +9,7 @@
   "theme_color": "#945e4a",
   "icons": [
     {
-      "src": "icon.svg",
+      "src": "/pabu.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

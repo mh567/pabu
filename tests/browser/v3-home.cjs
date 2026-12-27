@@ -19,7 +19,7 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
         id:'cat_'+i, name:'类别'+(i+1),
         bookmarks:Array.from({length:i<2?120:12},(_,j)=>({
             id:'bm_'+i+'_'+j, title:j?'书签'+i+'-'+j:'很长的书签标题'.repeat(6),
-            url:site.base+'/bookmark/'+i+'/'+j, iconUrl:site.base+'/icon.svg'
+            url:site.base+'/bookmark/'+i+'/'+j, iconUrl:site.base+'/pabu.svg'
         }))
     }));
     const browser = await chromium.launch();
@@ -244,7 +244,12 @@ for (const [width,height] of viewports) test('V3 长列表、搜索和表单保�
     await scroll(1600);
     const rail = home.locator('.rail.pinned');
     await rail.waitFor();
-    assert.equal(await rail.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),'rgb(25, 25, 28)');
+    const tint=await rail.evaluate(el=>[
+        getComputedStyle(el,'::before').backgroundColor,
+        getComputedStyle(el.querySelector('.compactSearch')).color,
+        getComputedStyle(el,'::before').backdropFilter
+    ]);
+    assert.deepEqual(tint,['rgba(222, 229, 237, 0.94)','rgb(25, 25, 28)','none']);
     assert.match(await rail.evaluate(el=>getComputedStyle(el,'::after').backgroundImage),/linear-gradient/);
     assert.equal(await progress(),1);
     await scroll(midpoint);

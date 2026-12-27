@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v544');
+            assert.equal((await res.json()).cache,'pabu-v574');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -869,12 +869,26 @@ test('同批连续按分类时受控组件按已提交值去重，末次选择�
 });
 
 test('编辑态短分类保留吸顶高度，回顶或低高度撤销',()=>{
-    const run=homeSource.match(/const sticky=getComputedStyle\(rail\).position==='sticky'[\s\S]*?(?=const y=rail)/)[0];
+    const run=homeSource.slice(homeSource.indexOf('let sticky=false, distance='),homeSource.indexOf('function syncHorizontal()'));
     for(const [scrollY,position,removed] of [[88,'sticky',false],[0,'sticky',true],[88,'relative',true]]){
         let cleared=false;
-        const rail={closest:()=>({style:{removeProperty(){cleared=true;}}})};
-        vm.runInNewContext(run,{window:{scrollY},clippedRail:{current:null},editing:true,rail,getComputedStyle:()=>({position})});
+        let reads=0;
+        const screen={style:{removeProperty(name){assert.equal(name,'min-height');cleared=true;}}};
+        const rail={getBoundingClientRect(){reads++;return {top:0};},
+            classList:{toggle(){},contains:()=>position==='sticky'},style:{setProperty(){}}};
+        const state={window:{scrollY},clippedRail:{current:null},railMotion:{current:null},railTop:{},
+            rail,screen,hero:rail,clock:null,slot:null,frame:0,last:-1,reduced:{matches:true},getComputedStyle:()=>({position})};
+        vm.runInNewContext(run+'\nupdate()',state);
         assert.equal(cleared,removed);
+        if(position==='sticky'&&scrollY){
+            state.window.scrollY+=40;
+            state.update();
+            assert.equal(reads,1,'吸顶后向下滚动跳过测量');
+            state.window.scrollY=0;
+            state.update();
+            assert.equal(reads,2);
+            assert.equal(cleared,true);
+        }
     }
     assert.match(read('v3/surfaces.css'),/@media\(max-height:400px\)\{\s*\.screen \.rail,\.screen \.edit\{position:relative/);
 });

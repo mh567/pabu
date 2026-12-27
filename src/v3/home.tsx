@@ -935,21 +935,44 @@ function Home({app,root,revision,onReady}) {
         }
         // 根据实际位置计算进度，不改变首屏高度，滚动途中反向也不需要重启动画。
         let frame=0, last=-1, previousClock=-1
+        const slot=rail.querySelector('.compactSlot')
+        const box=rail.querySelector('.category')
+        const track=box?.querySelector('[role=radiogroup]')
+        const screen=rail.closest('.screen')
+        let sticky=false, distance=1, dirty=true, pinnedAt=Infinity
+        function invalidate(){
+            dirty=true
+            schedule()
+        }
         function update(){
             if(frame)cancelAnimationFrame(frame)
             frame=0
-            const sticky=getComputedStyle(rail).position==='sticky'
-            if(window.scrollY===0||!sticky)rail.closest('.screen').style.removeProperty('min-height')
-            if(!sticky||clippedRail.current?.landed!==window.scrollY)clippedRail.current=null
+            const scroll=window.scrollY
+            const moving=railMotion.current?.playState==='running'
+            if(!sticky||clippedRail.current?.landed!==scroll)clippedRail.current=null
+            // 已吸顶且仍在下方时，滚动不再需要测量。布局变化和分类切换强制刷新。
+            if(!dirty&&!moving&&scroll>0&&scroll>=pinnedAt)return
+            if(dirty){
+                dirty=false
+                sticky=getComputedStyle(rail).position==='sticky'
+                if(clock)distance=Math.max(1,hero.getBoundingClientRect().top+scroll+80)
+                if(slot&&track){
+                    const spare=rail.clientWidth-track.getBoundingClientRect().width
+                    // 恰好放得下的分类可能在过渡中途开始溢出，需要真实滚动范围。
+                    rail.classList.toggle('near-fit',spare>=0&&spare<(prefs.clock?82:44)+6)
+                    rail.style.setProperty('--side-room',Math.max(0,spare/2)+'px')
+                }
+            }
+            if(scroll===0||!sticky)screen.style.removeProperty('min-height')
             const y=rail.getBoundingClientRect().top
             railTop.current=y
             // translate 不触发 ResizeObserver，逐帧记录到终点，反向切换也从当前位置开始。
-            if(railMotion.current?.playState==='running')schedule()
+            if(moving)schedule()
             const pinned=sticky && y<=0
+            pinnedAt=pinned&&!moving&&(!clock||scroll>=distance)?scroll:Infinity
             const progress=!sticky ? 0 : reduced.matches ? Number(pinned) : ease(1-y/112)
             if(clock){
-                const distance=hero.getBoundingClientRect().top+window.scrollY+80
-                const shrink=sticky&&!reduced.matches ? ease(window.scrollY/Math.max(1,distance)) : 0
+                const shrink=sticky&&!reduced.matches ? ease(scroll/distance) : 0
                 if(shrink!==previousClock)clock.style.setProperty('--shrink',String(shrink))
                 previousClock=shrink
             }
@@ -957,29 +980,41 @@ function Home({app,root,revision,onReady}) {
             last=progress
             rail.classList.toggle('pinned',pinned)
             rail.classList.toggle('merging',progress>0)
-            const slot=rail.querySelector('.compactSlot')
-            if(slot)slot.inert=progress<.85
+            if(slot&&slot.inert!==(progress<.85))slot.inert=progress<.85
             rail.style.setProperty('--compact',String(progress))
             hero.style.setProperty('--compact',String(progress))
         }
         function schedule(){
             if(!frame)frame=requestAnimationFrame(update)
         }
-        refreshRail.current=update
+        // 横滑后的真实可滚动宽度必须保留，避免末项被裁掉。
+        function syncHorizontal(){
+            const shifted=!!box?.scrollLeft
+            if(shifted===rail.classList.contains('shifted'))return
+            const atEnd=shifted&&box.scrollLeft+box.clientWidth>=box.scrollWidth-1
+            rail.classList.toggle('shifted',shifted)
+            if(atEnd)box.scrollLeft=box.scrollWidth
+        }
+        syncHorizontal()
+        box?.addEventListener('scroll',syncHorizontal,{passive:true})
+        refreshRail.current=()=>{dirty=true;update()}
         update()
         window.addEventListener('scroll',schedule,{passive:true})
-        window.addEventListener('resize',schedule)
-        reduced.addEventListener('change',schedule)
-        const observer=new ResizeObserver(schedule)
+        window.addEventListener('resize',invalidate)
+        reduced.addEventListener('change',invalidate)
+        const observer=new ResizeObserver(invalidate)
+        if(track)observer.observe(track)
+        observer.observe(rail)
         observer.observe(rail.parentElement)
         observer.observe(hero)
         return ()=>{
             refreshRail.current=null
             observer.disconnect()
             cancelAnimationFrame(frame)
-            reduced.removeEventListener('change',schedule)
+            box?.removeEventListener('scroll',syncHorizontal)
+            reduced.removeEventListener('change',invalidate)
             window.removeEventListener('scroll',schedule)
-            window.removeEventListener('resize',schedule)
+            window.removeEventListener('resize',invalidate)
         }
     },[root,editing,prefs.clock,directory])
     useEffect(()=>{
