@@ -311,7 +311,7 @@
         }
 
         beginTrace() {
-            const counts = () => ({IPv4:0,IPv6:0,unknown:0,global6:0,mapped:0});
+            const counts = () => ({IPv4:0,IPv6:0,unknown:0,global6:0,mapped:0,mapped6:0});
             const ice = {local:counts(),remote:counts(),retries:0,addErrors:0,signalErrors:0,
                 serverErrors:[],selected:null};
             this.trace = { ice, origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
@@ -330,6 +330,7 @@
                 counts[info.family]++;
                 if (info.global6) counts.global6++;
                 if (info.mapped) counts.mapped++;
+                if (info.mapped && info.family === 'IPv6') counts.mapped6++;
             }
         }
 
@@ -907,17 +908,19 @@
             const link = this.link;
             const retry = terminal || (link?.fixed && message.event === 'start');
             let reply = await signalRequest('/api/rtc/send', options, retry);
-            // 兼容模式没有 tx 确认。每轮每个地址族只补发一次瞬时失败的关键候选。
-            if (message.type === 'candidate' && message.candidate?.candidate && link &&
+            // 兼容模式没有 tx 确认。每轮描述和各族关键候选分别限补一次。
+            const description = message.type === 'offer' || message.type === 'answer';
+            if ((description || (message.type === 'candidate' && message.candidate?.candidate)) && link &&
                 reply.ok === false && (!reply.status || reply.status >= 500)) {
-                const info = iceInfo(message.candidate.candidate);
+                const info = description ? null : iceInfo(message.candidate.candidate);
+                const key = description ? message.type : info.family;
                 const current = () => binding.matches() && this.link === link && !this.closed &&
                     !link.opened && !link.stopped && !this.fallbackActive && !this.fallbackPending &&
                     !!link.restarted === !!message.iceRestart && performance.now() < this.deadline;
-                if (info.priority && info.family !== 'unknown' && current()) {
+                if ((description || (info.priority && key !== 'unknown')) && current()) {
                     const retried = link.retried ??= new Set();
-                    if (!retried.has(info.family)) {
-                        retried.add(info.family);
+                    if (!retried.has(key)) {
+                        retried.add(key);
                         await delay(150);
                         if (current()) {
                             if (this.trace) this.trace.ice.retries++;
@@ -1049,8 +1052,7 @@
             for (const candidate of pending) {
                 if (pc !== this.pc || this.closed) return;
                 if (!candidate) continue;
-                try { await this.pc.addIceCandidate(candidate); }
-                catch (error) { console.warn('[RTC] 添加网络候选失败', error.message); }
+                await this.applyCandidate(pc,candidate);
             }
         }
 
@@ -1240,7 +1242,8 @@
                 errors.push({index,code:Number.isInteger(event.errorCode) ? event.errorCode : 0,
                     family:addressFamily(event.address)});
             };
-            pc.onicecandidate = event => {
+            const pendingIce = new Set();
+            pc.onicecandidate = async event => {
                 if (pc !== this.pc || this.closed) return;
                 if (this.link?.restarted) {
                     if (!event.candidate || this.link.opened) return;
@@ -1250,12 +1253,21 @@
                 }
                 if (!event.candidate && this.link?.enabled) return;
                 if (this.link?.strict && event.candidate?.type === 'relay') return this.onConnectionFailed('仅直连禁止中继');
-                if (event.candidate) {
-                    this.mark('candidate');
-                    this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() }, binding);
-                } else {
-                    this.sendSignal({ type: 'candidate', candidate: null }, binding);
+                if (event.candidate) this.mark('candidate');
+                const message = {type:'candidate', candidate:event.candidate?.toJSON() ?? null};
+                const link = this.link;
+                if (!link || link.enabled) return this.sendSignal(message,binding);
+                // 兼容请求并发投递，结束标记必须排在实际候选及其补发之后。
+                if (!message.candidate?.candidate) {
+                    const restarted = link.restarted;
+                    if (pendingIce.size) await Promise.allSettled(pendingIce);
+                    if (pc !== this.pc || link !== this.link || restarted !== link.restarted ||
+                        link.stopped || link.opened || this.fallbackPending || this.fallbackActive) return;
+                    return this.sendSignal(message,binding);
                 }
+                const job = this.sendSignal(message,binding);
+                pendingIce.add(job);
+                try { await job; } finally { pendingIce.delete(job); }
             };
             pc.oniceconnectionstatechange = () => {
                 if (pc !== this.pc || this.closed) return;

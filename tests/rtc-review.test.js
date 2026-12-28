@@ -4012,3 +4012,68 @@ test('双栈 仅按确认的候选对显示地址族与协议，隐藏、混合�
     assert.equal(c.diagnostics().ice.selected,null);
     assert.doesNotMatch(c.statsText,/IPv|TCP/);
 });
+
+test('5G 兼容描述瞬时失败可恢复，换人、重启、限流与超时不跨界补发',async()=>{
+    for(const type of ['offer','answer']) for(const state of ['正常','重启轮','换人','切轮','429','到期','持续失败']){
+        const {c,calls,advance}=client(type==='offer'?'send':'receive',call=>
+            calls.length===1 || state==='持续失败' ? Response.json({},{status:state==='429'?429:503}) : Response.json({ok:true}));
+        c.beginTrace();
+        c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+        c.installPair({iceRestart:true});
+        await c.link.config;
+        if(state==='重启轮') c.link.restarted=true;
+        const job=c.sendSignal({type,sdp:'fixture'});
+        await tick();
+        if(state==='换人') c.round++;
+        if(state==='切轮') c.link.restarted=true;
+        if(state==='到期') c.deadline=0;
+        await advance(150);
+        await job;
+        const retry=['正常','重启轮','持续失败'].includes(state);
+        assert.equal(calls.length,retry?2:1,state);
+        if(retry) assert.deepEqual(calls[1],calls[0]);
+        if(state==='持续失败') assert.equal(c.diagnostics().ice.signalErrors,1);
+    }
+});
+
+test('5G 兼容结束标记等待 IPv6 映射候选补发，早到候选添加失败可见',async()=>{
+    const {c,calls,advance}=client('receive',()=>calls.length===1?Response.json({},{status:503}):Response.json({ok:true}));
+    c.beginTrace();
+    c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+    c.installPair({iceRestart:true});
+    await c.link.config;
+    c.createPeer(true);
+    const line='candidate:1 1 udp 1 2001:db8::1 5000 typ srflx';
+    for(const candidate of [line,'']) c.pc.onicecandidate({candidate:{candidate,toJSON:()=>({candidate})}});
+    await tick();
+    assert.equal(calls.length,1);
+    await advance(150);
+    assert.deepEqual(calls.map(x=>x.message.candidate.candidate),[line,line,'']);
+    await c.handleSignal({type:'candidate',candidate:{candidate:line}});
+    c.pc.addIceCandidate=async()=>{throw Error('fixture')};
+    await c.flushCandidates();
+    const ice=c.diagnostics().ice;
+    assert.equal(ice.local.mapped6,1);
+    assert.equal(ice.remote.mapped6,1);
+    assert.equal(ice.addErrors,1);
+});
+
+test('5G 等待中的旧结束标记不能进入新轮或已取消的配对',async()=>{
+    for(const state of ['重启','取消','换人','中转']){
+        const pending=gate();
+        const {c,calls}=client('send',()=>pending.promise);
+        c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+        c.installPair({iceRestart:true});
+        await c.link.config;
+        c.createPeer(false);
+        const jobs=['candidate:1 1 udp 1 2001:db8::1 5000 typ host',''].map(candidate=>
+            c.pc.onicecandidate({candidate:{candidate,toJSON:()=>({candidate})}}));
+        if(state==='重启') c.link.restarted=true;
+        if(state==='取消') c.closed=true;
+        if(state==='换人') c.round++;
+        if(state==='中转') c.fallbackPending=true;
+        pending.resolve(Response.json({ok:true}));
+        await Promise.all(jobs);
+        assert.equal(calls.length,1,state);
+    }
+});
