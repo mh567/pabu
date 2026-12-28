@@ -156,7 +156,7 @@
     background:none;border:solid currentColor;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;rotate:45deg;margin:-3px 3px 0 1px
 }
 :root[data-edition=v3] #syncDialog .sync-dialog .sync-actions .btn{
-    border-radius:var(--pabu-radius-pill);padding:10px 14px;border:1px solid var(--pabu-pop-line)
+    border-radius:var(--pabu-radius-pill);padding:10px 14px;border:1px solid var(--pabu-panel-edge)
 }
 :root[data-edition=v3] #syncDialog .sync-dialog .sync-actions :is(#syncNow,.btn-primary){
     color:var(--pabu-pop-solid);background:var(--pabu-pop-ink)

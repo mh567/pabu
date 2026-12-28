@@ -51,7 +51,7 @@
 .screen dialog .softLink{color:var(--accent);font-size:13px;padding:8px 10px;min-height:40px}
 .screen dialog .softLink:hover{text-decoration:underline}
 .screen dialog .syncLinks{display:flex;justify-content:space-evenly;flex-wrap:wrap;gap:var(--pabu-space-1)}
-.screen dialog .syncLinks button{flex:auto}
+.screen dialog .syncLinks button{flex:auto;text-decoration:underline;text-underline-offset:3px}
 .screen dialog .syncLinks button+button{border-left:1px solid var(--line32)}
 .screen dialog .importFile{display:flex;gap:var(--pabu-space-2);align-items:center;justify-content:center;border:1px dashed #cdeaff66;background:#b2dbff10;position:relative;margin:14px 0 8px;color:#d6ebff}
 .screen dialog .importFile input{position:absolute;width:100%;height:100%;opacity:0;cursor:pointer;inset:0}
@@ -721,13 +721,13 @@ dialog.guard33[open]{display:block}
 
 /* Dialogs are in the shadow tree. Only the outer surface filters the scene. */
 .screen[data-look=liquid] dialog {
-    color-scheme:light;
+    color-scheme:only light;
     --pabu-glass-sub:var(--pabu-pop-sub);
     --pabu-glass-ink:var(--pabu-pop-ink);
     --ink32:var(--pabu-pop-ink);
     --sub:var(--pabu-pop-sub);
     --accent:var(--ink32);
-    --line32:var(--pabu-pop-line);
+    --line32:var(--pabu-panel-edge);
     --highlight:var(--pabu-pop-hover);
     --wash32:var(--pabu-pop-picked);
     --control:var(--pabu-row-radius);
@@ -744,7 +744,7 @@ dialog.guard33[open]{display:block}
 .screen[data-look=liquid] dialog[data-tone=dark]{color-scheme:dark}
 .screen[data-look=liquid] dialog:not(.picker)::backdrop{background:#00000021;backdrop-filter:none}
 .screen[data-look=liquid] dialog :is(.rows,.tick){
-    background:var(--pabu-pop-picked);border-radius:var(--control);padding:4px;
+    background:var(--pabu-panel-fill);border-radius:var(--control);padding:4px;
 }
 .screen[data-look=liquid] dialog .tick{padding:6px 12px}
 .screen[data-look=liquid] dialog :is(.rows button,.plain,.title button,.importFile,.syncChoices button){
@@ -771,10 +771,10 @@ dialog.guard33[open]{display:block}
     overscroll-behavior:contain;
     font:500 14px/1.4 var(--pabu-font-ui);
 }
-@supports (backdrop-filter:blur(1px)){
+@supports (backdrop-filter:blur(1px)) and (color:light-dark(black,white)){
     @media (prefers-reduced-transparency:no-preference) and (update:fast) and (forced-colors:none){
         .screen[data-wall=custom][data-look=liquid] dialog {
-            --surface:light-dark(rgb(255 255 255 / var(--surface-opacity,.96)),rgb(15 15 17 / var(--surface-opacity,.96)));
+            --surface:light-dark(rgb(255 255 255 / var(--surface-opacity,.96)),rgb(32 34 40 / var(--surface-opacity,.96)));
         }
     }
 }
@@ -850,7 +850,7 @@ dialog.guard33[open]{display:block}
 
 /* 晨山默认浅色。自定义壁纸分别按上下区域选择文字和底色。 */
 .screen[data-look=liquid]{
- color-scheme:light;
+ color-scheme:only light;
  --paper:var(--pabu-pop-sheen),var(--pabu-dialog-base);
  --paper-ink:var(--pabu-pop-ink);
  --rim:var(--pabu-pop-rim);
@@ -879,7 +879,7 @@ dialog.guard33[open]{display:block}
 }
 .screen .editingLabel{display:flex;align-items:center;gap:6px;padding:0 14px;font-weight:600;border-right:1px solid var(--rim)}
 .screen .editingLabel svg{width:16px}
-.screen[data-look=liquid] header .editOption{background:none;color:inherit}
+.screen[data-look=liquid] header .editOption{background:var(--pabu-panel-fill);color:inherit;box-shadow:inset 0 0 0 1px var(--pabu-panel-edge)}
 .screen[data-look=liquid] header .editOption:hover{background:var(--highlight)}
 .screen[data-look=liquid] header .editOption.save,.screen[data-look=liquid] .editing .allCats{
  background:var(--pabu-pop-ink);color:var(--pabu-pop-solid)
@@ -1022,10 +1022,10 @@ dialog.guard33[open]{display:block}
 .screen dialog .settingsRows button>span{flex:1}
 .screen dialog .settingsRows small{display:block;color:var(--sub);line-height:1.45}
 .screen[data-look=liquid] dialog .preferences .settingsRows{
- background:var(--pabu-pop-picked);border-radius:var(--pabu-pop-radius);padding:6px;gap:0
+ border-radius:var(--pabu-pop-radius);padding:6px;gap:var(--pabu-space-1)
 }
 .screen[data-look=liquid] dialog .preferences .settingsRows button{
- background:transparent;min-height:60px;gap:12px;padding:8px 10px;border-radius:var(--pabu-row-radius)
+ min-height:60px;gap:12px;padding:8px 10px;border-radius:var(--pabu-row-radius)
 }
 .screen[data-look=liquid] dialog .preferences .clearIcons{
  font-size:var(--pabu-text-body);color:var(--sub);background:transparent;border:0
@@ -1322,4 +1322,13 @@ dialog.guard33[open]{display:block}
  .screen main:not(.editing) .rail .categoryTrigger{width:auto;max-width:100%;padding-inline:14px;display:flex;gap:10px}
  .screen main:not(.editing) .categoryTrigger span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .screen main:not(.editing) .categoryTrigger svg{flex:none}
+}
+
+/* 内描边不占用短屏和窄屏的内容空间。 */
+.screen[data-look=liquid] dialog :is(.rows,.tick,.layoutChoices,.backupTabs){
+ box-shadow:inset 0 0 0 1px var(--line32)
+}
+.screen[data-look=liquid] dialog .rows.settingsRows button,
+.screen[data-look=liquid] dialog .title button{
+ background:var(--pabu-pop-solid);box-shadow:inset 0 0 0 1px var(--line32)
 }

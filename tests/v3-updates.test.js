@@ -98,3 +98,39 @@ test('同步、编辑、草稿、传输和保存期间保护当前页面',async 
     assert.ok(refreshBlock({...app,hasLocalDraft:()=>true}));
     assert.ok(refreshBlock({...app,hasPasteDraft:()=>true}));
 });
+
+test('下载超过前台等待时间，接管后只核验缓存，不轮询或自动刷新',async t=>{
+    const state=await setup(t)
+    state.version='0.10.17'
+    const {monitorUpdates}=await updates
+    const service=navigator.serviceWorker=Object.assign(new EventTarget(),{controller:{}})
+    let expire
+    const original=setTimeout
+    t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+        if(ms===30000){expire=fn;return}
+        return original(fn,ms,...args)
+    })
+    document.readyState='loading'
+    const a=monitorUpdates('0.10.16',v=>state.reports.push(v),async(version,signal,stage)=>{
+        stage?.('install')
+        expire()
+        throw Error()
+    })
+    a.start()
+    document.readyState='complete'
+    await a.check(true)
+    assert.equal(state.reports.at(-1).busy,false)
+    assert.equal(state.reports.at(-1).version,undefined)
+    assert.equal(JSON.parse(state.saved).version,undefined)
+    let checks=0
+    service.controller={postMessage({version},[port]){checks++;port.postMessage({ready:version});port.close()}}
+    service.dispatchEvent(new Event('controllerchange'))
+    await a.check()
+    assert.equal(checks,1)
+    assert.equal(state.requests,1)
+    assert.equal(state.reports.at(-1).version,state.version)
+    assert.equal(state.reloads,0)
+    a.apply(()=>'')
+    assert.equal(state.reloads,1)
+    a.stop()
+})

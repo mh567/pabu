@@ -229,7 +229,7 @@ for(const upgrade of [true,false]) test('C07 已开标签首次加载 RTC '+(upg
     const shell=()=>page.evaluate(()=>[...document.scripts]
         .map(s=>s.textContent.match(/const coreVersion = '([0-9]+)'/)?.[1]).find(Boolean));
     const version=await shell();
-    assert.equal(version,upgrade?'628':'730');
+    assert.equal(version,upgrade?'628':'748');
     assert.equal(await page.evaluate(()=>!!window.RtcTransfer),false);
     await ctx.checkIdle();
     swap();
@@ -254,4 +254,51 @@ for(const upgrade of [true,false]) test('C07 已开标签首次加载 RTC '+(upg
         assert.deepEqual(Buffer.from(await r.arrayBuffer()),fs.readFileSync(site.dir+'/public/index.html'));
     }
     await ctx.checkIdle();
+});
+
+test('手动更新超过前台时限后接管，核验成功才允许用户刷新',async t=>{
+    const site=await installation(t);
+    await site.start();
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    const page=await ctx.newPage();
+    await page.goto(site.base+'/');
+    await page.waitForFunction(()=>!!window.app?.localSaved && !!navigator.serviceWorker.controller);
+    const home=page.locator('#v3Home');
+    await home.locator('[aria-label="偏好设置"]').click();
+    const status=home.locator('.updateSettings span'), button=home.locator('.updateSettings button');
+    await button.waitFor();
+    await ctx.checkIdle();
+    const current=await page.evaluate(()=>document.querySelector('meta[name=pabu-version]').content);
+    const next=current.replace(/\d+$/,n=>String(Number(n)+1));
+    // 在合成安装内生成下一版，延迟实际安装事件，不替换页面的更新函数。
+    await site.stop();
+    const version=site.dir+'/version.json', shell=site.dir+'/public/sw.js';
+    const cache=Number(fs.readFileSync(shell,'utf8').match(/const CACHE = 'pabu-v(\d+)'/)[1]);
+    fs.writeFileSync(version,JSON.stringify({...JSON.parse(fs.readFileSync(version)),version:next}));
+    fs.mkdirSync(site.dir+'/scripts');
+    fs.copyFileSync(require.resolve('../../scripts/storage-shell.cjs'),site.dir+'/scripts/storage-shell.cjs');
+    require(site.dir+'/scripts/storage-shell.cjs')(site.dir+'/public',String(cache+1));
+    fs.appendFileSync(shell,"\nself.addEventListener('install',e=>e.waitUntil(new Promise(r=>setTimeout(r,33000))));\n");
+    await site.start();
+    await button.click();
+    await status.filter({hasText:'正在下载'}).waitFor();
+    await status.filter({hasText:'接管后会自动核验'}).waitFor({timeout:40000});
+    assert.equal(await button.innerText(),'检查更新');
+    assert.ok(await button.isEnabled());
+    await button.filter({hasText:'立即更新'}).waitFor({timeout:20000});
+    assert.ok((await status.innerText()).includes(next));
+    assert.equal(await page.evaluate(()=>document.querySelector('meta[name=pabu-version]').content),current);
+    for(const [width,height] of [[320,568],[390,844],[768,1024],[1440,900]]){
+        await page.setViewportSize({width,height});
+        await button.scrollIntoViewIfNeeded();
+        assert.ok(await button.evaluate(el=>{
+            const r=el.getBoundingClientRect();
+            return r.left>=0 && r.right<=innerWidth+1 && r.height>0 && r.bottom<=innerHeight+1;
+        }),String(width));
+    }
+    await page.setViewportSize({width:390,height:844});
+    await button.click();
+    await page.waitForFunction(v=>document.querySelector('meta[name=pabu-version]')?.content===v && window.app?.localSaved,next);
 });

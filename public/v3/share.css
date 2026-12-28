@@ -20,7 +20,7 @@
 }
 
 .share-shell.v3-share {
-    background:#00000021; color-scheme:light;
+    background:#00000021; color-scheme:only light;
     --panel32:var(--pabu-glass-panel);
 }
 .share-shell.v3-share.standalone {
@@ -142,15 +142,20 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     .v3-share .share-desk label textarea { height:72px; min-height:var(--pabu-target); }
 }
 
+/* 明暗由壁纸决定，避免浏览器夜间模式再次改色。 */
+:root[data-edition=v3]:not(.admin-page),:root:has(.share-shell.v3-share){
+    color-scheme:only light;
+}
+
 /* Standalone and embedded share the same panel and top-layer picker. */
 :root .share-shell.v3-share:not(.standalone){background:#00000021;backdrop-filter:none}
 :root .share-shell.v3-share.standalone{background:linear-gradient(#0002,#0005),url(/v3/sky.webp) center/cover fixed;backdrop-filter:none}
-:root .share-shell.v3-share .share-desk,
+:root body .share-shell.v3-share .share-desk,
 :root[data-edition=v3]:not(.admin-page) :is(.ui-dialog-overlay .ui-dialog,.help-overlay .help-content,.fav-dialog-overlay .fav-dialog),
 :root body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) {
-    color-scheme:light;
+    color-scheme:only light;
     --text:var(--pabu-pop-ink); --text-secondary:var(--pabu-pop-sub); --text-muted:var(--text-secondary);
-    --accent:var(--text); --border:var(--pabu-pop-line); --focus:var(--text);
+    --accent:var(--text); --border:var(--pabu-panel-edge); --focus:var(--text);
     /* 壁纸规则从玻璃变量读取正文和边框，避免反向引用。 */
     --pabu-glass-ink:var(--pabu-pop-ink); --pabu-glass-sub:var(--pabu-pop-sub); --pabu-glass-rim:var(--pabu-pop-line);
     color:var(--text); background:var(--pabu-pop-sheen),var(--pabu-dialog-base);
@@ -377,4 +382,9 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 .v3-receipt:has(#pinForm[hidden])>.title { display:none }
 @media (forced-colors:active) {
     .v3-receipt :focus-visible { outline-color:Highlight }
+}
+
+:root body .share-shell.v3-share .share-desk :is(nav,.protection,[data-close]){
+    background:var(--pabu-panel-fill);
+    box-shadow:inset 0 0 0 1px var(--border);
 }

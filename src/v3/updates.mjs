@@ -42,9 +42,10 @@ function askWorker(worker, version, signal) {
     })
 }
 
-async function prepare(version, signal) {
+async function prepare(version, signal, stage) {
     const service = navigator.serviceWorker
     const registration = await service?.getRegistration()
+    if (signal.aborted) throw Error()
     if (!registration) {
         // HTTP deployments without service workers must verify the actual entry too.
         if (service?.controller) throw Error('页面正在切换版本，请稍后重试')
@@ -54,7 +55,9 @@ async function prepare(version, signal) {
             throw Error('新版首页尚未就绪，请稍后重试')
         return null
     }
-    await registration.update()
+    stage('install')
+    if (!registration.installing && !registration.waiting) await registration.update()
+    if (signal.aborted) throw Error()
     const next = registration.installing || registration.waiting
     if (next || registration.active !== service.controller || registration.active?.state === 'activating') {
         await new Promise((resolve, reject) => {
@@ -76,13 +79,14 @@ async function prepare(version, signal) {
     }
     const worker = service.controller
     if (!worker || worker !== registration.active) throw Error('新版尚未接管页面')
+    stage('verify')
     await askWorker(worker, version, signal)
     if (worker !== service.controller) throw Error('版本已变化，请重新检查')
     return worker
 }
 
 export function monitorUpdates(current, publish, prepareVersion = prepare) {
-    let memory, job, ready, dismissed, stopped = false, abort
+    let memory, job, ready, pending, dismissed, stopped = false, abort
     const service = navigator.serviceWorker
     function read() {
         try { return JSON.parse(localStorage.getItem(KEY)) || memory }
@@ -100,22 +104,44 @@ export function monitorUpdates(current, publish, prepareVersion = prepare) {
         if (!navigator.onLine) { if (manual) emit('当前离线，请联网后重试'); return }
         const prior = read(), now = Date.now()
         const recent = prior && now >= prior.at && now-prior.at < INTERVAL
-        let version = prior?.version
+        // 超时不会取消浏览器已经开始的安装。仅原页面在接管后补验一次。
+        const late = !manual && recent && pending && pending.at === prior.at && pending.worker !== service?.controller ? pending : null
+        let version = late?.version ?? prior?.version
         if (!manual && recent && (!newer(version,current) || ready?.version === version)) return
         abort = new AbortController()
         const {signal} = abort
-        const timeout = setTimeout(() => abort.abort(), 30000)
+        let phase, previous
+        let timeout = setTimeout(() => abort.abort(), 30000)
+        function stage(name) {
+            if (signal.aborted || stopped) return
+            phase = name
+            clearTimeout(timeout)
+            if (name === 'install') {
+                previous = service.controller
+                timeout = setTimeout(() => abort.abort(), 30000)
+                if (manual) emit('正在下载 v'+version+' 的更新资源…', true)
+            } else {
+                // 资源核验使用 askWorker 自身的限时，不与安装共用剩余时间。
+                if (manual) emit('正在核验 v'+version+' 的缓存…', true)
+            }
+        }
         try {
             if (!manual && recent) {
                 const worker = service?.controller
                 if (!worker) return
-                await askWorker(worker, version, signal)
-                if (!signal.aborted && worker === service.controller) {
-                    ready = {version,worker}
-                    emit('')
+                if (late) {
+                    pending = null
+                    if (late.manual) emit('正在核验 v'+version+' 的缓存…', true)
                 }
+                await askWorker(worker, version, signal)
+                if (signal.aborted || worker !== service.controller) throw Error()
+                if (late) remember({at:prior.at,version})
+                if (late?.manual) dismissed = null
+                ready = {version,worker}
+                emit('')
                 return
             }
+            pending = null
             remember({at:now})
             if (manual) emit('正在检查更新…', true)
             const response = await fetch('/api/version', {cache:'no-store',signal})
@@ -131,7 +157,7 @@ export function monitorUpdates(current, publish, prepareVersion = prepare) {
             }
             if (manual) emit('正在准备 v'+version+'…', true)
             const worker = await Promise.race([
-                prepareVersion(version, signal),
+                prepareVersion(version, signal, stage),
                 new Promise((_, reject) => signal.addEventListener('abort', reject, {once:true}))
             ])
             if (signal.aborted || stopped) throw Error()
@@ -140,9 +166,13 @@ export function monitorUpdates(current, publish, prepareVersion = prepare) {
             if (manual) dismissed = null
             emit('')
         } catch {
-            if (!manual) return
+            if (stopped) return
+            if (phase === 'install' && signal.aborted) pending = {at:now,version,worker:previous,manual}
+            if (!manual && !late?.manual) return
             ready = null
-            emit('更新检查或下载未完成，请稍后重试')
+            if (pending) emit('新版尚未接管，接管后会自动核验，也可以重试')
+            else if (late || phase === 'verify') emit('新版缓存尚未就绪，请稍后重试')
+            else emit('更新检查或下载未完成，请稍后重试')
         } finally { clearTimeout(timeout) }
     }
     function check(manual = false) {
