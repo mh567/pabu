@@ -7,7 +7,7 @@
     // 取舍：
     // · 单文件、单接收方、一次性会话。接收方离开后发送方可以等下一个接收方。
     // · 分片可靠有序，用 bufferedAmount 做背压，避免灌爆 SCTP 缓冲。
-    // · 直连失败不自动重试，由发送方选择回退到一期服务器中转。
+    // · 兼容双方在通道打开前最多重启一次 ICE，仍失败时，由发送方选择回退到一期服务器中转。
     // · DTLS 已经保证链路加密；额外显示 4 位确认码，用来发现信令被替换。
     //
     // 吞吐实测：Chrome 下 16 KiB 分片配 1 MiB 发送窗口最快，更大分片或窗口
@@ -21,6 +21,7 @@
     const PREFETCH_DEPTH = 1;
     const STATS_INTERVAL_MS = 1000;
     const ICE_TIMEOUT_MS = 25000;
+    const CHANNEL_TIMEOUT_MS = 15000;
     const RECEIPT_TIMEOUT_MS = 120000;
     const SAS_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const SAS_LENGTH = 4;
@@ -47,6 +48,52 @@
         const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
         const value = bytes / Math.pow(1024, index);
         return (index === 0 ? String(bytes) : value.toFixed(value >= 10 ? 0 : 1)) + ' ' + units[index];
+    }
+
+    // 仅按地址字面量分类。mDNS、被隐藏的地址不猜测协议，也不进行额外解析。
+    function addressFamily(address) {
+        if (typeof address !== 'string') return 'unknown';
+        if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(address) &&
+            address.split('.').every(part=>Number(part)<=255)) return 'IPv4';
+        if (address.includes(':') && /^[a-f0-9:.]+$/i.test(address)) return 'IPv6';
+        return 'unknown';
+    }
+
+    function familyLabel(selected) {
+        if (!selected) return '';
+        if (selected.family !== 'unknown') return selected.family;
+        if (selected.localFamily === 'unknown' && selected.remoteFamily !== 'unknown') return '对端 ' + selected.remoteFamily;
+        if (selected.remoteFamily === 'unknown' && selected.localFamily !== 'unknown') return '本端 ' + selected.localFamily;
+        return '';
+    }
+
+    function iceInfo(line) {
+        const fields = (line || '').trim().split(/\s+/);
+        const address = fields[4];
+        const family = addressFamily(address);
+        const type = fields[7];
+        // 2000::/3 的 host 可能直接跨网可达。只影响信令次序，不修改 ICE 优先级。
+        const mapped = type === 'srflx' || type === 'prflx' || /\btyp\s+(srflx|prflx)\b/i.test(line);
+        const global6 = type === 'host' && family === 'IPv6' && /^[23][0-9a-f]{3}:/i.test(address);
+        return {family, mapped, global6, priority:mapped || global6};
+    }
+
+    function nextSignal(link) {
+        const queue = link.pending;
+        let best = 0;
+        for (let i=0; i<queue.length; i++) {
+            const {info} = queue[i];
+            if (!info) break; // 描述和候选结束标记不允许越过
+            if (!info.priority) continue;
+            if (!queue[best].info.priority) best = i;
+            if (info.family !== 'unknown' && info.family !== link.lastFamily) {
+                best = i;
+                break;
+            }
+        }
+        const [{message,info}] = queue.splice(best,1);
+        if (info?.priority && info.family !== 'unknown') link.lastFamily = info.family;
+        return message;
     }
 
     function supportsRtc() {
@@ -264,9 +311,26 @@
         }
 
         beginTrace() {
-            this.trace = { origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
+            const counts = () => ({IPv4:0,IPv6:0,unknown:0,global6:0,mapped:0});
+            const ice = {local:counts(),remote:counts(),retries:0,addErrors:0,signalErrors:0,
+                serverErrors:[],selected:null};
+            this.trace = { ice, origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
                 suspendedMs:0, resumeCheckMs:0, peak: 0, overlap: 0, written: 0, failures: 0 };
             this.mark('paired');
+        }
+
+        noteCandidates(side,message) {
+            if (!this.trace || message.type === 'control') return;
+            const counts = this.trace.ice[side];
+            const lines = message.type === 'candidate' ? [message.candidate?.candidate]
+                : (message.sdp || '').match(/^a=candidate:[^\r\n]+/gm) || [];
+            for (const line of lines) {
+                if (!line) continue;
+                const info = iceInfo(line);
+                counts[info.family]++;
+                if (info.global6) counts.global6++;
+                if (info.mapped) counts.mapped++;
+            }
         }
 
         traceTime() {
@@ -314,7 +378,7 @@
                 suspendedMs:this.trace.suspendedMs, resumeCheckMs:this.trace.resumeCheckMs,
                 firstFeedbackMs:this.trace.firstFeedbackMs,
                 feedbackBytes:this.trace.feedbackBytes || 0, failureStage:this.trace.failureStage,
-                first, last, bytes: this.mode === 'send' ? this.sentBytes : this.receivedBytes}));
+                ice:this.trace.ice, first, last, bytes: this.mode === 'send' ? this.sentBytes : this.receivedBytes}));
         }
 
         isSupported() {
@@ -332,7 +396,7 @@
             const caps = config.caps?.includes('signal2') ? ['signal2'] : [];
             if (caps.length && ['credit1','receipt1'].every(name=>config.caps.includes(name))) caps.push('credit1','receipt1');
             if (this.directOnly && !caps.length) throw Error('仅直连需要新版服务支持');
-            return {caps, policy:this.directOnly ? 'direct-only' : 'direct-or-turn'};
+            return {caps, iceRestart:true, policy:this.directOnly ? 'direct-only' : 'direct-or-turn'};
         }
 
         installPair(info) {
@@ -342,12 +406,12 @@
             if (enabled && (!Number.isSafeInteger(info.pairSeq) || info.pairSeq < 1)) throw Error('无效配对');
             if (enabled && (info.generation !== 0 || info.pairSeq !== this.pairSeq ||
                 !['direct-or-turn','direct-only'].includes(info.policy))) throw Error('配对信息无效');
-            this.deadline = performance.now()+ICE_TIMEOUT_MS;
-            this.startIceTimer();
+            this.clearIceTimer();
             const binding = this.signalBinding();
-            const link = this.link = {enabled, strict:info.policy === 'direct-only', tx:0, rx:0,
+            const link = this.link = {enabled, restartable:!enabled && info.iceRestart === true, strict:info.policy === 'direct-only', tx:0, rx:0,
                 seen:new Set(), early:[], tail:Promise.resolve(), binding, policy:info.policy};
             link.fixed = enabled && ['credit1','receipt1'].every(name=>info.caps.includes(name));
+            this.startIceTimer('prepare');
             link.config = this.loadIce(link).catch(error => {
                 if (link === this.link && !link.stopped && !this.closed) this.onConnectionFailed(error.message);
                 return false;
@@ -380,7 +444,20 @@
                     if (!Number.isSafeInteger(data.turnTtlMs) || data.turnTtlMs <= 60000) throw Error('中继凭据有效期不足');
                     link.expires = before + data.turnTtlMs;
                 } else link.expires = null;
-            } else data = await signalRequest('/api/rtc/config',{method:'GET'});
+            } else {
+                // 默认配置已完整返回 STUN。混版协商或含临时 TURN 凭据时才需重新取配置。
+                const initial = this.publicConfig;
+                const stun = initial.iceServers?.filter(s=>/^stuns?:/i.test(s.urls)) || [];
+                if (!initial.caps?.includes('signal2') && stun.length && stun.length === initial.iceServers.length) {
+                    data = initial;
+                } else {
+                    data = await signalRequest('/api/rtc/config',{method:'GET'});
+                    if (data.ok === false && (!data.status || data.status >= 500 || data.status === 429) && stun.length) {
+                        if (this.trace) this.trace.failures++;
+                        data = {iceServers:stun};
+                    }
+                }
+            }
             if (link !== this.link || link.stopped || this.closed) return false;
             if (!Array.isArray(data.iceServers)) throw Error('无法读取连接配置');
             const iceServers = link.strict ? data.iceServers.filter(s=>/^stuns?:/i.test(s.urls)) : data.iceServers;
@@ -424,9 +501,15 @@
             if (!this.uniqueIce(link,message)) return;
             const {code,token,pairSeq} = link.binding;
             const tx = ++link.tx;
-            const body = {code,pairSeq,generation:0,tx,message};
+            // 保持 SDP 在首位。只调整尚未发出的候选，已发出的序号与重试正文不变。
+            const pending = link.pending ??= [];
+            const line = message.candidate?.candidate;
+            pending.push({message,info:line ? iceInfo(line) : null});
             const current = () => link === this.link && !link.opened && !link.stopped && !this.closed && link.binding.matches();
             link.tail = link.tail.then(async () => {
+                if (!current()) { pending.length = 0; return; }
+                const next = nextSignal(link);
+                const body = {code,pairSeq,generation:0,tx,message:next};
                 for (let n=0; current() && n<3; n++) {
                     const remaining = this.deadline-performance.now();
                     if (remaining <= 0) break;
@@ -437,7 +520,10 @@
                     if (n === 2 || performance.now()+backoff >= this.deadline) break;
                     await delay(backoff);
                 }
-                if (current()) this.onConnectionFailed('信令投递未确认');
+                if (current()) {
+                    if (this.trace) this.trace.ice.signalErrors++;
+                    this.onConnectionFailed('信令投递未确认');
+                }
             });
             for (const early of link.early.splice(0)) this.queueSignal(early);
             return link.tail;
@@ -774,6 +860,25 @@
                 link.rx++;
                 if (!this.uniqueIce(link.remote ??= {},message)) return;
             }
+            if (message.type !== 'control' && link?.restartable) {
+                if (link.stopped || link.opened) return;
+                if (message.iceRestart === true && !link.restarted) {
+                    if (this.mode !== 'receive') return;
+                    if (message.type === 'candidate') {
+                        const early = link.restartCandidates ??= [];
+                        if (early.length >= 400) throw Error('候选过多');
+                        this.noteCandidates('remote',message);
+                        early.push(message.candidate);
+                        return;
+                    }
+                    if (message.type !== 'offer' || !this.canRestart()) return;
+                    this.beginRestart();
+                    this.noteCandidates('remote',message);
+                    return this.answerOffer(message, this.pc);
+                }
+                if (!!message.iceRestart !== !!link.restarted) return;
+            }
+            this.noteCandidates('remote',message);
             if (message.type === 'offer' && this.mode === 'receive') return this.handleOffer(message);
             if (message.type === 'answer' && this.mode === 'send') return this.handleAnswer(message);
             if (message.type === 'candidate') return this.handleCandidate(message);
@@ -790,15 +895,43 @@
 
         async sendSignal(message, binding = this.signalBinding()) {
             if (this.closed || !binding.matches()) return;
+            this.noteCandidates('local',message);
             if (this.link?.enabled && message.type !== 'control') return this.queueSignal(message);
+            if (this.link?.restarted && message.type !== 'control') message = {...message,iceRestart:true};
             const terminal = message.type === 'control' && (message.event === 'received' || message.event === 'cancel');
             const options = {
                 token: binding.token,
                 keepalive: terminal,
                 body: { code: binding.code, pairSeq: binding.pairSeq, generation:this.link?.enabled ? 0 : undefined, message }
             };
-            const reply = await signalRequest('/api/rtc/send', options, terminal || (this.link?.fixed && message.event === 'start'));
-            if (!this.closed && binding.matches()) return reply;
+            const link = this.link;
+            const retry = terminal || (link?.fixed && message.event === 'start');
+            let reply = await signalRequest('/api/rtc/send', options, retry);
+            // 兼容模式没有 tx 确认。每轮每个地址族只补发一次瞬时失败的关键候选。
+            if (message.type === 'candidate' && message.candidate?.candidate && link &&
+                reply.ok === false && (!reply.status || reply.status >= 500)) {
+                const info = iceInfo(message.candidate.candidate);
+                const current = () => binding.matches() && this.link === link && !this.closed &&
+                    !link.opened && !link.stopped && !this.fallbackActive && !this.fallbackPending &&
+                    !!link.restarted === !!message.iceRestart && performance.now() < this.deadline;
+                if (info.priority && info.family !== 'unknown' && current()) {
+                    const retried = link.retried ??= new Set();
+                    if (!retried.has(info.family)) {
+                        retried.add(info.family);
+                        await delay(150);
+                        if (current()) {
+                            if (this.trace) this.trace.ice.retries++;
+                            reply = await signalRequest('/api/rtc/send',options,false,Math.min(5000,this.deadline-performance.now()));
+                        }
+                    }
+                }
+            }
+            if (!this.closed && binding.matches()) {
+                if (this.trace && link === this.link && !!link?.restarted === !!message.iceRestart &&
+                    message.type !== 'control' && reply.ok === false)
+                    this.trace.ice.signalErrors++;
+                return reply;
+            }
         }
 
         trackTermination(event, status, notice = '', cleanup) {
@@ -862,7 +995,10 @@
             const link = this.link;
             if (link && (!await this.connectionReady(link) || link !== this.link || link.stopped || this.closed)) return;
             this.createPeer(true);
-            const pc = this.pc;
+            return this.answerOffer(message, this.pc);
+        }
+
+        async answerOffer(message, pc) {
             await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });
             if (pc !== this.pc || this.closed) return;
             this.remoteDescriptionSet = true;
@@ -873,6 +1009,7 @@
             this.mark('sdp');
             await pc.setLocalDescription(answer);
             if (pc !== this.pc || this.closed) return;
+            if (this.link) this.link.negotiating = false;
             this.sendSignal({ type: 'answer', sdp: this.pc.localDescription.sdp });
             this.startIceTimer();
         }
@@ -883,6 +1020,7 @@
             await pc.setRemoteDescription({ type: 'answer', sdp: message.sdp });
             if (pc !== this.pc || this.closed) return;
             this.remoteDescriptionSet = true;
+            if (this.link) this.link.negotiating = false;
             await this.flushCandidates();
         }
 
@@ -894,8 +1032,14 @@
                 return;
             }
             if (!message.candidate) return;
-            try { await this.pc.addIceCandidate(message.candidate); }
-            catch (error) { console.warn('[RTC] 添加网络候选失败', error.message); }
+            await this.applyCandidate(this.pc,message.candidate);
+        }
+
+        async applyCandidate(pc,candidate) {
+            try { await pc.addIceCandidate(candidate); }
+            catch {
+                if (this.trace && pc === this.pc) this.trace.ice.addErrors++;
+            }
         }
 
         async flushCandidates() {
@@ -1022,6 +1166,60 @@
 
         // ---------- WebRTC ----------
 
+        canRestart() {
+            const link = this.link;
+            return link?.restartable && !link.restarted && !link.opened && !link.stopped &&
+                link.binding.matches() && !this.closed && !this.fallbackActive && !this.fallbackPending &&
+                this.remoteDescriptionSet && this.pc?.signalingState === 'stable' &&
+                this.dc?.readyState !== 'open' && !this.started;
+        }
+
+        beginRestart() {
+            const link = this.link;
+            // 原轮本地候选可能在 createOffer 等待期间才触发事件。
+            link.previousUfrag = /^a=ice-ufrag:(\S+)/m.exec(this.pc.localDescription?.sdp || '')?.[1];
+            link.restarted = link.negotiating = true;
+            link.waitingRestart = false;
+            link.retried = null;
+            this.mark('restart');
+            this.remoteDescriptionSet = false;
+            this.pendingCandidates = link.restartCandidates || [];
+            delete link.restartCandidates;
+            this.clearIceTimer();
+            this.startIceTimer('prepare');
+        }
+
+        iceFailed(reason) {
+            const link = this.link;
+            if (link?.negotiating || link?.waitingRestart) return;
+            if (this.connectPhase === 'channel') return this.onConnectionFailed(reason);
+            if (!this.canRestart()) return this.onConnectionFailed(reason);
+            // 只有发送端创建新 offer。接收端为另一端的首轮检查保留时间。
+            if (this.mode === 'receive') {
+                link.waitingRestart = true;
+                this.clearIceTimer();
+                this.startIceTimer('restartWait');
+                return;
+            }
+            const pc = this.pc;
+            this.beginRestart();
+            this.restartOffer(pc,link).catch(() => {
+                if (pc === this.pc && link === this.link && !link.opened && !link.stopped)
+                    this.onConnectionFailed('重新建立直连失败');
+            });
+        }
+
+        async restartOffer(pc,link) {
+            const current = () => pc === this.pc && link === this.link && !link.opened &&
+                !link.stopped && !this.closed && link.binding.matches();
+            const offer = await pc.createOffer({iceRestart:true});
+            if (!current()) return;
+            await pc.setLocalDescription(offer);
+            if (!current()) return;
+            this.sendSignal({type:'offer',sdp:pc.localDescription.sdp},link.binding);
+            this.startIceTimer();
+        }
+
         createPeer(isReceiver) {
             this.closePeer();
             const pc = new RTCPeerConnection({
@@ -1034,8 +1232,22 @@
             this.pc = pc;
             this.mark('config');
             const binding = this.signalBinding();
+            pc.onicecandidateerror = event => {
+                if (pc !== this.pc || this.closed || !this.trace) return;
+                const errors = this.trace.ice.serverErrors;
+                if (errors.length >= 16) return;
+                const index = this.config.iceServers?.findIndex(s=>s.urls === event.url) ?? -1;
+                errors.push({index,code:Number.isInteger(event.errorCode) ? event.errorCode : 0,
+                    family:addressFamily(event.address)});
+            };
             pc.onicecandidate = event => {
                 if (pc !== this.pc || this.closed) return;
+                if (this.link?.restarted) {
+                    if (!event.candidate || this.link.opened) return;
+                    const fragment = event.candidate.usernameFragment ||
+                        /\bufrag\s+(\S+)/.exec(event.candidate.candidate)?.[1];
+                    if (fragment && fragment === this.link.previousUfrag) return;
+                }
                 if (!event.candidate && this.link?.enabled) return;
                 if (this.link?.strict && event.candidate?.type === 'relay') return this.onConnectionFailed('仅直连禁止中继');
                 if (event.candidate) {
@@ -1047,14 +1259,16 @@
             };
             pc.oniceconnectionstatechange = () => {
                 if (pc !== this.pc || this.closed) return;
-                if (['connected','completed'].includes(pc.iceConnectionState)) this.mark('ice');
-                if (pc.iceConnectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
-                if (!this.link && ['connected','completed'].includes(pc.iceConnectionState)) this.clearIceTimer();
+                if (pc.iceConnectionState === 'failed') return this.iceFailed('直连失败，可能受网络或 NAT 限制');
+                if (['connected','completed'].includes(pc.iceConnectionState)) {
+                    this.mark('ice');
+                    this.startIceTimer('channel');
+                }
             };
             pc.onconnectionstatechange = () => {
                 if (pc !== this.pc || this.closed) return;
-                if (pc.connectionState === 'failed') this.onConnectionFailed('直连失败，可能受网络或 NAT 限制');
-                if (!this.link && pc.connectionState === 'connected') this.clearIceTimer();
+                if (pc.connectionState === 'failed') this.iceFailed('直连失败，可能受网络或 NAT 限制');
+                if (pc.connectionState === 'connected') this.startIceTimer('channel');
             };
             if (isReceiver) {
                 pc.ondatachannel = event => {
@@ -1089,7 +1303,10 @@
         }
 
         async onChannelOpen() {
-            if (this.link) this.link.opened = true;
+            if (this.link) {
+                this.link.opened = true;
+                this.link.negotiating = this.link.waitingRestart = false;
+            }
             this.mark('open');
             this.clearIceTimer();
             const { pc, dc } = this;
@@ -1097,7 +1314,7 @@
             if (this.closed || this.pc !== pc || this.dc !== dc) return;
             this.sas = sas;
             this.mark('verify');
-            if (this.link?.enabled && sas.length === SAS_LENGTH) this.startStats();
+            if (sas.length === SAS_LENGTH) this.startStats();
             if (sas.length !== SAS_LENGTH) return this.onConnectionFailed('无法生成确认码，请重新配对');
             if (this.link?.fixed) {
                 this.transferActive(true);
@@ -1942,6 +2159,8 @@
 
         onConnectionFailed(reason) {
             if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow);
+            if (this.trace && !this.link?.opened && !this.closed)
+                this.trace.ice.failedAt ??= this.connectPhase || 'prepare';
             if (this.trace) this.trace.failureStage ??= this.flow?.phase || (this.link?.opened ? 'verify' : 'connect');
             if (this.flow?.phase === 'drain' && this.finishing && !this.streamWriteError && !reason?.startsWith('保存文件失败'))
                 reason = '文件关闭结果待核实';
@@ -2115,6 +2334,7 @@
 
         resetSession() {
             this.stopFlow();
+            this.clearIceTimer();
             this.link = null;
             this.trace = null;
             if (this.repair) this.transferActive(false);
@@ -2184,14 +2404,25 @@
             this.remoteDescriptionSet = false;
         }
 
-        startIceTimer() {
-            if (this.link && (this.iceTimer || this.dc?.readyState === 'open')) return;
+        startIceTimer(phase = 'ice') {
+            const link = this.link;
+            if (link?.opened || link?.stopped || this.dc?.readyState === 'open') return;
+            // ICE 与连接状态可能重复上报，不能续期或退回先前阶段。
+            if (this.iceTimer && (this.connectPhase === phase || this.connectPhase === 'channel')) return;
             this.clearIceTimer();
-            this.iceTimer = setTimeout(() => {
+            this.connectPhase = phase;
+            const timeout = phase === 'channel' ? CHANNEL_TIMEOUT_MS : ICE_TIMEOUT_MS;
+            this.deadline = performance.now() + timeout;
+            const timer = this.iceTimer = setTimeout(() => {
+                if (timer !== this.iceTimer || link !== this.link) return;
                 this.iceTimer = null;
-                if (this.dc && this.dc.readyState === 'open') return;
-                this.onConnectionFailed('直连超时，可能受网络或 NAT 限制');
-            }, ICE_TIMEOUT_MS);
+                if (this.dc?.readyState === 'open' || link?.opened || link?.stopped || this.closed) return;
+                if (phase === 'prepare') return this.onConnectionFailed('连接准备超时，请检查信令网络');
+                if (phase === 'channel') return this.onConnectionFailed('数据通道打开超时');
+                if (phase === 'restartWait') return this.onConnectionFailed('等待对端重新建立直连超时');
+                if (link?.negotiating) return this.onConnectionFailed('重新建立直连超时');
+                this.iceFailed('直连超时，可能受网络或 NAT 限制');
+            }, timeout);
         }
 
         clearIceTimer() {
@@ -2380,7 +2611,7 @@
             const status = view.status
                 ? `<p class="rtc-status" role="status" aria-live="polite">${esc(view.status)}</p>`
                 : '';
-            const path = this.link?.enabled && (view.verify || view.progress)
+            const path = (this.link?.enabled && view.progress) || (this.link && view.verify)
                 ? '<p class="rtc-hint" data-rtc-path></p>' : '';
             const hint = view.hint ? `<p class="rtc-hint">${esc(view.hint)}</p>` : '';
             const warning = view.warning ? `<p class="rtc-warning">${esc(view.warning)}</p>` : '';
@@ -2457,6 +2688,7 @@
                 if (!this.trace.paths.includes(path)) this.trace.paths.push(path);
             }
             if (!pair || pair.state === 'failed') {
+                if (this.trace) this.trace.ice.selected = null;
                 this.statsSample = null;
                 this.statsText = '';
                 this.updateStatsText();
@@ -2478,13 +2710,24 @@
             const local = report.get(pair.localCandidateId);
             const remote = report.get(pair.remoteCandidateId);
             const types = [local && local.candidateType, remote && remote.candidateType];
+            const selected = selectedId && pair.state === 'succeeded';
+            const localFamily = addressFamily(local?.address ?? local?.ip);
+            const remoteFamily = addressFamily(remote?.address ?? remote?.ip);
+            const protocol = selected && ['udp','tcp'].includes(local?.protocol) &&
+                local.protocol === remote?.protocol ? local.protocol.toUpperCase() : null;
+            const transport = selected ? {localFamily,remoteFamily,protocol,
+                family:localFamily === remoteFamily ? localFamily : 'unknown'} : null;
+            if (this.trace) this.trace.ice.selected = transport;
             const kind = this.link?.enabled && this.trace?.last === 'unknown' ? '路径确认中' : types.includes('relay') ? 'TURN 中继'
-                : types.includes('srflx') || types.includes('prflx') ? 'NAT 打洞'
-                    : types.every(type => type === 'host') ? '设备直连' : '';
+                : types.includes('srflx') ? 'NAT 打洞'
+                    : types.every(type => type === 'host' || type === 'prflx') ? '设备直连' : '';
             const count = this.mode === 'send' ? pair.bytesSent : pair.bytesReceived;
             const bytes = Number.isFinite(count) && count >= 0 ? count : null;
             const parts = [];
+            const label = familyLabel(transport);
+            if (label && !types.includes('relay')) parts.push(label);
             if (kind) parts.push(kind);
+            if (protocol) parts.push(protocol);
             if (Number.isFinite(pair.currentRoundTripTime)) {
                 parts.push('RTT ' + Math.round(pair.currentRoundTripTime * 1000) + ' ms');
             }
@@ -2500,9 +2743,14 @@
 
         updateStatsText() {
             const path = this.overlay?.querySelector?.('[data-rtc-path]');
-            if (path) path.textContent = this.trace?.last === 'relay' ? '实时中继，文件经中继服务器转发'
-                : this.trace?.last === 'direct' ? '设备直连'
-                    : this.link?.strict ? '已连接，路径确认中' : '路径确认中，可能经中继服务器转发';
+            if (path) {
+                const selected = this.trace?.ice?.selected;
+                const direct = [familyLabel(selected),'设备直连',selected?.protocol]
+                    .filter(Boolean).join(' · ');
+                path.textContent = this.trace?.last === 'relay' ? '实时中继，文件经中继服务器转发'
+                    : this.trace?.last === 'direct' ? direct
+                        : this.link?.strict ? '已连接，路径确认中' : '路径确认中，可能经中继服务器转发';
+            }
             if (!this.progressStats) return;
             if (this.progressStats.textContent === this.statsText) return;
             this.progressStats.textContent = this.statsText;

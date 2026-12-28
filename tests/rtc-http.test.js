@@ -493,3 +493,24 @@ for(const mode of ['fixed','']){
         assert.equal(config.pollTimeoutMs,43000);
     });
 }
+
+test('跨网 HTTP 重启能力双向协商并传递新一轮描述和候选',async t=>{
+    const app=await installation(t,{env:{PABU_RTC_POLL_TIMEOUT:'40'}});
+    await app.start();
+    const post=async(path,body,token)=>{
+        const res=await app.request('/api/rtc/'+path,{body,headers:token?rtcHeaders(token):{}});
+        assert.equal(res.status,200);
+        return res.json();
+    };
+    const {code,token}=await post('room',{name:'fixture',size:1,iceRestart:true});
+    const peer=await post('join',{code,iceRestart:true});
+    const [joined]=(await post('poll',{code,after:0},token)).messages;
+    assert.equal(peer.iceRestart,true);
+    assert.equal(joined.iceRestart,true);
+    for (const [from,to,type,after] of [[token,peer.token,'offer',0],[peer.token,token,'answer',joined.seq]]) {
+        for (const message of [{type,sdp:'v=0'},{type:'candidate',candidate:{candidate:'candidate:fixture'}}])
+            await post('send',{code,pairSeq:joined.seq,message:{...message,iceRestart:true}},from);
+        const {messages}=await post('poll',{code,after},to);
+        assert.deepEqual(messages.map(m=>[m.type,m.iceRestart]),[[type,true],['candidate',true]]);
+    }
+});

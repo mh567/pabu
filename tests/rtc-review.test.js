@@ -3794,3 +3794,221 @@ for(const stage of ['请求','正文']){
         assert.equal(timers.size,0);
     });
 }
+
+test('跨网 配对复用 STUN，准备和 ICE 各自计时，已连通只等待通道',async()=>{
+    let now=0;
+    const {c,calls,timers,views,advance}=client('receive',()=>Response.json({iceServers:[{urls:'stun:fixture'}]}),{now:()=>now});
+    c.config=null;
+    await c.getConfig();
+    c.beginTrace();
+    c.installPair({});
+    assert.equal(await c.link.config,true);
+    assert.deepEqual(calls.map(call=>call.path),['/api/rtc/config?v=2']);
+    now=12000;
+    c.createPeer(true);
+    c.startIceTimer();
+    assert.equal(c.deadline,37000);
+    const old=c.iceTimer;
+    now=36000;
+    c.pc.iceConnectionState='connected';
+    c.pc.oniceconnectionstatechange();
+    old();
+    assert.equal(c.deadline,51000);
+    assert.equal(timers.size,1);
+    now=37000;
+    c.pc.connectionState='connected';
+    c.pc.onconnectionstatechange();
+    assert.equal(c.deadline,51000);
+    assert.equal(views.length,0);
+    await advance(15000);
+    assert.match(views.at(-1).status,/数据通道打开超时/);
+});
+
+test('跨网 刷新失败仅复用 STUN，不沿用过期中继或忽略拒绝',async()=>{
+    for (const status of [503,403]) {
+        const {c,views}=client('send',()=>Response.json({},{status}));
+        c.publicConfig={iceServers:[{urls:'turn:fixture'},{urls:'stun:fixture'}]};
+        c.installPair({});
+        assert.equal(await c.link.config,status===503);
+        if (status===503) assert.deepEqual(c.config.iceServers,[{urls:'stun:fixture'}]);
+        else assert.match(views.at(-1).status,/配置/);
+    }
+});
+
+test('跨网 可靠信令先发描述，待发公网映射提前，序号连续',async()=>{
+    const {c,calls}=client('send',call=>call.tx ? Response.json({ok:true,acceptedThrough:call.tx})
+        :Response.json({generation:0,policy:'direct-or-turn',iceServers:[]}));
+    c.pairSeq=1;
+    c.installPair({caps:['signal2'],generation:0,pairSeq:1,policy:'direct-or-turn',iceRestart:true});
+    assert.equal(c.link.restartable,false);
+    await c.link.config;
+    c.queueSignal({type:'offer',sdp:'a=mid:0'});
+    for (const candidate of ['candidate:a typ host','candidate:b typ srflx',''])
+        c.queueSignal({type:'candidate',candidate:{candidate}});
+    await c.link.tail;
+    assert.deepEqual(calls.filter(x=>x.tx).map(x=>[x.tx,x.message.candidate?.candidate]),
+        [[1,undefined],[2,'candidate:b typ srflx'],[3,'candidate:a typ host'],[4,'']]);
+});
+
+test('跨网 双方仅重启一次，候选可先到，旧回答和旧候选隔离',async()=>{
+    const a=client('send'), b=client('receive');
+    const added=[];
+    for (const {c} of [a,b]) {
+        c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+        c.installPair({iceRestart:true});
+        await c.link.config;
+        c.createPeer(c===b.c);
+        Object.assign(c.pc,{signalingState:'stable',
+            async createOffer(opts){assert.equal(opts.iceRestart,true);return {type:'offer',sdp:'new'};},
+            async createAnswer(){return {type:'answer',sdp:'reply'};},
+            async setLocalDescription(value){this.localDescription=value;},
+            async setRemoteDescription(value){this.remoteDescription=value;},
+            async addIceCandidate(value){added.push(value.candidate);}});
+        c.remoteDescriptionSet=true;
+        c.startIceTimer();
+    }
+    b.c.iceFailed('failed');
+    await a.advance(25000);
+    a.c.iceFailed('duplicate');
+    assert.equal(a.calls.length,1);
+    assert.equal(a.calls[0].message.iceRestart,true);
+    await b.c.handleSignal({type:'candidate',iceRestart:true,candidate:{candidate:'new'}});
+    await b.c.handleSignal(a.calls[0].message);
+    await b.c.handleSignal({type:'candidate',candidate:{candidate:'old'}});
+    assert.deepEqual(added,['new']);
+    await a.c.handleSignal({type:'answer',sdp:'late'});
+    assert.equal(a.c.remoteDescriptionSet,false);
+    await a.c.handleSignal(b.calls[0].message);
+    assert.equal(a.c.pc.remoteDescription.sdp,'reply');
+    a.c.iceFailed('second failure');
+    assert.equal(a.views.at(-1).status,'second failure');
+    assert.equal(a.calls.length,1);
+});
+
+test('跨网 重启期间取消不发布迟到描述，原轮本地候选不冒充新轮',async()=>{
+    const {c,calls,timers}=client();
+    const offer=gate();
+    c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+    c.installPair({iceRestart:true});
+    await c.link.config;
+    c.createPeer(false);
+    Object.assign(c.pc,{signalingState:'stable',localDescription:{sdp:'a=ice-ufrag:old'},createOffer:()=>offer.promise});
+    c.remoteDescriptionSet=true;
+    c.startIceTimer();
+    c.iceFailed('failed');
+    c.pc.onicecandidate({candidate:{usernameFragment:'old',toJSON:()=>({candidate:'old'})}});
+    c.close({keepRoom:true});
+    offer.resolve({type:'offer',sdp:'late'});
+    await tick();
+    assert.equal(calls.filter(x=>x.message).length,0);
+    assert.equal(timers.size,0);
+});
+
+test('双栈 可靠信令交替发送全局 IPv6 与映射候选，局域网与结束标记保序',async()=>{
+    for(const first of [4,6]){
+        const {c,calls}=client('send',call=>call.tx ? Response.json({ok:true,acceptedThrough:call.tx})
+            :Response.json({generation:0,policy:'direct-or-turn',iceServers:[]}));
+        c.pairSeq=1;
+        c.installPair({caps:['signal2'],generation:0,pairSeq:1,policy:'direct-or-turn'});
+        await c.link.config;
+        const lines=[
+            'candidate:1 1 udp 1 fe80::1 5000 typ host',
+            'candidate:2 1 udp 1 fd00::1 5000 typ host',
+            'candidate:3 1 udp 1 hidden.local 5000 typ host'
+        ];
+        const four=[1,2].map(n=>'candidate:4 1 udp 1 192.0.2.'+n+' 5000 typ srflx');
+        const six=[1,2].map(n=>'candidate:6 1 udp 1 2001:db8::'+n+' 5000 typ host');
+        const [a,b]=first===4?[four,six]:[six,four];
+        for(const candidate of [...lines,...a,...b,''])
+            c.sendSignal({type:'candidate',candidate:{candidate}});
+        c.sendSignal({type:'offer',sdp:'a=mid:0'});
+        await c.link.tail;
+        const sent=calls.filter(x=>x.tx);
+        assert.deepEqual(sent.map(x=>x.tx),[1,2,3,4,5,6,7,8,9]);
+        assert.equal(sent[0].message.type,'offer');
+        assert.deepEqual(sent.slice(1).map(x=>x.message.candidate.candidate),[a[0],b[0],a[1],b[1],...lines,'']);
+    }
+});
+
+test('双栈 兼容信令每族瞬时失败只补一次，限流与换人不补发',async()=>{
+    const {c,calls,advance}=client('send',call=>Response.json({},{status:call.message.candidate.candidate.includes('429')?429:503}));
+    c.beginTrace();
+    c.publicConfig={iceServers:[{urls:'stun:fixture'}]};
+    c.installPair({});
+    await c.link.config;
+    const send=candidate=>c.sendSignal({type:'candidate',candidate:{candidate}});
+    const v4='candidate:4 1 udp 1 192.0.2.1 5000 typ srflx';
+    const v6='candidate:6 1 udp 1 2001:db8::1 5000 typ host';
+    const jobs=[send(v4),send(v6),send(v6),send(v4.replace('5000','4290'))];
+    await tick();
+    await advance(150);
+    await Promise.all(jobs);
+    assert.equal(calls.length,6);
+    assert.equal(c.diagnostics().ice.retries,2);
+    c.link.retried=null;
+    const late=send(v6);
+    await tick();
+    c.round++;
+    await advance(150);
+    await late;
+    assert.equal(calls.length,7);
+});
+
+test('双栈 脱敏诊断覆盖描述、增量、服务报错和候选添加异常',async()=>{
+    const {c}=client('receive');
+    c.beginTrace();
+    c.config={iceServers:[{urls:'stun:example.test'}]};
+    c.createPeer(true);
+    c.pc.onicecandidateerror({url:'stun:example.test',address:'192.0.2.5',errorCode:701,errorText:'private'});
+    c.noteCandidates('local',{type:'answer',sdp:'v=0\r\na=candidate:1 1 udp 1 2001:db8::5 5000 typ host\r\n'});
+    c.remoteDescriptionSet=true;
+    c.pc.addIceCandidate=async()=>{throw Error('private')};
+    for(const addr of ['192.0.2.5','hidden.local','fd00::1'])
+        await c.handleSignal({type:'candidate',candidate:{candidate:'candidate:2 1 udp 1 '+addr+' 5000 typ host'}});
+    const d=c.diagnostics();
+    assert.equal(d.ice.local.global6,1);
+    assert.equal(d.ice.remote.global6,0);
+    assert.equal(d.ice.remote.unknown,1);
+    assert.equal(d.ice.remote.IPv4,1);
+    assert.equal(d.ice.remote.IPv6,1);
+    assert.equal(d.ice.addErrors,3);
+    assert.equal(d.ice.serverErrors[0].code,701);
+    assert.doesNotMatch(JSON.stringify(d),/192\.0|2001:|hidden|private|example\.test|fd00/);
+});
+
+test('双栈 仅按确认的候选对显示地址族与协议，隐藏、混合和中继不误报',async()=>{
+    const {c}=client();
+    c.beginTrace();
+    const local={candidateType:'host',address:'2001:db8::1',protocol:'udp'};
+    const remote={...local,address:'2001:db8::2'};
+    const report=new Map([['t',{type:'transport',selectedCandidatePairId:'p'}],
+        ['p',{type:'candidate-pair',id:'p',state:'succeeded',localCandidateId:'a',remoteCandidateId:'b'}],
+        ['a',local],['b',remote]]);
+    c.pc={getStats:async()=>report};
+    await c.sampleStats();
+    assert.equal(c.statsText,'IPv6 · 设备直连 · UDP');
+    local.address='';
+    local.candidateType='prflx';
+    await c.sampleStats();
+    assert.equal(c.statsText,'对端 IPv6 · 设备直连 · UDP');
+    local.address='2001:db8::1';
+    remote.address='masked.local';
+    await c.sampleStats();
+    assert.equal(c.statsText,'本端 IPv6 · 设备直连 · UDP');
+    assert.equal(c.diagnostics().ice.selected.family,'unknown');
+    remote.address='192.0.2.2';
+    await c.sampleStats();
+    assert.doesNotMatch(c.statsText,/IPv/);
+    local.address='192.0.2.1';
+    local.candidateType='srflx';
+    remote.protocol=local.protocol='tcp';
+    await c.sampleStats();
+    assert.equal(c.statsText,'IPv4 · NAT 打洞 · TCP');
+    remote.candidateType='relay';
+    await c.sampleStats();
+    assert.equal(c.statsText,'TURN 中继 · TCP');
+    report.delete('t');
+    await c.sampleStats();
+    assert.equal(c.diagnostics().ice.selected,null);
+    assert.doesNotMatch(c.statsText,/IPv|TCP/);
+});

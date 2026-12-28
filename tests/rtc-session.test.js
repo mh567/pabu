@@ -243,3 +243,21 @@ for (const phase of ['首配','离开','换人','再次换人']) test('配对代
     assert.equal(send('cancel',seq).closed,true);
     assert.throws(()=>send('start',seq),{status:410});
 });
+
+test('跨网 重启仅在双方明确支持时透传，混版拒绝重启标记',async t=>{
+    for (const [sender,receiver] of [[true,true],[true,false],[false,true]]) {
+        const {store}=makeStore(t);
+        const room=store.create({...FILE,iceRestart:sender});
+        const peer=store.join(room.code,{iceRestart:receiver});
+        const [joined]=(await store.poll(room.code,room.token,0).promise).messages;
+        assert.equal(!!peer.iceRestart,sender&&receiver);
+        assert.equal(joined.iceRestart,peer.iceRestart);
+        const offer=()=>store.send(room.code,room.token,{type:'offer',sdp:'new',iceRestart:true},joined.seq);
+        if (!peer.iceRestart) assert.throws(offer);
+        else {
+            offer();
+            const [message]=(await store.poll(room.code,peer.token,0).promise).messages;
+            assert.equal(message.iceRestart,true);
+        }
+    }
+});
