@@ -75,6 +75,11 @@
     --v3-track:right center, calc(100% + var(--v3-crop)) center;
     background-position:var(--v3-position);
 }
+@supports (color:light-dark(black,white)) {
+    :root[data-v3-wall=sky] {
+        --sky-tint:linear-gradient(180deg,light-dark(#ffffff30,#071324ad),light-dark(#ffffff00,#07132469));
+    }
+}
 :root[data-edition=v3][data-v3-look=liquid][data-v3-wall=sky] {
     --v3-photo-height:100vh;
     --v3-align:center;

@@ -1,7 +1,7 @@
 /* Pabu · shared by document pages and the v3 shadow host. See DESIGN.md. */
 :root {
-    --pabu-panel-edge:light-dark(#76767c,#a0a4ae);
-    --pabu-panel-fill:light-dark(#e5e6eb,#393d46);
+    --pabu-panel-edge:light-dark(var(--pabu-pop-line),#a0a4ae);
+    --pabu-panel-fill:light-dark(var(--pabu-pop-picked),#393d46);
     --pabu-pop-ink:light-dark(#19191c,white);
     --pabu-pop-sub:light-dark(#444447,#fffc);
     --pabu-pop-line:light-dark(#19191c29,#ffffff38);
@@ -2737,7 +2737,7 @@ html.receipt-frame a[href="/"],.share-desk [data-output] a[href="/"] { display:n
 /* Browsers without light-dark() use an opaque light surface. */
 @supports not (color:light-dark(black,white)) {
     :root {
-        --pabu-panel-edge:#76767c; --pabu-panel-fill:#e5e6eb;
+        --pabu-panel-edge:var(--pabu-pop-line); --pabu-panel-fill:var(--pabu-pop-picked);
         --pabu-pop-ink:#19191c; --pabu-pop-sub:#444447;
         --pabu-pop-line:#19191c29; --pabu-pop-rim:#ffffffa6;
         --pabu-pop-solid:#f5f5f4; --pabu-pop-base:#f5f5f4; --pabu-dialog-base:#f5f5f4;

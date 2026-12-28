@@ -4,7 +4,7 @@ const FIELDS = ['theme', 'themeStyle', 'showBookmarkIcons', 'searchEngine', 'sea
 // 新主题在此注册；样式集中在 themes.css，明暗偏好独立保留。
 const THEMES = Object.freeze({
     classic: Object.freeze({ name: '经典', mode: null }),
-    liquid: Object.freeze({ name: '液态玻璃', mode: 'light' })
+    liquid: Object.freeze({ name: '液态玻璃', mode: null })
 });
 const LEGACY_THEMES = Object.freeze({ graphite: 'classic', prism: 'classic' });
 function normalizeLegacy(config) {
@@ -16,7 +16,7 @@ function normalizeLegacy(config) {
 function appearance(config, classicEdition = false) {
     const requested = classicEdition && config.themeStyle === 'liquid' ? 'classic' : config.themeStyle;
     const style = Object.hasOwn(THEMES, requested) ? requested : 'classic';
-    return { style, mode: THEMES[style].mode || config.theme || 'auto' };
+    return { style, mode: THEMES[style].mode || (['light', 'dark'].includes(config.theme) ? config.theme : 'auto') };
 }
 function fail(message, status = 400) { throw Object.assign(new Error(message), { status }); }
 function text(value, max = 200) { return typeof value === 'string' && value.trim().length > 0 && value.length <= max; }

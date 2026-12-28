@@ -5302,17 +5302,15 @@
             const root = document.documentElement;
             root.dataset.themeStyle = appearance.style;
             // 只缓存本标签页的已生效外观，供独立分享页沿用，不参与配置保存。
-            try { sessionStorage.setItem('pabu-appearance', JSON.stringify(appearance)); } catch (e) {}
+            try { sessionStorage.setItem('pabu-appearance', JSON.stringify({ ...appearance, preference: true })); } catch (e) {}
             const fixed = !!window.NavigationSchema.THEMES[appearance.style].mode;
             const modeSelect = $('#themeModeSelect');
             if (modeSelect) { modeSelect.disabled = fixed; modeSelect.value = theme; }
             document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
-                const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-                const colors = { liquid: '#d9edfb' };
-                meta.content = colors[appearance.style] || (dark ? '#211f1c' : '#efede8');
-                if (theme === 'auto') {
-                    meta.content = meta.media.includes('dark') ? '#211f1c' : '#efede8';
-                }
+                const dark = theme === 'auto' ? meta.media.includes('dark') : theme === 'dark';
+                meta.content = appearance.style === 'liquid'
+                    ? (dark ? '#101b2c' : '#d9edfb')
+                    : (dark ? '#211f1c' : '#efede8');
             });
 
             if (theme === 'auto') {
@@ -8561,6 +8559,17 @@
             const from = new URL(document.referrer);
             return from.origin !== location.origin || !/^\/classic(?:\/share)?\/?$/.test(from.pathname);
         };
+        // 旧液态缓存记录的是强制浅色，不能据此推断用户手动选过浅色。
+        if (/^\/share\/?$/.test(location.pathname) || directV3()) {
+            try {
+                const saved = JSON.parse(sessionStorage.getItem('pabu-appearance'));
+                if (saved?.style === 'liquid' && !saved.preference && saved.mode === 'light') {
+                    document.documentElement.removeAttribute('data-theme');
+                } else if (APPEARANCE_ORDER.includes(saved?.mode)) {
+                    document.documentElement.dataset.theme = saved.mode;
+                }
+            } catch {}
+        }
         const embedded = window.frameElement?.hasAttribute('data-receipt');
         const modernHost = embedded && window.frameElement.closest('.v3-share');
         const modernReceipt = embedded ? !!modernHost : directV3();

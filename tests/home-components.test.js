@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v748');
+            assert.equal((await res.json()).cache,'pabu-v778');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -332,7 +332,10 @@ test('PAB09 经典明暗、旧石墨和棱镜零玻璃导入，液态只导入�
     assert.equal(window.imports.length,0);
     app.config.themeStyle='liquid';
     app.applyTheme();app.applyTheme();
-    assert.equal(root.theme,'light');
+    assert.equal(root.theme,'dark');
+    app.config.theme='auto';
+    app.applyTheme();
+    assert.equal(root.theme,'auto');
     assert.equal(window.imports.length,1);
 });
 test('PAB09 全主题首页斜杠聚焦，保留输入框及弹层键盘操作',()=>{

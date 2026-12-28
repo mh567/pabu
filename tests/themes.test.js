@@ -24,13 +24,20 @@ test('themes: legacy configuration stays valid; registered styles survive public
     assert.throws(() => schema.validate({ ...config, themeStyle: { id: 'prism' } }), /主题/);
 });
 
+test('themes: liquid follows system by default and preserves explicit preferences', () => {
+    for (const theme of [undefined, 'invalid', 'auto', 'light', 'dark']) {
+        const mode = ['light', 'dark'].includes(theme) ? theme : 'auto';
+        assert.deepEqual(schema.appearance({ themeStyle: 'liquid', theme }), { style: 'liquid', mode });
+    }
+});
+
 test('themes: legacy fallback preserves the saved classic mode', () => {
     assert.deepEqual(schema.appearance({ ...config, themeStyle: 'prism' }), { style: 'classic', mode: 'auto' });
     assert.deepEqual(schema.appearance(config), { style: 'classic', mode: 'auto' });
     assert.deepEqual(schema.appearance({ ...config, themeStyle: 'classic', theme: 'light' }), { style: 'classic', mode: 'light' });
 });
 
-for (const [style, mode] of [['classic', 'dark'], ['liquid', 'light']]) {
+for (const [style, mode] of [['classic', 'dark'], ['liquid', 'dark']]) {
     test(`themes: ${style} persists through real HTTP writes and restart`, async t => {
         const fs = require('node:fs');
         const path = require('node:path');
@@ -78,7 +85,7 @@ for (const themeStyle of ['classic', 'prism', 'graphite']) test(`themes: ${theme
 });
 
 
-test('themes: file share restores registered styles with their fixed mode', () => {
+test('themes: file share restores registered styles with their saved mode', () => {
     const vm = require('node:vm');
     const html = fs.readFileSync(path.join(__dirname, '../public/file.html'), 'utf8');
     assert.ok(html.indexOf('src="/navigation-schema.js"') < html.indexOf('<script>'));
@@ -117,7 +124,7 @@ test('themes: liquid bundle is cached only on demand and survives offline reques
             }
             if (key.url === 'https://pabu.test/.pabu-shell-integrity') {
                 const manifest = await response.json();
-                assert.equal(manifest.cache,'pabu-v748');
+                assert.equal(manifest.cache,'pabu-v778');
                 assert.match(manifest.shell['/wallpaper.js'],/^sha384-/);
                 assert.equal(Object.hasOwn(manifest.shell,'/liquid-glass.js'),false);
                 return;

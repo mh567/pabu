@@ -1155,7 +1155,8 @@ function Home({app,root,revision,onReady}) {
                 target?.scrollIntoView({block:'nearest',inline:'nearest'})
             }
             d.style.removeProperty('--surface-opacity')
-            d.dataset.tone=custom?surfaceTone(d,custom.pixels,d.dataset.tone):'light'
+            if(custom)d.dataset.tone=surfaceTone(d,custom.pixels,d.dataset.tone)
+            else delete d.dataset.tone
             if(custom&&!custom.pixels)d.style.setProperty('--surface-opacity','.96')
         }
         if(panel==='选择分类'&&matchMedia('(pointer:fine)').matches)d.querySelector('.categoryFinder input')?.focus({preventScroll:true})
