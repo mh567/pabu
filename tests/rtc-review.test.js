@@ -82,6 +82,7 @@ for (const stage of ['读取','背压','offer']) {
             c.createPeer = () => { c.pc = {createDataChannel:channel,createOffer:()=>wait.promise,close(){}}; };
         } else {
             c.bindChannel(channel());
+            if (stage === '背压') c.dc.bufferedAmount = 1024 * 1024;
             c.waitForBuffer = () => stage === '背压' ? wait.promise : Promise.resolve();
             if (stage === '读取') c.file.slice = () => ({arrayBuffer:()=>wait.promise});
         }
@@ -101,6 +102,73 @@ for (const stage of ['读取','背压','offer']) {
         assert.equal(calls.some(x=>x.message.type==='offer'),false);
     });
 }
+
+test('兼容发送按两片预读，逐片遵守协商长度和背压，尾片不多发',async()=>{
+    for (const limit of [65536, 4093]) {
+        const {c}=client();
+        const n=Math.min(limit,16384);
+        const source=Uint8Array.from({length:4*n+7},(_,i)=>i%251);
+        const reads=[], pause=gate(), dc=channel();
+        c.pc={sctp:{maxMessageSize:limit}};
+        c.sas='1234';
+        c.file={name:'fixture',size:source.length,slice(start,end){
+            reads.push([start,end]);
+            return {arrayBuffer:async()=>source.slice(start,end).buffer};
+        }};
+        dc.bufferedAmount=0;
+        dc.send=function(data) {
+            this.sent.push(data);
+            if(this.sent.length===2) this.bufferedAmount=1024*1024;
+        };
+        c.bindChannel(dc);
+        c.waitForBuffer=()=>pause.promise;
+        const sending=c.startSending();
+        await tick();
+        assert.equal(c.sentBytes,n);
+        assert.deepEqual(reads,[[0,2*n],[2*n,4*n]]);
+        dc.bufferedAmount=0;
+        pause.resolve();
+        await sending;
+        const pieces=dc.sent.slice(1,-1);
+        assert.deepEqual(pieces.map(p=>p.byteLength),[n,n,n,n,7]);
+        assert.deepEqual(Buffer.concat(pieces),Buffer.from(source));
+        assert.deepEqual(reads.at(-1),[4*n,source.length]);
+        assert.equal(JSON.parse(dc.sent.at(-1)).type,'done');
+    }
+});
+
+test('兼容发送在两片之间取消，预读失败不发送后续数据或完成帧',async()=>{
+    const {c}=client();
+    const dc=channel(), pause=gate(), read=gate();
+    c.sas='1234';
+    c.file.size=32769;
+    c.file.slice=start=>({arrayBuffer:()=>start ? read.promise : Promise.resolve(new ArrayBuffer(32768))});
+    dc.send=function(data){
+        this.sent.push(data);
+        if(this.sent.length===2) this.bufferedAmount=1024*1024;
+    };
+    c.bindChannel(dc);
+    c.waitForBuffer=()=>pause.promise;
+    const sending=c.startSending();
+    await tick();
+    assert.equal(c.sentBytes,16384);
+    c.cancel();
+    read.reject(Error('文件已关闭'));
+    pause.resolve();
+    await sending;
+    assert.equal(dc.sent.length,2);
+});
+
+test('兼容发送拒绝短读，不发送不完整的批次',async()=>{
+    const {c,views}=client();
+    const dc=channel();
+    c.sas='1234';
+    c.file.size=2;
+    c.bindChannel(dc);
+    await c.startSending();
+    assert.equal(dc.sent.length,1);
+    assert.match(views.at(-1).status,/读取不完整/);
+});
 
 test('R06 旧选择器返回时中止旧目标，保留新会话的完成等待',async()=>{
     const {c,win} = client('receive');

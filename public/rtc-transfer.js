@@ -10,15 +10,12 @@
     // · 兼容双方在通道打开前最多重启一次 ICE，仍失败时，由发送方选择回退到一期服务器中转。
     // · DTLS 已经保证链路加密；额外显示 4 位确认码，用来发现信令被替换。
     //
-    // 吞吐实测：Chrome 下 16 KiB 分片配 1 MiB 发送窗口最快，更大分片或窗口
-    // 都会明显变慢；读取提前一片，与发送重叠。接收端可边收边写入选定文件。
-
+    // 兼容发送每次读取两片，只预读下一批。每片仍单独检查背压和协商上限。
     const CHUNK_SIZE = 16 * 1024;
     const DISK_BUDGET = 4 * 1024 * 1024;
     const BUFFER_HIGH = 1024 * 1024;
     const BUFFER_LOW = 256 * 1024;
     const BUFFER_TIMEOUT_MS = 30000;
-    const PREFETCH_DEPTH = 1;
     const STATS_INTERVAL_MS = 1000;
     const ICE_TIMEOUT_MS = 25000;
     const CHANNEL_TIMEOUT_MS = 15000;
@@ -1891,36 +1888,38 @@
                 }));
 
                 const chunkSize = this.resolveChunkSize();
-                const total = this.file.size;
-                const queue = [];
-                let nextOffset = 0;
-                const enqueue = () => {
-                    if (nextOffset >= total) return;
-                    const start = nextOffset;
-                    const end = Math.min(start + chunkSize, total);
-                    nextOffset = end;
-                    // 读取 Promise 先排队，网络发送与下一片读取重叠。
-                    const read = this.file.slice(start, end).arrayBuffer();
-                    // 背压期间可能取消，提前注册拒绝处理，出队时仍由发送循环处理错误。
+                if (!chunkSize) throw Error('通道分片上限无效');
+                const total = file.size;
+                const batchSize = 2 * chunkSize;
+                const readBatch = start => {
+                    const end = Math.min(start + batchSize, total);
+                    const read = file.slice(start, end).arrayBuffer();
+                    // 等待背压时可能取消，实际消费这批数据时仍会收到读取错误。
                     read.catch(() => {});
-                    queue.push(read);
+                    return read;
                 };
-                for (let index = 0; index < PREFETCH_DEPTH; index++) enqueue();
-
-                while (queue.length) {
-                    if (this.closed) throw new DOMException('已取消', 'AbortError');
-                    this.waitReason({buffer: dc.bufferedAmount >= BUFFER_HIGH});
-                    await this.waitForBuffer();
-                    if (!current()) return;
-                    if (!this.dc || this.dc.readyState !== 'open') throw new Error('连接已断开');
+                let pending = readBatch(0);
+                for (let start = 0; start < total; start += batchSize) {
                     this.waitReason({read:true});
-                    const buffer = await queue.shift();
-                    this.waitReason({});
+                    const batch = await pending;
                     if (!current()) return;
-                    enqueue();
-                    this.dc.send(buffer);
-                    this.sentBytes += buffer.byteLength;
-                    this.updateProgress(this.sentBytes, total);
+                    this.waitReason({});
+                    const next = Math.min(start + batchSize, total);
+                    if (batch.byteLength !== next - start) throw Error('文件读取不完整');
+                    pending = next < total ? readBatch(next) : null;
+                    for (let offset = 0; offset < batch.byteLength; offset += chunkSize) {
+                        if (dc.bufferedAmount >= BUFFER_HIGH) {
+                            this.waitReason({buffer:true});
+                            await this.waitForBuffer();
+                            if (!current()) return;
+                            this.waitReason({});
+                        }
+                        if (dc.readyState !== 'open') throw Error('连接已断开');
+                        const n = Math.min(chunkSize, batch.byteLength - offset);
+                        dc.send(new Uint8Array(batch, offset, n));
+                        this.sentBytes += n;
+                        this.updateProgress(this.sentBytes, total);
+                    }
                 }
 
                 this.dc.send(JSON.stringify({ type: 'done' }));

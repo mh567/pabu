@@ -66,11 +66,10 @@ test('实时传输模块使用 WebRTC、16 KiB 分片和背压', () => {
     assert.match(rtc, /bufferedAmount < BUFFER_HIGH/);
 });
 
-test('发送循环预读分片并让读取与发送重叠', () => {
-    assert.match(rtc, /PREFETCH_DEPTH = 1/);
-    assert.match(rtc, /this\.file\.slice\(start, end\)\.arrayBuffer\(\)/);
-    assert.match(rtc, /const buffer = await queue\.shift\(\)/);
-    assert.match(rtc, /this\.dc\.send\(buffer\)/);
+test('兼容发送按两片读取，传输仍使用单片视图', () => {
+    assert.match(rtc, /const batchSize = 2 \* chunkSize/);
+    assert.match(rtc, /file\.slice\(start, end\)\.arrayBuffer\(\)/);
+    assert.match(rtc, /dc\.send\(new Uint8Array\(batch, offset, n\)\)/);
 });
 
 test('接收端可流式落盘并保留内存 Blob 回退', () => {
