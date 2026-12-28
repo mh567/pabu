@@ -103,6 +103,55 @@ for (const stage of ['读取','背压','offer']) {
     });
 }
 
+function congestedSender() {
+    const peer=client(), listeners=new Map(), dc=channel();
+    dc.bufferedAmount=1024*1024;
+    dc.addEventListener=(key,fn)=>listeners.set(key,fn);
+    dc.removeEventListener=key=>listeners.delete(key);
+    peer.c.bindChannel(dc);
+    peer.c.sas='1234';
+    return {...peer,dc,listeners};
+}
+
+test('兼容发送慢排空不能靠超时或过期低水位事件越过背压',async()=>{
+    const {c,advance,dc,listeners}=congestedSender();
+    const task=c.startSending();
+    await tick();
+    try {
+        for(const delay of [30000,90000,90000]) {
+            dc.bufferedAmount-=16384;
+            await advance(delay);
+            assert.equal(c.sentBytes,0);
+            assert.equal(dc.sent.length,1);
+        }
+        listeners.get('bufferedamountlow')();
+        await tick();
+        assert.equal(c.sentBytes,0);
+    } finally {
+        dc.bufferedAmount=0;
+        listeners.get('bufferedamountlow')?.();
+        await task;
+    }
+    assert.equal(c.sentBytes,1);
+    assert.equal(listeners.size,0);
+});
+
+test('兼容发送持续无排空时退出等待，不发正文、结束帧或自动中转',async()=>{
+    const {c,advance,dc,listeners,views}=congestedSender();
+    let uploads=0;
+    c.options.onFallback=()=>uploads++;
+    const task=c.startSending();
+    await tick();
+    const stopped=assert.doesNotReject(task);
+    await advance(90000);
+    await stopped;
+    assert.equal(c.sentBytes,0);
+    assert.equal(dc.sent.length,1);
+    assert.equal(listeners.size,0);
+    assert.equal(uploads,0);
+    assert.match(views.at(-1).status,/停滞/);
+});
+
 test('兼容发送按两片预读，逐片遵守协商长度和背压，尾片不多发',async()=>{
     for (const limit of [65536, 4093]) {
         const {c}=client();
@@ -135,6 +184,28 @@ test('兼容发送按两片预读，逐片遵守协商长度和背压，尾片�
         assert.deepEqual(reads.at(-1),[4*n,source.length]);
         assert.equal(JSON.parse(dc.sent.at(-1)).type,'done');
     }
+});
+
+test('兼容发送队列积压时预读一片，恢复后连续读取两片且不跳字节',async()=>{
+    const {c}=client();
+    const dc=channel(), n=16384, reads=[];
+    const source=Uint8Array.from({length:n*7+3},(_,i)=>i%251);
+    c.sas='1234';
+    c.file={name:'fixture',size:source.length,slice(start,end){
+        reads.push([start,end]);
+        return {arrayBuffer:async()=>source.slice(start,end).buffer};
+    }};
+    dc.bufferedAmount=0;
+    dc.send=function(data){
+        this.sent.push(data);
+        if(typeof data!=='string') this.bufferedAmount=this.sent.length<=3 ? 64*1024 : 0;
+    };
+    c.bindChannel(dc);
+    await c.startSending();
+    assert.deepEqual(reads,[[0,2*n],[2*n,4*n],[4*n,5*n],[5*n,7*n],[7*n,7*n+3]]);
+    assert.deepEqual(Buffer.concat(dc.sent.slice(1,-1)),Buffer.from(source));
+    assert.equal(c.sentBytes,source.length);
+    assert.equal(JSON.parse(dc.sent.at(-1)).type,'done');
 });
 
 test('兼容发送在两片之间取消，预读失败不发送后续数据或完成帧',async()=>{
@@ -3026,6 +3097,80 @@ test('A04 reported time is monotone, exclusive and contains no private fields',(
     assert.equal(d.wait.read,10);
     assert.equal(d.overlap,20);
     assert.ok(!JSON.stringify(d).includes(c.token));
+});
+
+test('兼容直连空闲立即写，繁忙时只合并排队分片，尾批关闭后回执',async()=>{
+    const {c,calls}=client('receive');
+    const gateWrite=gate(), closing=gate(), writes=[];
+    const n=16384;
+    c.beginTrace();
+    Object.assign(c,{streaming:true,receivedBytes:0,expected:17*n+7,receivedChunks:[],
+        writable:{
+            async write(bytes) {
+                writes.push(bytes);
+                if(writes.length===1) await gateWrite.promise;
+            },
+            async close() {await closing.promise;}
+        }});
+    const first=new Uint8Array(n);
+    c.onChannelMessage(first);
+    await tick();
+    assert.equal(writes.length,1);
+    for(let i=1;i<=16;i++) c.onChannelMessage(new Uint8Array(n).fill(i));
+    c.onChannelMessage(new Uint8Array(7).fill(17));
+    const done=c.finishReceive();
+    await tick();
+    assert.equal(writes.length,1);
+    assert.equal(c.diagnostics().written,0);
+    gateWrite.resolve();
+    await tick();
+    assert.deepEqual(writes.map(b=>b.byteLength),[n,16*n,7]);
+    for(let i=0;i<16;i++) assert.ok(writes[1].subarray(i*n,(i+1)*n).every(b=>b===i+1));
+    assert.ok(writes[2].every(b=>b===17));
+    assert.equal(c.diagnostics().written,c.expected);
+    assert.equal(calls.length,0);
+    closing.resolve();
+    await done;
+    await c.termination;
+    assert.deepEqual(calls.map(x=>x.message.event),['received']);
+});
+
+test('兼容直连中途选盘，补写和后续分片各计一次',async()=>{
+    const {c,win}=client('receive');
+    const n=16384, writes=[], pending=gate();
+    c.beginTrace();
+    Object.assign(c,{receivedBytes:0,expected:4*n,receivedChunks:[]});
+    win.showSaveFilePicker=async()=>({createWritable:async()=>({
+        async write(data){writes.push(data);await pending.promise;}
+    })});
+    for(let i=0;i<3;i++) c.onChannelMessage(new Uint8Array(n).fill(i));
+    await c.chooseSaveTarget();
+    assert.equal(c.diagnostics().peak,3*n);
+    c.onChannelMessage(new Uint8Array(n).fill(3));
+    assert.equal(c.diagnostics().written,0);
+    pending.resolve();
+    await c.writeChain;
+    assert.equal(c.diagnostics().written,4*n);
+    assert.equal(c.receivedBytes,4*n);
+    assert.equal(c.receivedChunks.length,0);
+    assert.equal(c.pendingWrite,null);
+    const bytes=Buffer.concat(writes);
+    for(let i=0;i<4;i++) assert.ok(bytes.subarray(i*n,(i+1)*n).every(b=>b===i));
+});
+
+test('兼容直连合并写入失败，后续排队批次全部停止且不计成功量',async()=>{
+    const {c,calls}=client('receive');
+    c.beginTrace();
+    const events=[];
+    c.streaming=true;
+    c.writable={async write(data){events.push(data.length);throw Error('disk full');},
+        async abort(){events.push('abort');}};
+    for(let i=0;i<34;i++) c.writeChunk(new Uint8Array([i]));
+    await c.writeChain;
+    assert.deepEqual(events,[16,'abort']);
+    assert.equal(c.pendingWrite,null);
+    assert.equal(c.diagnostics().written,0);
+    assert.equal(calls.length,0);
 });
 
 test('A03 legacy suspended write does not throttle incoming bytes',async()=>{

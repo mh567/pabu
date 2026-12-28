@@ -10,12 +10,14 @@
     // · 兼容双方在通道打开前最多重启一次 ICE，仍失败时，由发送方选择回退到一期服务器中转。
     // · DTLS 已经保证链路加密；额外显示 4 位确认码，用来发现信令被替换。
     //
-    // 兼容发送每次读取两片，只预读下一批。每片仍单独检查背压和协商上限。
+    // 兼容发送每次读取一至两片，只预读下一批。每片仍单独检查背压和协商上限。
     const CHUNK_SIZE = 16 * 1024;
     const DISK_BUDGET = 4 * 1024 * 1024;
+    const WRITE_BATCH_CHUNKS = 16;
+    const WRITE_BATCH_BYTES = WRITE_BATCH_CHUNKS * CHUNK_SIZE;
     const BUFFER_HIGH = 1024 * 1024;
     const BUFFER_LOW = 256 * 1024;
-    const BUFFER_TIMEOUT_MS = 30000;
+    const BUFFER_STALL_MS = 90000;
     const STATS_INTERVAL_MS = 1000;
     const ICE_TIMEOUT_MS = 25000;
     const CHANNEL_TIMEOUT_MS = 15000;
@@ -268,6 +270,7 @@
             // 接收侧：可选流式落盘。未选择目标时仍走内存 Blob 回退。
             this.streaming = false;
             this.writable = null;
+            this.pendingWrite = null;
             this.writeChain = Promise.resolve();
             this.streamWriteError = null;
             this.savePickerPending = false;
@@ -1890,23 +1893,24 @@
                 const chunkSize = this.resolveChunkSize();
                 if (!chunkSize) throw Error('通道分片上限无效');
                 const total = file.size;
-                const batchSize = 2 * chunkSize;
                 const readBatch = start => {
+                    // 已有一整批排队时缩小下一次读取，排空后恢复。硬背压仍逐片检查。
+                    const batchSize = dc.bufferedAmount >= 2 * chunkSize ? chunkSize : 2 * chunkSize;
                     const end = Math.min(start + batchSize, total);
                     const read = file.slice(start, end).arrayBuffer();
                     // 等待背压时可能取消，实际消费这批数据时仍会收到读取错误。
                     read.catch(() => {});
-                    return read;
+                    return {read, end};
                 };
                 let pending = readBatch(0);
-                for (let start = 0; start < total; start += batchSize) {
+                while (pending) {
+                    const {read, end} = pending;
                     this.waitReason({read:true});
-                    const batch = await pending;
+                    const batch = await read;
                     if (!current()) return;
                     this.waitReason({});
-                    const next = Math.min(start + batchSize, total);
-                    if (batch.byteLength !== next - start) throw Error('文件读取不完整');
-                    pending = next < total ? readBatch(next) : null;
+                    if (batch.byteLength !== end - this.sentBytes) throw Error('文件读取不完整');
+                    pending = end < total ? readBatch(end) : null;
                     for (let offset = 0; offset < batch.byteLength; offset += chunkSize) {
                         if (dc.bufferedAmount >= BUFFER_HIGH) {
                             this.waitReason({buffer:true});
@@ -1947,28 +1951,40 @@
 
         async waitForBuffer() {
             if (!this.dc || this.dc.bufferedAmount < BUFFER_HIGH) return;
-            await new Promise(resolve => {
+            await new Promise((resolve, reject) => {
                 let settled = false;
                 let pollTimer = null;
                 const channel = this.dc;
-                const finish = () => {
+                let previous = channel.bufferedAmount;
+                const finish = (failed = false) => {
                     if (settled) return;
                     settled = true;
                     clearTimeout(timeoutTimer);
                     clearInterval(pollTimer);
-                    channel.removeEventListener('bufferedamountlow', finish);
-                    channel.removeEventListener('close', finish);
-                    resolve();
+                    channel.removeEventListener('bufferedamountlow', check);
+                    channel.removeEventListener('close', check);
+                    if (failed) reject(Error('发送缓冲停滞，请重新配对'));
+                    else resolve();
                 };
                 const check = () => {
                     // 监听器挂上时缓冲可能已经降到阈值以下，浏览器不会再补发
                     // bufferedamountlow；少这一次复查就会一直等到超时。
-                    if (!channel || channel.readyState !== 'open' || channel.bufferedAmount <= BUFFER_LOW) finish();
+                    if (this.dc !== channel || channel.readyState !== 'open' || channel.bufferedAmount <= BUFFER_LOW) return finish();
+                    // 慢排空仍有进展。超时只用于检测停滞，不能替代低水位。
+                    if (channel.bufferedAmount < previous) {
+                        previous = channel.bufferedAmount;
+                        clearTimeout(timeoutTimer);
+                        timeoutTimer = setTimeout(watchdog, BUFFER_STALL_MS);
+                    }
                 };
-                channel.addEventListener('bufferedamountlow', finish);
-                channel.addEventListener('close', finish);
-                // 慢链路排空 768 KiB 可能超过 5 秒，超时上调到 30 秒。
-                const timeoutTimer = setTimeout(finish, BUFFER_TIMEOUT_MS);
+                const watchdog = () => {
+                    const before = previous;
+                    check();
+                    if (!settled && previous === before) finish(true);
+                };
+                let timeoutTimer = setTimeout(watchdog, BUFFER_STALL_MS);
+                channel.addEventListener('bufferedamountlow', check);
+                channel.addEventListener('close', check);
                 pollTimer = setInterval(check, 50);
                 check();
             });
@@ -1980,15 +1996,30 @@
                 return;
             }
             const writable = this.writable;
-            // 写入串行排队，保证分片顺序与 DataChannel 一致。
-            this.writeChain = this.writeChain
-                .then(() => {
-                    if (writable !== this.writable || this.streamWriteError) return;
-                    return Promise.resolve(writable.write(chunk)).then(() => {
-                        if (writable === this.writable && this.trace) this.trace.written += chunk.byteLength;
-                    });
-                })
-                .catch(error => this.onStreamWriteFailed(writable, error));
+            // 只合并尚未开始写入的分片。磁盘空闲时不等待凑批。
+            const tail = this.pendingWrite;
+            if (tail && tail.parts.length < WRITE_BATCH_CHUNKS && tail.bytes + chunk.byteLength <= WRITE_BATCH_BYTES) {
+                tail.parts.push(chunk);
+                tail.bytes += chunk.byteLength;
+                return;
+            }
+            const batch = {parts:[chunk], bytes:chunk.byteLength};
+            this.pendingWrite = batch;
+            this.writeChain = this.writeChain.then(async () => {
+                if (this.pendingWrite === batch) this.pendingWrite = null;
+                if (writable !== this.writable || this.streamWriteError) return;
+                let data = batch.parts[0];
+                if (batch.parts.length > 1) {
+                    data = new Uint8Array(batch.bytes);
+                    let offset = 0;
+                    for (const part of batch.parts) {
+                        data.set(part, offset);
+                        offset += part.byteLength;
+                    }
+                }
+                await writable.write(data);
+                if (writable === this.writable && this.trace) this.trace.written += batch.bytes;
+            }).catch(error => this.onStreamWriteFailed(writable, error));
         }
 
         onStreamWriteFailed(writable, error) {
@@ -2002,6 +2033,7 @@
             const writable = this.writable;
             this.writable = null;
             this.streaming = false;
+            this.pendingWrite = null;
             this.writeChain = Promise.resolve();
             if (writable) writable.abort().catch(() => {});
         }
@@ -2032,15 +2064,9 @@
                 this.streamWriteError = null;
                 const buffered = this.receivedChunks;
                 this.receivedChunks = [];
-                // 已经收到的分片先落盘，之后到达的分片继续排队写入。
-                this.writeChain = this.writeChain
-                    .then(async () => {
-                        for (const chunk of buffered) {
-                            if (writable !== this.writable) return;
-                            await writable.write(chunk);
-                        }
-                    })
-                    .catch(error => this.onStreamWriteFailed(writable, error));
+                // 补写和新到分片共用串行队列，统一计算成功写入量。
+                if (this.trace) this.trace.peak = Math.max(this.trace.peak, this.receivedBytes - this.trace.written);
+                for (const chunk of buffered) this.writeChunk(chunk);
                 this.toast('已选择保存位置，后续分片会直接写入文件');
                 const button = this.overlay && this.overlay.querySelector('[data-action="save-target"]');
                 if (button) {
