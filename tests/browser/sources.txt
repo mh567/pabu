@@ -146,6 +146,7 @@ tests/browser/receipt-targets.cjs
 tests/browser/rtc-fallback.cjs
 tests/browser/rtc-fixed.cjs
 tests/browser/rtc-recovery.cjs
+tests/browser/rtc-resume.cjs
 tests/browser/rtc-stream.cjs
 tests/browser/rtc-throughput.cjs
 tests/browser/position-focus.cjs

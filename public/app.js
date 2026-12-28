@@ -5652,15 +5652,15 @@
             };
             $('#captionPickup').onclick = () => this.openShareWorkspace('receive');
             $('#transferFileInput').onchange = async event => {
-                const file = event.target.files && event.target.files[0];
+                const files = Array.from(event.target.files || []);
                 event.target.value = '';
-                if (file) {
+                if (files.length) {
                     const input = $('#searchInput');
                     if (input && this.isFileShareTrigger((input.value || '')[0])) {
                         input.value = '';
                         this.handleSearchInput(input);
                     }
-                    await this.shareFile(file);
+                    await this.shareFiles(files);
                 }
             };
             $('#layoutBtn').onclick = () => this.toggleEditLayout();
@@ -7220,7 +7220,7 @@
                         <header><strong>分享与取件</strong><button data-close>关闭</button></header>
                         <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
                         <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5" aria-describedby="shareCapacity"></textarea><small id="shareCapacity"></small><button data-send>设置保护并分享</button></div>
-                        <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
+                        <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file" multiple><button data-file>选择文件（可多选）</button></div>
                         <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
                             <p data-pickup-status role="status" hidden></p><div data-output></div><button data-next hidden>继续取件</button></div>
                         <div data-results></div>
@@ -7364,9 +7364,9 @@
                 const file = find('input[type=file]');
                 find('[data-file]').onclick = () => file.click();
                 file.onchange = () => {
-                    const selected = file.files[0];
+                    const selected = Array.from(file.files);
                     file.value = '';
-                    if (selected) this.shareFile(selected);
+                    if (selected.length) this.shareFiles(selected);
                 };
                 find('form').onsubmit = event => {
                     event.preventDefault();
@@ -7889,7 +7889,14 @@
 
         // 默认走二期实时直连：5 位码配对，文件不落在服务器上。
         // 浏览器不支持 WebRTC、或直连失败时，回退到一期的服务器中转。
-        async shareFile(file) {
+        shareFiles(files) {
+            if (files.length === 1) return this.shareFile(files[0]);
+            if (!files.length) return;
+            if (files.some(file => !file.size)) return this.showToast('所选文件包含空文件，请移除后重选', 'error');
+            return this.shareFile(files[0], { files, index: 0 });
+        }
+
+        async shareFile(file, queue) {
             if (!file) return;
             if (!file.size) {
                 this.showToast('不能分享空文件', 'error');
@@ -7899,6 +7906,7 @@
             if (rtc && rtc.isSupported()) {
                 try {
                     const started = await rtc.share(file, {
+                        queue,
                         onFallback: (pendingFile, notifyRelay) => this.shareFileRelay(pendingFile, notifyRelay)
                     });
                     if (started && started.ok) return;
@@ -7916,6 +7924,7 @@
                     return;
                 }
             }
+            if (queue) return this.showToast('批量发送需要实时传输，请单独选择文件进行中转', 'error');
             await this.shareFileRelay(file);
         }
 

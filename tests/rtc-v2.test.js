@@ -377,3 +377,47 @@ test('大文件仅允许双方明确协商落盘，拒绝后仍可重新加入',
     assert.equal(paired.status,200);
     assert.equal((await paired.json()).room.size,size);
 });
+
+test('批量协商按双方能力降级，逐项约束磁盘、序号和回执',async()=>{
+    const s=createRtcSessionStore({caps,limits:{maxFileBytes:2,maxDiskBytes:4}});
+    for(const batchSizes of [[1],[2,1],[1,0],[1,5],Array(101).fill(1)])
+        assert.throws(()=>s.create({size:1,caps,batchSizes}),{status:400});
+    const create=()=>s.create({size:1,caps,batchSizes:[1,3]});
+    const legacy=create();
+    assert.equal(s.join(legacy.code,{caps}).batchSizes,undefined);
+    const a=create();
+    for (const diskReady of [undefined,false,'false'])
+        assert.throws(()=>s.join(a.code,{caps,batchReady:true,diskReady}),{status:409});
+    const b=s.join(a.code,{caps,batchReady:true,diskReady:true});
+    assert.deepEqual(b.batchSizes,[1,3]);
+    const send=(msg,who=a)=>s.send(a.code,who.token,msg,1,{generation:0});
+    assert.throws(()=>send({...start,index:1}),{status:409});
+    send({...start,index:0});
+    for(let i=0;i<2;i++) assert.equal(send(received,b).closed,false);
+    const events=(await s.poll(a.code,a.token,0).promise).messages;
+    assert.deepEqual(events.filter(m=>m.event==='file-received').map(m=>m.index),[0]);
+    assert.throws(()=>send({...start,index:1}),{status:409});
+    const last={...start,index:1,transferId:'a'.repeat(32)};
+    assert.throws(()=>send({...last,mode:'download'}),{status:409});
+    send(last);
+    assert.equal(send(received,b).closed,false);
+    assert.equal(send({...received,transferId:last.transferId},b).closed,true);
+    const room=create();
+    const peer=s.join(room.code,{caps,batchReady:true,diskReady:true});
+    s.leave(room.code,peer.token);
+    assert.throws(()=>s.join(room.code,{caps}),{status:410});
+});
+
+test('暂停仅接受当前接收方的匹配磁盘传输，普通取消不标记暂停',()=>{
+    const pause={type:'control',event:'cancel',pausedTransferId:transferId};
+    for(const mode of ['disk','download']){
+        const {s,a,b,ref,send}=pair();
+        send({...start,mode});
+        assert.throws(()=>send(pause),{status:409});
+        assert.throws(()=>send({...pause,pausedTransferId:'x'.repeat(32)},undefined,b),{status:409});
+        if(mode==='download') assert.throws(()=>send(pause,undefined,b),{status:409});
+        assert.equal(s.result(ref,a.token).state,'pending');
+        send({type:'control',event:'cancel'},undefined,b);
+        assert.deepEqual(s.result(ref,a.token),{state:'finished',reason:'cancelled'});
+    }
+});

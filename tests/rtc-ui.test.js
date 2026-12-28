@@ -15,7 +15,7 @@ const styles = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
 
 test('首页按序加载核心脚本再启动应用，实时传输与图标模块按需加载', () => {
     const batch=JSON.parse(index.match(/const coreBatch = (.*);$/m)[1]);
-    assert.deepEqual(batch.map(item=>item.src),['navigation-schema','share-code','local-navigation','app'].map(n=>'core/'+n+'.js?v=706'));
+    assert.deepEqual(batch.map(item=>item.src),['navigation-schema','share-code','local-navigation','app'].map(n=>'core/'+n+'.js?v=724'));
     for(const item of batch)assert.match(item.integrity,/^sha384-[A-Za-z0-9+\/]{64}$/);
     assert.match(app, /loadScript\('rtc-transfer\.js'\)/);
     assert.match(app, /loadScript\('bookmark-icons\.js'\)/);
@@ -96,7 +96,7 @@ test('对等连接启用候选池预热', () => {
 
 test('实时传输期间拦截关闭并给出持续提示', () => {
     assert.match(rtc, /window\.addEventListener\('beforeunload'/);
-    assert.match(rtc, /if \(!this\.transferring\) return/);
+    assert.match(rtc, /if \(!this\.transferring && !this\.checkpoint\) return/);
     assert.match(rtc, /传输期间请不要关闭或刷新页面/);
     assert.match(rtc, /window\.app\.transferActive = !!active/);
 });
@@ -110,6 +110,6 @@ test('直连建立后显示确认码，中转回退会送达取件码', () => {
 });
 
 test('Service Worker 缓存实时传输模块', () => {
-    assert.match(sw, /const CACHE = 'pabu-v706'/);
+    assert.match(sw, /const CACHE = 'pabu-v724'/);
     assert.match(sw, /'\/rtc-transfer\.js'/);
 });

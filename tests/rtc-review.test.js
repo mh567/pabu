@@ -4290,3 +4290,192 @@ test('5G 等待中的旧结束标记不能进入新轮或已取消的配对',asy
         assert.equal(calls.length,1,state);
     }
 });
+
+test('分块摘要与参考实现一致，跨越多个边界及短尾不依赖分片方式', async()=>{
+    const {createHash} = require('node:crypto');
+    const w = {crypto};
+    vm.runInNewContext(source.replace('    class RtcTransfer {','    window.Digest = FileDigest; return; class RtcTransfer {'),{window:w});
+    const block = 1024*1024;
+    const bytes = Buffer.alloc(2*block+17, 5);
+    bytes[block] = 31;
+    let previous = Buffer.alloc(32);
+    for (let i=0;i<bytes.length;i+=block) {
+        previous = createHash('sha256').update(previous).update(bytes.subarray(i,i+block)).digest();
+    }
+    for (const stride of [13721,block,bytes.length]) {
+        const digest = new w.Digest();
+        for (let i=0;i<bytes.length;i+=stride) await digest.append(bytes.subarray(i,i+stride));
+        assert.equal(await digest.finish(),previous.toString('hex'));
+        assert.equal(digest.offset,bytes.length);
+    }
+});
+
+test('单页续传点只保留十分钟，过期中止写入并解除离页保护',async()=>{
+    const {c,events,advance} = client('receive');
+    let aborts = 0, warned = 0;
+    c.writable = {truncate(){},seek(){},async abort(){aborts++;}};
+    c.flow = {round:c.round,dc:c.dc,pc:c.pc,file:c.file,sas:c.sas,phase:'body',mode:'disk',
+        size:2*1024*1024,saved:{hash:new Uint8Array(32),offset:1024*1024}};
+    assert.ok(c.keepCheckpoint());
+    c.releaseReceiveResources();
+    const leave = ()=>events.get('beforeunload')({preventDefault(){warned++;}});
+    leave();
+    await advance(599999);
+    assert.equal(aborts,0);
+    await advance(600000);
+    leave();
+    assert.equal(warned,1);
+    assert.equal(aborts,1);
+    assert.equal(c.checkpoint,null);
+});
+
+for (const first of ['signal','channel']) test('续传保留不受结束事件顺序影响 '+first,()=>{
+    const {c} = fixedClient('receive',undefined,8*1024**2);
+    const f = c.flow;
+    let aborted = 0;
+    Object.assign(f,{mode:'disk',phase:'body',saved:{offset:1024**2,hash:new Uint8Array(32)}});
+    c.writable = {seek(){},truncate(){},async abort(){aborted++;}};
+    if (first==='channel') c.onConnectionFailed('断线',true);
+    c.onRoomGone();
+    assert.equal(c.checkpoint.offset,1024**2);
+    assert.equal(aborted,0);
+    c.discardCheckpoint();
+    assert.equal(aborted,1);
+});
+
+test('队列限流后保留当前序号和后续文件，按 Retry-After 约束重试', async()=>{
+    const {c, calls} = client('send',()=>Response.json({error:'限流'},{status:429,headers:{'Retry-After':'12'}}));
+    const files = [c.file,{size:2},{size:3}];
+    Object.assign(c,{finished:true,options:{queue:{files,index:0}}});
+    await c.onAction('next-file');
+    assert.equal(c.pendingQueue.options.queue.index,1);
+    const count = calls.length;
+    await c.onAction('queue-retry');
+    assert.equal(calls.length,count);
+    c.pendingQueue.until = 0;
+    await c.onAction('queue-skip');
+    assert.equal(c.pendingQueue.options.queue.index,2);
+    c.cancel();
+    assert.equal(c.pendingQueue,null);
+    assert.equal(c.active,false);
+});
+
+test('暂停通知关闭旧房间后可重新配对当前项，保留其余队列',async()=>{
+    const {c}=client('send');
+    const files=[c.file,{size:2}];
+    c.options={queue:{files,index:0}};
+    c.handleControl({event:'cancelled'});
+    assert.ok(c.pendingQueue);
+    let job;
+    c.share=async(file,options)=>{job={file,options};return {ok:true};};
+    await c.onAction('queue-retry');
+    assert.equal(job.file,files[0]);
+    assert.equal(job.options.queue.files,files);
+});
+
+test('续传前缀核对冻结恢复只查配对，不查未登记结果',async()=>{
+    const block=1024**2;
+    const {c,calls,events,frame}=fixedClient('send',()=>Response.json({generation:0,policy:'direct-or-turn'}),8*block);
+    const pending=gate();
+    c.file.slice=()=>({arrayBuffer:()=>pending.promise});
+    frame('ready',{mode:'disk',offset:block,limit:5*block,hash:'sha256-chain-1m-v1'});
+    const job=c.startSending();
+    events.get('freeze')();
+    await c.resumeFixed();
+    assert.deepEqual(calls.map(x=>x.path),['/api/rtc/ice']);
+    assert.equal(c.flow.phase,'prefix');
+    c.cancel();
+    pending.resolve(new ArrayBuffer(block));
+    await job;
+});
+
+test('接收端延迟落盘，发送端等待回执时暂停仍能换码重试',async()=>{
+    const caps=['signal2','credit1','receipt1'], size=2*1024**2;
+    const store=createRtcSessionStore({caps});
+    const a=store.create({size,caps,batchSizes:[size,1]});
+    const b=store.join(a.code,{caps,batchReady:true});
+    const sender=fixedClient('send',q=>Response.json(q.message
+        ? store.send(a.code,a.token,q.message,1,q) : store.result(q,a.token)),size);
+    const {c,views}=sender;
+    c.code=a.code;
+    const queue={index:0,files:[c.file,{size:1}]};
+    c.options={queue};
+    c.link.batch={index:0,sizes:[size,1]};
+    sender.frame('ready',{mode:'disk',hash:'sha256-chain-1m-v1',limit:size});
+    await c.startSending();
+    assert.equal(c.flow.phase,'receipt');
+    const r=fixedClient('receive',q=>Response.json(store.send(a.code,b.token,q.message,1,q)),size).c;
+    r.code=a.code;
+    r.flow.hashOffered=true;
+    const slow=gate(),written=gate();
+    r.writable={async write(){await slow.promise;},truncate(){},seek(){},async abort(){}};
+    r.streaming=true;
+    r.readyFixed('disk');
+    r.credit=f=>{if(f.saved) written.resolve();};
+    for(const data of c.dc.sent.slice(1,66)) r.onChannelMessage(data);
+    slow.resolve();
+    await written.promise;
+    await r.onAction('pause-file');
+    await r.termination;
+    assert.equal(r.checkpoint.offset,1024**2);
+    await c.onRoomGone();
+    assert.equal(c.pendingQueue?.options.queue,queue);
+    assert.equal(queue.index,0);
+    assert.ok(views.at(-1).buttons.some(b=>b.action==='queue-retry'));
+    r.discardCheckpoint();
+});
+
+test('冻结后恢复可处理原版长清单，发送清单按 UTF-8 字节拆批',async()=>{
+    const names=Array.from({length:70},(_,i)=>String(i).padStart(70,'x'));
+    const {c,events}=fixedClient('receive',()=>Response.json({generation:0,policy:'direct-or-turn'}));
+    c.link.batch={index:0,sizes:names.map(()=>1)};
+    c.flow.phase='prepare';
+    events.get('freeze')();
+    c.fixedMessage(JSON.stringify({type:'prepare',transferId:fixedId,hash:'sha256-chain-1m-v1',size:1,names}));
+    await c.resumeFixed();
+    assert.equal(c.flow.phase,'approve');
+    assert.equal(c.link.batch.items.length,70);
+    const queue={index:0,files:names.map(name=>({name:'中文'.repeat(12)+name,size:1}))};
+    const sender=client('send',q=>Response.json({code:'12345',token:'abc',room:{size:1}}));
+    sender.c.active=false;
+    sender.c.config.caps=['signal2','credit1','receipt1'];
+    sender.c.pollLoop=()=>{};
+    await sender.c.share(queue.files[0],{queue});
+    const sizes=sender.calls[0].batchSizes;
+    assert.ok(sizes.length>1 && sizes.length<70);
+    const frame={type:'prepare',transferId:'x'.repeat(64),hash:'sha256-chain-1m-v1',size:1,
+        names:queue.files.slice(0,sizes.length).map(f=>f.name)};
+    assert.ok(Buffer.byteLength(JSON.stringify(frame))<=4096);
+});
+
+test('通道先关闭且旧查询未完成，房间结束后补查暂停结果',async()=>{
+    const old=gate();
+    let queries=0;
+    const {c}=fixedClient('send',()=>++queries===1 ? old.promise :
+        Response.json({state:'finished',reason:'paused'}));
+    c.options={queue:{index:0,files:[c.file,{size:1}]}};
+    Object.assign(c.flow,{phase:'receipt',mode:'disk'});
+    const checking=c.verifyResult(c.flow);
+    c.onRoomGone();
+    old.resolve(Response.json({state:'pending'}));
+    await checking;
+    assert.equal(queries,2);
+    assert.ok(c.pendingQueue);
+});
+
+test('窄通道重试按协商上限缩小批次，不跳过文件',async()=>{
+    const files=Array.from({length:20},(_,i)=>({name:String(i).padStart(100,'a'),size:1}));
+    const {c,calls}=fixedClient('send',()=>Response.json({code:'12345',token:'new',room:{size:1}}));
+    c.config.caps=['signal2','credit1','receipt1'];
+    c.pollLoop=()=>{};
+    c.options={queue:{index:0,files}};
+    c.file=files[0];
+    c.pc.sctp.maxMessageSize=1024;
+    c.link.batch={index:0,items:files,sizes:files.map(()=>1)};
+    c.openFixed(fixedId);
+    assert.equal(c.pendingQueue.options.queue.manifestBytes,1024);
+    await c.onAction('queue-retry');
+    const room=calls.find(q=>q.path==='/api/rtc/room');
+    assert.equal(room.name,files[0].name);
+    assert.ok(room.batchSizes.length>1 && room.batchSizes.length<10);
+});

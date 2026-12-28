@@ -13,6 +13,75 @@
     // 兼容发送每次读取一至两片，只预读下一批。每片仍单独检查背压和协商上限。
     const CHUNK_SIZE = 16 * 1024;
     const DISK_BUDGET = 4 * 1024 * 1024;
+    // 按固定字节边界计算 SHA-256 链，独立于两端实际消息长度。
+    const HASH_BLOCK = 1024 * 1024;
+    const HASH_VERSION = 'sha256-chain-1m-v1';
+    // 仅复用同一个 File 快照的整块摘要。每次只缓存最近一份，重新选取必须重算。
+    let prefixCache = new WeakMap();
+    function senderDigest(file) {
+        if (!prefixCache.has(file)) prefixCache = new WeakMap([[file,new Map()]]);
+        const digest = new FileDigest();
+        digest.blocks = prefixCache.get(file);
+        return digest;
+    }
+
+    // 建房时尚未协商 SCTP。按完整 UTF-8 帧预留最长合法 ID，窄通道重试时再收紧。
+    const MANIFEST_BYTES = 4096;
+    const LEGACY_MANIFEST_BYTES = 12000 + 256;
+    function batchFiles(queue) {
+        if (!queue) return [];
+        const items = [];
+        const encoder = new TextEncoder();
+        const empty = {type:'prepare',transferId:'x'.repeat(64),size:queue.files[queue.index].size,
+            hash:HASH_VERSION,names:[]};
+        let budget = (queue.manifestBytes ?? MANIFEST_BYTES) - encoder.encode(JSON.stringify(empty)).length;
+        for (const file of queue.files.slice(queue.index,queue.index+100)) {
+            const name = file.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').trim().slice(0,200) || '文件';
+            budget -= encoder.encode(JSON.stringify(name)).length + (items.length ? 1 : 0);
+            if (budget < 0) break;
+            items.push({name,size:file.size});
+        }
+        return items;
+    }
+
+    class FileDigest {
+        constructor() {
+            this.buffer = new Uint8Array(32 + HASH_BLOCK);
+            this.used = 0;
+            this.offset = 0;
+        }
+
+        async append(bytes) {
+            for (let i=0; i<bytes.length;) {
+                const n = Math.min(bytes.length-i, HASH_BLOCK-this.used);
+                this.buffer.set(bytes.subarray(i,i+n), 32+this.used);
+                this.used += n;
+                i += n;
+                if (this.used === HASH_BLOCK) await this.fold();
+            }
+        }
+
+        async fold() {
+            const hash = await window.crypto.subtle.digest('SHA-256',this.buffer.subarray(0,32+this.used));
+            this.buffer.set(new Uint8Array(hash));
+            this.offset += this.used;
+            if (this.blocks && this.used === HASH_BLOCK) {
+                this.blocks.set(this.offset,this.buffer.slice(0,32));
+                if (this.blocks.size > 10240) this.blocks.delete(this.blocks.keys().next().value);
+            }
+            this.used = 0;
+        }
+
+        hex() {
+            return Array.from(this.buffer.subarray(0,32), b=>b.toString(16).padStart(2,'0')).join('');
+        }
+
+        async finish() {
+            if (this.used) await this.fold();
+            return this.hex();
+        }
+    }
+
     const WRITE_BATCH_CHUNKS = 16;
     const WRITE_BATCH_BYTES = WRITE_BATCH_CHUNKS * CHUNK_SIZE;
     const BUFFER_HIGH = 1024 * 1024;
@@ -159,6 +228,8 @@
                 if (peerJoined && !departed) return false;
                 if (!data.peerPresent || message !== data.messages[departed ? 1 : 0]) return false;
                 joined = true;
+            } else if (message.event === 'file-received') {
+                if (!data.peerPresent || !Number.isSafeInteger(message.index) || message.index < 0) return false;
             } else if (['received', 'cancelled', 'expired', 'overflow'].includes(message.event)) {
                 terminal = message;
             } else return false;
@@ -281,7 +352,7 @@
             this.statsSample = null;
 
             window.addEventListener('beforeunload', event => {
-                if (!this.transferring) return;
+                if (!this.transferring && !this.checkpoint) return;
                 event.preventDefault();
                 event.returnValue = '';
             });
@@ -414,6 +485,15 @@
             const link = this.link = {enabled, restartable:!enabled && info.iceRestart === true, strict:info.policy === 'direct-only', tx:0, rx:0,
                 seen:new Set(), early:[], tail:Promise.resolve(), binding, policy:info.policy};
             link.fixed = enabled && ['credit1','receipt1'].every(name=>info.caps.includes(name));
+            if (info.batchSizes) {
+                const sizes = info.batchSizes;
+                if (!link.fixed || !Array.isArray(sizes) || sizes.length<2 || sizes.length>100 ||
+                    sizes[0]!==this.room.size || sizes.some(n=>!Number.isSafeInteger(n) || n<=0 ||
+                        !(n<=this.config.maxFileBytes || n<=this.config.maxDiskBytes))) throw Error('批量容量无效');
+                const items = this.mode === 'send' ? batchFiles(this.options.queue) : null;
+                if (items && (items.length!==sizes.length || items.some((item,i)=>item.size!==sizes[i]))) throw Error('队列已更改');
+                link.batch = {index:0, sizes, items, completed:0, total:sizes.reduce((a,b)=>a+b,0)};
+            }
             this.startIceTimer('prepare');
             link.config = this.loadIce(link).catch(error => {
                 if (link === this.link && !link.stopped && !this.closed) this.onConnectionFailed(error.message);
@@ -539,7 +619,14 @@
             if (!supportsRtc()) return { ok: false, reason: 'unsupported' };
             if (this.active || this.opening) return { ok: false, reason: 'busy' };
             this.opening = true;
-            try { return await this.openSender(file, options); }
+            try {
+                const result = await this.openSender(file, options);
+                if (!result.ok && options.queue && ['config','error'].includes(result.reason)) {
+                    this.parkQueue(options, result.error?.message || '未能建立连接', result.error?.retryAfter);
+                    return {ok:true, pending:true};
+                }
+                return result;
+            }
             finally { this.opening = false; }
         }
 
@@ -558,16 +645,22 @@
             }
             const diskOnly = file.size > config.maxFileBytes;
             const limit = Math.max(config.maxFileBytes, config.maxDiskBytes ?? 0);
+            if (options.queue?.files.some((item,i) => i >= options.queue.index && item.size > limit)) {
+                this.toast('队列中有文件超过实时传输上限 ' + formatBytes(limit) + '，请重新选择', 'error');
+                return {ok:false,reason:'too_large'};
+            }
             if (file.size > limit) {
                 this.toast(`文件过大，实时传输上限 ${formatBytes(limit)}`, 'error');
                 return { ok: false, reason: 'too_large' };
             }
 
             if (retry && retry !== this.repair) return { ok: false };
+            const items = config.caps?.includes('receipt1') ? batchFiles(options.queue) : [];
             let room;
             try {
                 room = await request('/api/rtc/room', {
-                    body: { ...this.capabilities(config), ...(diskOnly ? {diskOnly:true} : {}), name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
+                    body: { ...this.capabilities(config), ...(items.length>1 ? {batchSizes:items.map(item=>item.size)} : {}),
+                        ...(diskOnly ? {diskOnly:true} : {}), name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
                 });
             } catch (error) {
                 this.toast('创建取件码失败：' + error.message, 'error');
@@ -681,7 +774,7 @@
 
             let joined;
             try {
-                joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config),
+                joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config), batchReady:true,
                     ...(config.maxDiskBytes && supportsSavePicker() ? {diskReady:true} : {}) } });
             } catch (error) {
                 if (error.status === 404) this.toast('取件码不存在或已过期', 'error');
@@ -948,7 +1041,8 @@
             const current = () => this.round === round && this.token === token && this.code === code;
             const path = event ? '/api/rtc/send' : '/api/rtc/room/' + encodeURIComponent(code);
             const options = event
-                ? { token, keepalive: true, body: { code, pairSeq: cleanup?.pairSeq ?? this.pairSeq, generation:this.link?.enabled ? 0 : undefined, message: { type: 'control', event,
+                ? { token, keepalive: true, body: { code, pairSeq: cleanup?.pairSeq ?? this.pairSeq, generation:this.link?.enabled ? 0 : undefined, message: { type: 'control', event:event==='pause' ? 'cancel' : event,
+                    ...(event==='pause' ? {pausedTransferId:this.flow.id} : {}),
                     ...(this.flow && event === 'received' ? {transferId:this.flow.id,outcome:this.expectedOutcome()} : {}) } } }
                 : { token, keepalive: true, method: 'DELETE' };
             const report = (hint, failed = false) => {
@@ -1112,7 +1206,15 @@
                 }
                 return;
             }
+            if (event === 'file-received' && this.mode === 'send') {
+                const batch = this.link?.batch, f = this.flow;
+                if (!batch || !this.owns(f) || f.phase !== 'receipt' || message.index !== batch.index ||
+                    message.transferId !== f.id || message.outcome !== this.expectedOutcome() ||
+                    message.pairSeq !== this.pairSeq || message.generation !== 0) return;
+                return this.advanceBatch(f);
+            }
             if (event === 'received' && this.mode === 'send' && !this.finished) {
+                if (this.link?.batch && this.moreInBatch()) return;
                 if (this.independentRelay) return this.onRoomGone();
                 if (this.link?.fixed && (this.flow?.phase !== 'receipt' || message.transferId !== this.flow.id ||
                     message.outcome !== this.expectedOutcome() || message.pairSeq !== this.pairSeq || message.generation !== 0)) return;
@@ -1125,19 +1227,61 @@
                 this.closePeer();
                 this.releaseWakeLock();
                 this.transferActive(false);
+                const next = this.hasNextFile() && !this.fallbackActive;
                 if (this.fallbackActive && !this.overlay) this.toast('接收方已确认接收，已停止本次中转流程');
                 this.paint({
                     file: this.file,
                     status: message.outcome === 'disk_closed' ? '接收方报告文件已写入并关闭'
                         : message.outcome === 'download_requested' ? '接收方已发起浏览器下载' : '接收方已确认接收',
-                    buttons: [{ label: '关闭', action: 'close', primary: true }]
+                    buttons: next ? [{label:'下一个文件',action:'next-file',primary:true},{label:'结束队列',action:'close'}]
+                        : [{ label: '关闭', action: 'close', primary: true }]
                 });
+                if (next) return;
                 // 服务端已关闭房间，延时只用于展示成功提示。
                 const { token, round } = this;
                 setTimeout(() => {
                     if (this.token === token && this.round === round && this.finished) this.close({ keepRoom: true });
                 }, 1500);
             }
+        }
+
+        hasNextFile() {
+            const queue = this.options?.queue;
+            return this.mode === 'send' && queue && queue.index + 1 < queue.files.length;
+        }
+
+        // 待重试的队列独立于已关闭的房间，不能沿用其令牌或接收回执。
+        parkQueue(options, reason, delay = 0) {
+            const queue = options.queue;
+            this.pendingQueue = {options, until:Date.now() + (Number.isFinite(delay) ? delay : 0)};
+            this.closed = true;
+            this.active = true;
+            this.mode = 'send';
+            this.file = queue.files[queue.index];
+            this.options = options;
+            this.createOverlay('发送队列');
+            this.paint({file:this.file, status:reason,
+                warning:delay > 0 ? '队列已保留，请在 ' + Math.ceil(delay/1000) + ' 秒后重试。' : '队列已保留。重试需要重新配对。',
+                buttons:[{label:'重试当前文件',action:'queue-retry',primary:true},
+                    ...(this.hasNextFile() ? [{label:'跳过当前文件',action:'queue-skip'}] : []),
+                    {label:'结束队列',action:'close'}]});
+        }
+
+        async nextFile(action) {
+            const parked = this.pendingQueue;
+            if (this.opening || this.fallbackActive) return;
+            if (action === 'next-file') {
+                if (parked || !this.finished || !this.hasNextFile()) return;
+            } else {
+                if (!parked || (action === 'queue-skip' && !this.hasNextFile())) return;
+                const wait = parked.until - Date.now();
+                if (wait > 0) return this.toast('请在 ' + Math.ceil(wait/1000) + ' 秒后重试');
+            }
+            const {queue, ...options} = parked?.options || this.options;
+            const index = queue.index + (action === 'queue-retry' ? 0 : 1);
+            this.close({keepRoom:true});
+            const result = await this.share(queue.files[index], {...options, queue:{...queue,index}});
+            if (!result.ok) this.toast('队列已停止，请重新选择剩余文件', 'error');
         }
 
         get independentRelay() {
@@ -1201,7 +1345,7 @@
             const link = this.link;
             if (link?.negotiating || link?.waitingRestart) return;
             if (this.connectPhase === 'channel') return this.onConnectionFailed(reason);
-            if (!this.canRestart()) return this.onConnectionFailed(reason);
+            if (!this.canRestart()) return this.onConnectionFailed(reason, !!link?.opened);
             // 只有发送端创建新 offer。接收端为另一端的首轮检查保留时间。
             if (this.mode === 'receive') {
                 link.waitingRestart = true;
@@ -1314,7 +1458,7 @@
                 if (this.mode === 'send') {
                     this.onConnectionFailed('连接已断开，接收结果未确认');
                 } else if (this.mode === 'receive') {
-                    this.onConnectionFailed('连接已断开，请让发送方重新分享');
+                    this.onConnectionFailed('连接已断开，请让发送方重新分享',true);
                 }
             };
             channel.onerror = () => {};
@@ -1392,7 +1536,7 @@
             const check = f.resumeCheck = {};
             const current = () => this.owns(f) && f.paused && f.resumeCheck === check;
             const query = route => signalRequest('/api/rtc/'+route,{token:this.token,body});
-            const preparing = ['prepare','choice','ready'].includes(f.phase);
+            const preparing = ['manifest','approve','prepare','choice','ready','prefix'].includes(f.phase);
             let valid = true;
             if (preparing) {
                 const ice = await query('ice');
@@ -1429,15 +1573,85 @@
             }
         }
 
+        moreInBatch() {
+            const batch = this.link?.batch;
+            return !!batch && batch.index + 1 < batch.sizes.length;
+        }
+
+        // 每项独立的额度、摘要和回执。仅保留同一配对的通道及核准的清单。
+        advanceBatch(f) {
+            if (!this.owns(f) || !this.moreInBatch()) return;
+            const batch = this.link.batch;
+            batch.previous = f.id;
+            batch.completed += f.size;
+            batch.index++;
+            this.stopFlow();
+            this.clearSaveWait();
+            this.releaseReceiveResources();
+            this.sentBytes = this.receivedBytes = this.lastProgressAt = 0;
+            this.metaAccepted = this.finishing = this.started = this.transferring = false;
+            this.expected = null;
+            if (this.mode === 'send') {
+                const queue = this.options.queue;
+                this.file = queue.files[++queue.index];
+            } else {
+                this.incoming = {...batch.items[batch.index],type:'application/octet-stream'};
+            }
+            this.paint({file:this.mode==='send' ? this.file : this.incoming,verify:this.sas,
+                status:'上一份已校验，等待下一份保存确认',buttons:[{label:'取消',action:'cancel'}]});
+            try { this.openFixed(window.crypto.randomUUID()); }
+            catch { this.onConnectionFailed('下一份文件准备失败'); }
+        }
+
+        async acknowledgeBatch(f) {
+            const link = this.link;
+            const message = {transferId:f.id,outcome:this.expectedOutcome()};
+            // 对端可能先收到服务端通知，再轮到本页拿到 HTTP 响应。
+            this.advanceBatch(f);
+            const next = this.flow;
+            const reply = await this.sendControl('received',message);
+            if (link!==this.link || !this.owns(next) || next.phase!=='prepare' || reply?.ok) return;
+            const result = await signalRequest('/api/rtc/result',{token:this.token,
+                body:{code:this.code,pairSeq:this.pairSeq,generation:0,transferId:f.id}});
+            if (this.owns(next) && next.phase==='prepare' && !(result.more && result.outcome===message.outcome))
+                this.onConnectionFailed('上份文件已在本机处理，回执未确认，请双方核实后重新配对');
+        }
+
+        sendManifest() {
+            const f = this.flow, batch = this.link?.batch;
+            if (!this.owns(f) || f.phase !== 'manifest' || f.paused || !batch || this.mode !== 'send') return;
+            if (f.fingerprints !== this.fingerprints()) return this.onConnectionFailed('配对已变更');
+            try {
+                this.sendFrame('prepare',{size:f.size,hash:HASH_VERSION,names:batch.items.map(item=>item.name)});
+                f.phase = 'prepare';
+                this.paint({file:this.file,verify:this.sas,status:'等待接收方确认清单并选择保存方式',
+                    buttons:[{label:'取消',action:'cancel'}]});
+            } catch { this.onConnectionFailed('清单发送失败，请重新配对'); }
+        }
+
         openFixed(id) {
-            const sender = this.mode === 'send';
+            const sender = this.mode === 'send', batch = this.link?.batch;
             const f = this.flow = {
-                id:sender ? id : null, phase:'prepare', size:this.room.size,
+                id:sender ? id : null, phase:'prepare', size:batch ? batch.sizes[batch.index] : this.room.size,
                 freezeCount:0, written:0, limit:0, lastCredit:0, dc:this.dc, pc:this.pc, file:this.file,
                 round:this.round, sas:this.sas,
                 fingerprints:this.fingerprints()
             };
-            if (sender) this.sendFrame('prepare',{size:f.size});
+            if (sender) {
+                f.hashOffered = !!window.crypto?.subtle?.digest;
+                if (batch && !batch.index) {
+                    const queue = this.options.queue;
+                    const limit = this.resolveChunkSize();
+                    if (limit < (queue.manifestBytes ?? MANIFEST_BYTES)) {
+                        queue.manifestBytes = limit;
+                        if (batchFiles(queue).length < batch.items.length)
+                            return this.onConnectionFailed('通道容量较小，请重试以缩小批次');
+                    }
+                    f.phase = 'manifest';
+                    this.paint({file:this.file,verify:this.sas,items:batch.items,status:'请核对确认码，确认后向对方发送文件清单',
+                        buttons:[{label:'核码并发送清单',action:'manifest',primary:true},{label:'取消',action:'cancel'}]});
+                } else this.sendFrame('prepare',{size:f.size,...(f.hashOffered ? {hash:HASH_VERSION} : {})});
+            }
             if (this.earlyPrepare) {
                 const early = this.earlyPrepare;
                 this.earlyPrepare = null;
@@ -1465,6 +1679,76 @@
             this.dc.send(this.encodeFrame(type,fields));
         }
 
+        showSaveChoices(f,diskOnly) {
+            const saved = this.checkpoint;
+            const match = saved && f.hashOffered && saved.size === f.size && saved.name === this.incoming.name;
+            const cancel = {label:'取消',action:'cancel',danger:true};
+            if (match) {
+                this.paint({file:this.incoming, verify:this.sas, status:'请核对确认码与续传文件',
+                    hint:'继续接收将使用上次选择的保存位置，校验已写入的内容后续传。丢弃进度后可重新选择保存方式。',
+                    buttons:[
+                        {label:'继续接收（已写入 ' + formatBytes(saved.offset) + '）', action:'resume-file', primary:true},
+                        {label:'丢弃进度',action:'discard-file'}, cancel
+                    ]});
+                return;
+            }
+            this.paint({file:this.incoming,verify:this.sas,save:true,status:'请核对确认码并选择保存方式',
+                warning:saved ? '选择新保存位置会丢弃上一份文件的续传进度。' : '',
+                hint:diskOnly ? '此文件超过内存下载上限，请先选择保存位置。' : f.size > 64*1024*1024 ? '浏览器下载需容纳整个文件，建议保存到磁盘。' : '浏览器下载会在内存中组装整个文件。',
+                buttons:[...(diskOnly ? [] : [{label:'使用浏览器下载',action:'download'}]),cancel]});
+        }
+
+        discardCheckpoint() {
+            const saved = this.checkpoint;
+            if (!saved) return;
+            clearTimeout(saved.timer);
+            this.checkpoint = null;
+            saved.writable.abort().catch(()=>{});
+        }
+
+        keepCheckpoint() {
+            const f = this.flow, writable = this.writable;
+            if (this.mode !== 'receive' || !this.owns(f) || !['ready','body'].includes(f.phase) || f.mode !== 'disk' ||
+                !writable?.truncate || !writable.seek || !f.saved || this.streamWriteError) return false;
+            this.discardCheckpoint();
+            const saved = this.checkpoint = {...f.saved, room:this.code, writable, name:this.incoming.name, size:f.size};
+            this.writable = null;
+            saved.timer = setTimeout(()=>{
+                if (this.checkpoint !== saved) return;
+                this.discardCheckpoint();
+                if (this.owns(this.flow) && this.flow.phase === 'choice') {
+                    this.showSaveChoices(this.flow,this.flow.size > this.config.maxFileBytes);
+                }
+                this.toast('续传进度已过期，请重新接收文件');
+            }, 10 * 60 * 1000);
+            return true;
+        }
+
+        async resumeFile() {
+            const saved = this.checkpoint, f = this.flow;
+            if (!this.owns(f) || f.phase !== 'choice' || !saved || this.savePickerPending ||
+                !f.hashOffered || saved.name !== this.incoming.name || saved.size !== f.size) return;
+            this.savePickerPending = true;
+            try {
+                // truncate 排在可能尚未完成的最后一次 write 后面。
+                await saved.writable.truncate(saved.offset);
+                if (!this.owns(f) || this.checkpoint !== saved) return;
+                await saved.writable.seek(saved.offset);
+                if (!this.owns(f) || this.checkpoint !== saved) return;
+                clearTimeout(saved.timer);
+                this.checkpoint = null;
+                this.writable = saved.writable;
+                this.streaming = true;
+                f.saved = {offset:saved.offset, hash:saved.hash};
+                this.readyFixed('disk');
+            } catch {
+                if (this.checkpoint === saved) this.discardCheckpoint();
+                if (this.owns(f)) this.onConnectionFailed('无法恢复保存位置，请重新接收');
+            } finally {
+                if (this.flow === f) this.savePickerPending = false;
+            }
+        }
+
         readyFixed(mode) {
             const f = this.flow;
             if (!this.owns(f) || this.mode !== 'receive' || f.phase !== 'choice' ||
@@ -1477,9 +1761,15 @@
                 }
                 f.pendingReady = null;
                 f.mode = mode;
-                f.limit = mode === 'disk' ? Math.min(f.size, DISK_BUDGET) : f.size;
-                if (mode === 'disk') f.ring = new Uint8Array(f.limit);
-                this.sendFrame('ready',{mode,limit:f.limit});
+                if (f.hashOffered) f.digest = new FileDigest();
+                const offset = f.saved?.offset || 0;
+                if (offset) {
+                    f.digest.buffer.set(f.saved.hash);
+                    f.digest.offset = this.receivedBytes = f.written = f.lastCredit = offset;
+                }
+                f.limit = mode === 'disk' ? Math.min(f.size, offset + DISK_BUDGET) : f.size;
+                if (mode === 'disk') f.ring = new Uint8Array(Math.min(f.size, DISK_BUDGET));
+                this.sendFrame('ready',{mode,limit:f.limit,...(f.digest ? {hash:HASH_VERSION,offset} : {})});
                 f.lastFeedbackAt = performance.now();
                 this.mark('ready');
                 f.phase = 'ready';
@@ -1499,7 +1789,10 @@
             const invalid = () => { throw Error('文件传输顺序、长度或额度无效'); };
             if (!this.owns(f)) return invalid();
             if (m?.type === 'meta' && this.fingerprints() !== f.fingerprints) return invalid();
-            if (text && (!m || new TextEncoder().encode(data).length > this.resolveChunkSize())) return invalid();
+            const frameBytes = text ? new TextEncoder().encode(data).length : 0;
+            if (text && (!m || frameBytes > this.resolveChunkSize())) return invalid();
+            if (this.mode === 'send' && m?.type==='credit' && this.link.batch?.previous &&
+                m.transferId === this.link.batch.previous) return;
             if (f.paused) {
                 // DataChannel stays ordered. Keep only the outstanding grant, never advance W or R.
                 const backlog = f.backlog ??= [];
@@ -1508,31 +1801,58 @@
                     if (this.mode !== 'receive' || !data?.byteLength || data.byteLength > this.resolveChunkSize()) return invalid();
                     f.queuedBytes = (f.queuedBytes || 0)+data.byteLength;
                     if (this.receivedBytes+f.queuedBytes > f.limit) return invalid();
-                } else if (data.length > 4096 || (this.mode === 'receive' && backlog.length > 0 && m.type !== 'done')) return invalid();
+                } else {
+                    // 兼容上一版已发出的长清单，仅首项的第一帧可使用旧额度。
+                    const manifest = this.mode === 'receive' && f.phase === 'prepare' &&
+                        this.link.batch?.index === 0 && !backlog.length && m.type === 'prepare';
+                    if (frameBytes > (manifest ? LEGACY_MANIFEST_BYTES : MANIFEST_BYTES) ||
+                        (this.mode === 'receive' && backlog.length > 0 && m.type !== 'done')) return invalid();
+                }
                 backlog.push(data);
                 return;
             }
             if (this.mode === 'receive' && f.phase === 'prepare') {
                 if (m?.type !== 'prepare' || typeof m.transferId !== 'string' || !/^[\w-]{16,64}$/.test(m.transferId) ||
                     m.size !== f.size || !Number.isSafeInteger(f.size) || f.size <= 0 || !(f.size <= this.config.maxFileBytes || f.size <= this.config.maxDiskBytes)) return invalid();
+                f.hashOffered = m.hash === HASH_VERSION && !!window.crypto?.subtle?.digest;
                 f.id = m.transferId;
+                const batch = this.link.batch;
+                if (batch && !f.hashOffered) return invalid();
+                if (batch && !batch.index) {
+                    if (!Array.isArray(m.names) || m.names.length!==batch.sizes.length ||
+                        m.names.some(name=>typeof name!=='string' || !name || name.length>200 || /[\\/\u0000-\u001f\u007f]/.test(name))) return invalid();
+                    batch.items = m.names.map((name,i)=>({name:i===0 ? this.incoming.name : name,size:batch.sizes[i]}));
+                    f.phase = 'approve';
+                    this.paint({verify:this.sas,items:batch.items,status:'核对确认码和文件清单，逐份选择保存方式',
+                        buttons:[{label:'确认接收本批',action:'approve',primary:true},{label:'取消',action:'cancel'}]});
+                    return;
+                }
+                if (m.names !== undefined) return invalid();
                 f.phase = 'choice';
                 const diskOnly = f.size > this.config.maxFileBytes;
-                this.paint({file:this.incoming,verify:this.sas,save:true,status:'请核对确认码并选择保存方式',
-                    hint:diskOnly ? '此文件超过内存下载上限，请先选择保存位置。' : f.size > 64*1024*1024 ? '浏览器下载需容纳整个文件，建议保存到磁盘。' : '浏览器下载会在内存中组装整个文件。',
-                    buttons:[...(diskOnly ? [] : [{label:'使用浏览器下载',action:'download'}]),{label:'取消',action:'cancel',danger:true}]});
+                this.showSaveChoices(f,diskOnly);
                 return;
             }
             if (text && m.transferId !== f.id) return invalid();
             if (this.mode === 'send') {
                 if (f.phase === 'prepare' && m?.type === 'ready') {
-                    if ((m.mode !== 'disk' && f.size > this.config?.maxFileBytes) || !['disk','download'].includes(m.mode) || m.limit !== (m.mode === 'disk' ? Math.min(f.size,DISK_BUDGET) : f.size)) return invalid();
+                    const resume = m.offset ?? 0;
+                    if (m.hash !== undefined && (!f.hashOffered || m.hash !== HASH_VERSION)) return invalid();
+                    if (!Number.isSafeInteger(resume) || resume < 0 || resume >= f.size || resume % HASH_BLOCK ||
+                        (resume && (!m.hash || m.mode !== 'disk'))) return invalid();
+                    if (this.link.batch && !m.hash) return invalid();
+                    if (m.hash) f.digest = senderDigest(f.file);
+                    f.resume = resume;
+                    f.written = resume;
+                    if ((m.mode !== 'disk' && f.size > this.config?.maxFileBytes) || !['disk','download'].includes(m.mode) ||
+                        m.limit !== (m.mode === 'disk' ? Math.min(f.size,resume+DISK_BUDGET) : f.size)) return invalid();
                     this.mark('ready');
                     f.mode = m.mode;
                     f.limit = m.limit;
                     f.phase = 'ready';
-                    this.paint({file:this.file,verify:this.sas,status:'接收方已准备，请核对确认码',
-                        buttons:[{label:'确认并开始传输',action:'send',primary:true},
+                    if (this.link.batch?.index && !resume) return this.sendFixed(f);
+                    this.paint({file:this.file,verify:this.sas,status:resume ? '接收方申请从 ' + formatBytes(resume) + ' 续传，请核对确认码' : '接收方已准备，请核对确认码',
+                        buttons:[{label:this.link.batch ? '确认并发送本批' : '确认并开始传输',action:'send',primary:true},
                             {label:'改用服务器中转',action:'fallback'},{label:'取消',action:'cancel',danger:true}]});
                     return;
                 }
@@ -1548,6 +1868,9 @@
                 return;
             }
             if (f.phase === 'ready' && m?.type === 'meta' && m.size === f.size) {
+                if (f.saved && (m.offset !== f.saved.offset || m.prefix !== f.digest.hex())) {
+                    return this.onConnectionFailed('已写入内容与发送文件不匹配，已停止续传',true);
+                }
                 f.phase = 'body';
                 f.metaAt = performance.now();
                 this.expected = f.size;
@@ -1556,13 +1879,18 @@
                 this.requestWakeLock();
                 this.watchProgress(f);
                 this.paint({file:this.incoming,status:'正在接收文件…',progress:true,
-                    warning:'传输期间请不要关闭或刷新页面。',buttons:[{label:'取消',action:'cancel',danger:true}]});
+                    warning:'传输期间请不要关闭或刷新页面。',buttons:[
+                        ...(f.digest && f.size > HASH_BLOCK && this.writable?.truncate && this.writable.seek ?
+                            [{label:'暂停并保留进度',action:'pause-file'}] : []),
+                        {label:'取消',action:'cancel',danger:true}]});
                 return;
             }
             if (m?.type === 'done' && f.phase === 'drain') return;
             if (f.phase !== 'body') return invalid();
             if (text) {
                 if (m.type !== 'done' || this.receivedBytes !== f.size) return invalid();
+                if (f.digest && (typeof m.digest !== 'string' || !/^[a-f0-9]{64}$/.test(m.digest))) return invalid();
+                f.expectedHash = m.digest;
                 f.phase = 'drain';
                 if (f.mode === 'download' || f.written === f.size) this.finishReceive();
                 return;
@@ -1596,7 +1924,15 @@
                     const n = Math.min(CHUNK_SIZE,f.ring.length-offset,this.receivedBytes-f.written);
                     const epoch = f.freezeCount;
                     const before = performance.now();
-                    await this.writable.write(f.ring.subarray(offset,offset+n));
+                    const bytes = f.ring.subarray(offset,offset+n);
+                    await this.writable.write(bytes);
+                    if (!this.owns(f)) return;
+                    if (f.digest) {
+                        await f.digest.append(bytes);
+                        if (f.digest.offset > (f.saved?.offset || 0) && f.digest.offset < f.size) {
+                            f.saved = {offset:f.digest.offset, hash:f.digest.buffer.slice(0,32)};
+                        }
+                    }
                     if (!this.owns(f)) return;
                     // The browser cannot tell when a write settled while JS was suspended.
                     this.sampleTiming(epoch === f.freezeCount ? 'writeMs' : 'interruptedWriteMs',performance.now()-before);
@@ -1641,7 +1977,7 @@
                 this.trace.feedbackBytes = (this.trace.feedbackBytes || 0)+frame.length;
                 f.lastCredit = f.written;
                 f.limit = limit;
-            } catch { this.onConnectionFailed('写入确认发送失败'); }
+            } catch { this.onConnectionFailed('写入确认发送失败',true); }
         }
 
         watchProgress(f) {
@@ -1651,7 +1987,7 @@
                 const elapsed = performance.now()-f.progress;
                 if (this.fingerprints() !== f.fingerprints) return this.onConnectionFailed('连接身份已变化，请重新配对');
                 if (!f.paused && elapsed >= 90000) return this.onConnectionFailed(this.finishing ?
-                    '文件关闭结果待核实' : '传输停滞，请重新配对');
+                    '文件关闭结果待核实' : '传输停滞，请重新配对',true);
                 if (!f.paused && elapsed >= 30000 && this.progressStatus) {
                     this.progressStatus.textContent = '等待' + (this.mode === 'receive' ? '数据或磁盘写入' :
                         ({connection:'网络连接',credit:'接收方写入',buffer:'通道缓冲排空',read:'文件读取'}[this.trace.reason] || '发送进展'));
@@ -1685,18 +2021,38 @@
         async sendFixed(f) {
             if (!this.owns(f) || f.paused || f.phase !== 'ready' || !f.mode) return;
             if (this.fingerprints() !== f.fingerprints) return this.onConnectionFailed('连接身份已变化，请重新配对');
-            f.phase = 'register';
+            f.phase = f.resume ? 'prefix' : 'register';
             this.paint({file:this.file,status:'正在确认本次发送…',
                 buttons:[{label:'取消',action:'cancel',danger:true}]});
             try {
-                const meta = this.encodeFrame('meta',{name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream'});
-                const done = this.encodeFrame('done',{});
+                if (f.resume) {
+                    this.paint({file:this.file,status:'正在核对续传内容…',buttons:[{label:'取消',action:'cancel'}]});
+                    const cached = f.digest.blocks.get(f.resume);
+                    if (cached) {
+                        f.digest.buffer.set(cached);
+                        f.digest.offset = f.resume;
+                    }
+                    for (let i=f.digest.offset; i<f.resume; i+=HASH_BLOCK) {
+                        const bytes = await f.file.slice(i,i+HASH_BLOCK).arrayBuffer();
+                        if (!this.owns(f)) return;
+                        if (bytes.byteLength !== HASH_BLOCK) throw Error('续传文件读取不完整');
+                        await f.digest.append(new Uint8Array(bytes));
+                        while (this.owns(f) && f.paused) await f.barrier;
+                        if (!this.owns(f)) return;
+                    }
+                    this.sentBytes = f.resume;
+                    f.phase = 'register';
+                }
+                const meta = this.encodeFrame('meta',{name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream',
+                    ...(f.resume ? {offset:f.resume,prefix:f.digest.hex()} : {})});
+                const done = this.encodeFrame('done',f.digest ? {digest:'0'.repeat(64)} : {});
                 // register 防重复确认。两帧预检通过后才锁定直连，响应丢失也不解锁。
                 this.transferring = true;
                 this.transferActive(true);
                 this.requestWakeLock();
                 this.started = true;
-                const reply = await this.sendControl('start',{transferId:f.id,mode:f.mode});
+                const reply = await this.sendControl('start',{transferId:f.id,mode:f.mode,
+                    ...(this.link.batch ? {index:this.link.batch.index} : {})});
                 while (this.owns(f) && f.paused) await f.barrier;
                 if (!this.owns(f)) return;
                 if (this.fingerprints() !== f.fingerprints || !reply?.ok || reply.closed !== false || f.paused || f.dc.readyState !== 'open') throw Error('开始登记未确认');
@@ -1727,12 +2083,22 @@
                     next = !f.paused && f.pc.connectionState !== 'disconnected' && ahead > 0 ? read(offset,ahead) : null;
                     await this.permit(f,n);
                     if (!this.owns(f)) return;
+                    if (f.digest) {
+                        await f.digest.append(new Uint8Array(buffer));
+                        await this.permit(f,n);
+                        if (!this.owns(f)) return;
+                    }
                     f.dc.send(buffer);
                     this.sentBytes += n;
                     f.progress = performance.now();
                     this.updateProgress(this.sentBytes,f.size);
                 }
-                f.dc.send(done);
+                if (f.digest) {
+                    const digest = await f.digest.finish();
+                    while (this.owns(f) && f.paused) await f.barrier;
+                    if (!this.owns(f)) return;
+                    this.sendFrame('done',{digest});
+                } else f.dc.send(done);
                 this.mark('done');
                 this.waitReason();
                 f.phase = 'receipt';
@@ -1747,15 +2113,28 @@
             }
         }
 
-        async verifyResult(f) {
-            if (!this.owns(f) || this.finished || f.checking) return;
+        async verifyResult(f, roomEnded=false) {
+            if (!this.owns(f) || this.finished) return;
+            if (f.checking) {
+                // 通道先关闭时，正在查询的结果可能早于暂停记录。
+                if (roomEnded) f.recheckAfterClose = true;
+                return;
+            }
             f.checking = true;
+            f.recheckAfterClose = false;
             const reply = await signalRequest('/api/rtc/result',{token:this.token,
                 body:{code:this.code,pairSeq:this.pairSeq,generation:0,transferId:f.id}});
             f.checking = false;
             if (!this.owns(f) || this.finished) return;
+            if (f.recheckAfterClose && reply.state !== 'finished') return this.verifyResult(f);
             if (reply.state === 'finished' && reply.reason === 'received' && reply.outcome === this.expectedOutcome()) {
-                return this.handleControl({event:'received',transferId:f.id,pairSeq:this.pairSeq,generation:0,outcome:reply.outcome});
+                return this.handleControl({event:reply.more ? 'file-received':'received',index:this.link?.batch?.index,
+                    transferId:f.id,pairSeq:this.pairSeq,generation:0,outcome:reply.outcome});
+            }
+            if (reply.state === 'finished' && reply.reason === 'paused' && f.mode === 'disk' && this.options?.queue) {
+                const options = this.options;
+                this.close({keepRoom:true});
+                return this.parkQueue(options,'接收方已暂停');
             }
             if (!f.receiptExpired && !f.detached && reply.state !== 'finished') {
                 this.paint({file:this.file,status:'正在等待接收方保存，结果尚未确认',
@@ -2066,6 +2445,7 @@
                     await writable.abort().catch(() => {});
                     return;
                 }
+                this.discardCheckpoint();
                 this.writable = writable;
                 this.streaming = true;
                 if (this.link?.fixed) return this.readyFixed('disk');
@@ -2105,6 +2485,26 @@
                 this.pendingDone = true;
                 return;
             }
+            const f = this.flow;
+            if (f?.digest) {
+                this.finishing = true;
+                try {
+                    if (f.mode === 'download') {
+                        for (const chunk of this.receivedChunks) {
+                            await f.digest.append(chunk);
+                            if (!this.owns(f)) return;
+                        }
+                    }
+                    const actual = await f.digest.finish();
+                    while (this.owns(f) && f.paused) await f.barrier;
+                    if (!this.owns(f)) return;
+                    if (actual !== f.expectedHash) throw Error();
+                } catch {
+                    if (!this.owns(f)) return;
+                    this.finishing = false;
+                    return this.onConnectionFailed('文件完整性校验失败，已停止保存');
+                }
+            }
             if (this.streaming) {
                 this.finishing = true;
                 await this.finishStreaming();
@@ -2127,12 +2527,13 @@
         }
 
         completeReceive(status) {
+            if (this.moreInBatch()) return this.acknowledgeBatch(this.flow);
             this.finished = true;
             this.transferring = false;
             this.transferActive(false);
             this.releaseWakeLock();
             this.stopStats();
-            this.trackTermination('received', status);
+            this.trackTermination('received', this.flow?.digest ? '完整性校验通过，' + status : status);
             if (this.flow) {
                 clearTimeout(this.flow.watch);
                 clearTimeout(this.flow.feedback);
@@ -2202,7 +2603,8 @@
             }
         }
 
-        onConnectionFailed(reason) {
+        onConnectionFailed(reason, interrupted=false) {
+            const retained = interrupted && this.keepCheckpoint();
             if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow);
             if (this.trace && !this.link?.opened && !this.closed)
                 this.trace.ice.failedAt ??= this.connectPhase || 'prepare';
@@ -2214,6 +2616,13 @@
                 if (this.trace) this.trace.failures++;
             }
             if (this.closed || this.finished) return;
+            if (this.mode === 'send' && this.options?.queue && !this.fallbackActive) {
+                const options = this.options;
+                this.close();
+                // 旧房间的异步清理不能覆盖队列操作。
+                this.round++;
+                return this.parkQueue(options,reason || '连接中断');
+            }
             this.savePickerPending = false;
             this.pendingDone = false;
             this.clearIceTimer();
@@ -2246,7 +2655,7 @@
                 this.paint({
                     file: this.incoming,
                     status: reason || '直连失败',
-                    warning: this.incoming?.size > this.config?.relayMaxBytes ? '文件超过服务器中转上限，请让发送方重新配对。' : '请让发送方改用服务器中转，也可请对方手动分享取件码。',
+                    warning: retained ? '进度保留 10 分钟。请保持本页打开，关闭弹窗并重新配对。' : this.incoming?.size > this.config?.relayMaxBytes ? '文件超过服务器中转上限，请让发送方重新配对。' : '请让发送方改用服务器中转，也可请对方手动分享取件码。',
                     buttons: [{ label: '取消', action: 'cancel', danger: true }]
                 });
             }
@@ -2520,6 +2929,10 @@
         }
 
         close(options = {}) {
+            if (this.pendingQueue) {
+                this.pendingQueue = null;
+                this.active = false;
+            }
             if (this.repair) {
                 this.repair = null;
                 this.active = false;
@@ -2527,6 +2940,8 @@
             }
             clearTimeout(this.relayTimer);
             const { keepRoom = false } = options;
+            // 重试持有原 options，结束本轮时释放队列中的文件引用。
+            if (this.options?.queue) this.options = {...this.options, queue:null};
             if (this.closed) {
                 this.removeOverlay();
                 return;
@@ -2573,8 +2988,9 @@
         }
 
         onRoomGone(error) {
+            if (this.pendingQueue) return;
             const closing = this.flow?.phase === 'drain' && this.finishing;
-            if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow);
+            if (this.flow?.phase === 'receipt' && !this.finished) return this.verifyResult(this.flow,true);
             if (this.independentRelay) {
                 this.independentRoomEnded = true;
                 return this.close({ keepRoom: true });
@@ -2582,6 +2998,8 @@
             clearTimeout(this.relayTimer);
             this.clearIceTimer();
             this.stopStats();
+            // 轮询和 DataChannel 的结束事件可能以任一顺序到达。
+            const retained = this.keepCheckpoint() || (this.checkpoint && this.checkpoint.room === this.code);
             this.releaseReceiveResources();
             this.closePeer();
             this.transferring = false;
@@ -2598,11 +3016,14 @@
             }
             this.closed = true;
             const message = (error?.message || '会话已结束') + (closing ? '，文件可能已写入，请核实保存结果。' : '');
+            if (this.mode === 'send' && this.options?.queue && !this.fallbackActive) {
+                return this.parkQueue(this.options,message);
+            }
             if (this.overlay) {
                 this.paint({
                     file: this.mode === 'send' ? this.file : this.incoming,
                     status: message,
-                    warning: '取件码可能已被使用、过期，或对端已取消。',
+                    warning: retained ? '进度已保留，请在 10 分钟内重新配对。' : '取件码可能已被使用、过期，或对端已取消。',
                     buttons: [{ label: '关闭', action: 'close', primary: true }]
                 });
             }
@@ -2613,6 +3034,7 @@
 
         createOverlay(title) {
             this.removeOverlay();
+            this.returnFocus = document.activeElement;
             const overlay = html(`
                 <div class="rtc-overlay" role="dialog" aria-modal="true" aria-labelledby="rtcTitle">
                     <div class="rtc-dialog">
@@ -2624,7 +3046,15 @@
             overlay.addEventListener('keydown', event => {
                 if (event.key === 'Escape') {
                     event.preventDefault();
+                    event.stopPropagation();
                     this.cancel();
+                } else if (event.key === 'Tab') {
+                    const items = overlay.querySelectorAll('button:not(:disabled), [tabindex="0"]');
+                    const first = items[0], last = items[items.length-1];
+                    if (document.activeElement === (event.shiftKey ? first : last)) {
+                        event.preventDefault();
+                        (event.shiftKey ? last : first).focus();
+                    }
                 }
             });
             document.body.append(overlay);
@@ -2633,8 +3063,11 @@
 
         removeOverlay() {
             if (this.overlay) {
+                const restore = this.overlay.contains?.(document.activeElement);
                 this.overlay.remove();
                 this.overlay = null;
+                if (restore && this.returnFocus?.isConnected) this.returnFocus.focus({preventScroll:true});
+                this.returnFocus = null;
             }
             this.progressBar = null;
             this.progressStatus = null;
@@ -2646,6 +3079,15 @@
             const body = $('.rtc-body', this.overlay);
             if (!body) return;
 
+            const queue = this.mode === 'send' && this.options?.queue;
+            const batch = this.link?.batch;
+            if (batch && !this.closed) {
+                view = {...view, buttons:view.buttons?.filter(button=>button.action!=='fallback')};
+            } else if (queue) {
+                const note = '队列 ' + (queue.index + 1) + '/' + queue.files.length +
+                    (this.hasNextFile() ? ' · 新版双方可复用连接，取消或中转将结束队列。' : '');
+                view = {...view, hint:[note, view.hint].filter(Boolean).join(' ')};
+            }
             const file = view.file
                 ? `<p class="rtc-file"><strong>${esc(view.file.name || '文件')}</strong><span>${esc(formatBytes(view.file.size || 0))}</span></p>`
                 : '';
@@ -2681,7 +3123,12 @@
                 return `<button type="button" class="${classes.join(' ')}" data-action="${esc(button.action)}">${esc(button.label)}</button>`;
             }).join('');
 
-            body.innerHTML = `${file}${code}${verify}${status}${path}${progress}${hint}${warning}<div class="rtc-actions">${buttons}</div>`;
+            const list = view.items ? '<ol class="rtc-list" tabindex="0" aria-label="文件清单">' +
+                view.items.map(item=>'<li>'+esc(item.name)+' · '+formatBytes(item.size)+'</li>').join('')+'</ol>' : '';
+            const total = batch && !this.closed ? '<p class="rtc-hint" data-total></p>' : '';
+            body.innerHTML = `${file}${code}${verify}${status}${path}${progress}${total}${list}${hint}${warning}<div class="rtc-actions">${buttons}</div>`;
+            this.batchProgress = total ? $('[data-total]',body) : null;
+            this.updateBatchProgress(this.mode==='send' ? this.sentBytes : this.receivedBytes);
             this.progressBar = progress ? $('.rtc-progress span', body) : null;
             this.progressStatus = progress ? $('.rtc-status', body) : null;
             this.progressStats = progress ? $('.rtc-stats', body) : null;
@@ -2690,8 +3137,8 @@
             body.querySelectorAll('[data-action]').forEach(button => {
                 button.onclick = () => { if (this.overlay?.contains(button)) this.onAction(button.dataset.action); };
             });
-            const primary = body.querySelector('.btn-primary') || body.querySelector('[data-action="cancel"]');
-            if (primary) primary.focus({ preventScroll: true });
+            const primary = body.querySelector('.btn-primary') || body.querySelector('[data-action="cancel"]') || body.querySelector('button');
+            if (primary) primary.focus();
         }
 
         startStats() {
@@ -2811,12 +3258,21 @@
             this.progressStats.textContent = this.statsText;
         }
 
+        updateBatchProgress(done) {
+            const batch = this.link?.batch;
+            if (!batch || !this.batchProgress) return;
+            const bytes = batch.completed + (done || 0);
+            this.batchProgress.textContent = '本批 ' + (batch.index+1) + '/' + batch.sizes.length +
+                ' · 总进度 ' + Math.floor(bytes*100/batch.total) + '%（' + formatBytes(bytes) + ' / ' + formatBytes(batch.total) + '）';
+        }
+
         updateProgress(done, total) {
             if (!this.progressBar) return;
             const percent = total ? Math.min(100, Math.round(done / total * 100)) : 0;
             const now = Date.now();
             if (percent < 100 && now - this.lastProgressAt < 120) return;
             this.lastProgressAt = now;
+            this.updateBatchProgress(done);
             this.progressBar.style.width = percent + '%';
             if (this.progressStatus) {
                 const verb = this.mode === 'send' ? '正在发送' : '正在接收';
@@ -2825,12 +3281,30 @@
         }
 
         onAction(action) {
+            if (['next-file','queue-retry','queue-skip'].includes(action)) return this.nextFile(action);
+            if (action === 'manifest') return this.sendManifest();
+            if (action === 'approve') {
+                const f = this.flow;
+                if (!this.owns(f) || f.phase!=='approve' || f.paused) return;
+                f.phase = 'choice';
+                return this.showSaveChoices(f,f.size>this.config.maxFileBytes);
+            }
             if (action === 'retry-direct') return this.retryDirect();
             if (action === 'retry-end') return this.retryTermination?.();
             if (action === 'copy') return this.copyCode();
             if (action === 'cancel') return this.cancel();
             if (action === 'fallback') return this.fallback();
             if (action === 'send') return this.startSending();
+            if (action === 'discard-file' && this.owns(this.flow) && this.flow.phase === 'choice' && !this.savePickerPending) {
+                this.discardCheckpoint();
+                return this.showSaveChoices(this.flow, this.flow.size > this.config.maxFileBytes);
+            }
+            if (action === 'resume-file') return this.resumeFile();
+            if (action === 'pause-file') {
+                if (!this.keepCheckpoint()) return this.toast('尚未写满 1 MiB，请稍后再暂停');
+                this.trackTermination('pause',null,'进度已保留 10 分钟，请保持本页打开并重新配对。');
+                return this.close({keepRoom:true});
+            }
             if (action === 'download') return this.readyFixed('download');
             if (action === 'verify-result') return this.verifyResult(this.flow);
             if (action === 'save-target') return this.chooseSaveTarget();

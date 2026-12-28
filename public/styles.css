@@ -801,8 +801,11 @@ img.bookmark-icon {
     position: fixed;
     inset: 0;
     z-index: 1250;
-    display: grid;
-    place-items: center;
+    /* 放大页面时按浮层实际可用高度收缩，长内容在弹窗内滚动。 */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     padding: 20px;
     background: rgba(20, 16, 12, .47);
     backdrop-filter: blur(5px);
@@ -901,6 +904,18 @@ img.bookmark-icon {
     border: 1px solid var(--border);
     border-radius: 10px;
     background: var(--bg-hover);
+}
+
+.rtc-list {
+    text-align: left;
+    max-height: min(30dvh, 220px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: var(--pabu-space-2) var(--pabu-space-3) var(--pabu-space-2) 3em;
+    font-size: var(--pabu-text-body);
+    line-height: 1.7;
+    background: var(--bg-hover);
+    border-radius: var(--pabu-row-radius);
 }
 
 .rtc-verify span {
