@@ -1185,3 +1185,29 @@ test('C06 direct-only configuration failure cannot enter relay flow',async()=>{
     await app.shareFile({size:1});
     assert.match(notices[0],/配置/);
 });
+
+test('文本按 UTF-8 字节切换 TXT，保留草稿且不带入 PIN 与有效期', async () => {
+    const {app,node} = standaloneShare({location:{origin,pathname:'/share'},TextEncoder,File,AbortController});
+    const editor = node('textarea'), button = node('[data-send]');
+    editor.removeAttribute = () => {};
+    const exact = '文'.repeat(87380) + '📄';
+    editor.value = exact;
+    editor.oninput();
+    assert.match(node('#shareCapacity').textContent,/剩余 0 /);
+    const original = button.textContent;
+    const content = '  ' + exact + 'a\n';
+    editor.value = content;
+    editor.oninput();
+    assert.match(button.textContent,/TXT/);
+    assert.equal(node('[data-protect]').disabled,true);
+    let file;
+    app.shareFile = selected => { file = selected; };
+    await button.onclick({currentTarget:button});
+    assert.equal(file.name,'Pabu.txt');
+    assert.equal(await file.text(),content);
+    assert.equal(editor.value,content);
+    editor.value = '短文本';
+    editor.oninput();
+    assert.equal(button.textContent,original);
+    assert.equal(node('[data-protect]').disabled,false);
+});

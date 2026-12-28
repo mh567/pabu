@@ -402,6 +402,8 @@
 
         installPair(info) {
             const enabled = info.caps?.includes('signal2');
+            if (this.room?.size > this.config?.maxFileBytes && !(enabled && info.caps.includes('receipt1') &&
+                info.caps.includes('credit1') && this.room.size <= this.config.maxDiskBytes)) throw Error('大文件需要流式保存');
             if (this.directOnly && (!enabled || info.policy !== 'direct-only')) throw Error('仅直连无法协商');
             if (!enabled && !this.publicConfig) return;
             if (enabled && (!Number.isSafeInteger(info.pairSeq) || info.pairSeq < 1)) throw Error('无效配对');
@@ -554,8 +556,10 @@
                 this.toast('不能分享空文件', 'error');
                 return { ok: false, reason: 'empty' };
             }
-            if (file.size > config.maxFileBytes) {
-                this.toast(`文件过大，实时传输上限 ${formatBytes(config.maxFileBytes)}`, 'error');
+            const diskOnly = file.size > config.maxFileBytes;
+            const limit = Math.max(config.maxFileBytes, config.maxDiskBytes ?? 0);
+            if (file.size > limit) {
+                this.toast(`文件过大，实时传输上限 ${formatBytes(limit)}`, 'error');
                 return { ok: false, reason: 'too_large' };
             }
 
@@ -563,7 +567,7 @@
             let room;
             try {
                 room = await request('/api/rtc/room', {
-                    body: { ...this.capabilities(config), name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
+                    body: { ...this.capabilities(config), ...(diskOnly ? {diskOnly:true} : {}), name: file.name, size: file.size, type: file.type || 'application/octet-stream' }
                 });
             } catch (error) {
                 this.toast('创建取件码失败：' + error.message, 'error');
@@ -677,9 +681,11 @@
 
             let joined;
             try {
-                joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config) } });
+                joined = await request('/api/rtc/join', { body: { code, ...this.capabilities(config),
+                    ...(config.maxDiskBytes && supportsSavePicker() ? {diskReady:true} : {}) } });
             } catch (error) {
                 if (error.status === 404) this.toast('取件码不存在或已过期', 'error');
+                else if (error.code === 'disk_required') this.toast(error.message, 'error');
                 else if (error.status === 409 && error.code === 'policy') this.toast('仅直连需要新版双方支持', 'error');
                 else if (error.status === 409) this.toast('这个取件码已被接收方使用', 'error');
                 else this.toast(error.message || '加入会话失败', 'error');
@@ -1462,6 +1468,7 @@
         readyFixed(mode) {
             const f = this.flow;
             if (!this.owns(f) || this.mode !== 'receive' || f.phase !== 'choice' ||
+                (mode !== 'disk' && f.size > this.config?.maxFileBytes) ||
                 (mode === 'disk' ? !this.writable : this.savePickerPending || this.streaming)) return;
             try {
                 if (f.paused) {
@@ -1507,18 +1514,19 @@
             }
             if (this.mode === 'receive' && f.phase === 'prepare') {
                 if (m?.type !== 'prepare' || typeof m.transferId !== 'string' || !/^[\w-]{16,64}$/.test(m.transferId) ||
-                    m.size !== f.size || !Number.isSafeInteger(f.size) || f.size <= 0 || !(f.size <= this.config.maxFileBytes)) return invalid();
+                    m.size !== f.size || !Number.isSafeInteger(f.size) || f.size <= 0 || !(f.size <= this.config.maxFileBytes || f.size <= this.config.maxDiskBytes)) return invalid();
                 f.id = m.transferId;
                 f.phase = 'choice';
+                const diskOnly = f.size > this.config.maxFileBytes;
                 this.paint({file:this.incoming,verify:this.sas,save:true,status:'请核对确认码并选择保存方式',
-                    hint:f.size > 64*1024*1024 ? '浏览器下载需容纳整个文件，建议保存到磁盘。' : '浏览器下载会在内存中组装整个文件。',
-                    buttons:[{label:'使用浏览器下载',action:'download'},{label:'取消',action:'cancel',danger:true}]});
+                    hint:diskOnly ? '此文件超过内存下载上限，请先选择保存位置。' : f.size > 64*1024*1024 ? '浏览器下载需容纳整个文件，建议保存到磁盘。' : '浏览器下载会在内存中组装整个文件。',
+                    buttons:[...(diskOnly ? [] : [{label:'使用浏览器下载',action:'download'}]),{label:'取消',action:'cancel',danger:true}]});
                 return;
             }
             if (text && m.transferId !== f.id) return invalid();
             if (this.mode === 'send') {
                 if (f.phase === 'prepare' && m?.type === 'ready') {
-                    if (!['disk','download'].includes(m.mode) || m.limit !== (m.mode === 'disk' ? Math.min(f.size,DISK_BUDGET) : f.size)) return invalid();
+                    if ((m.mode !== 'disk' && f.size > this.config?.maxFileBytes) || !['disk','download'].includes(m.mode) || m.limit !== (m.mode === 'disk' ? Math.min(f.size,DISK_BUDGET) : f.size)) return invalid();
                     this.mark('ready');
                     f.mode = m.mode;
                     f.limit = m.limit;
@@ -2227,7 +2235,7 @@
                     code: this.code,
                     status: this.retryBinding ? (this.started ? '发送中断：' : '连接失败：') + (reason || '直连失败') : reason || '直连失败',
                     hint: this.retryBinding ? '重试将更换取件码，双方重新核码后才能发送。' : '',
-                    warning: locked ? '本轮已选择直连，请核实接收结果后重新配对。' : '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
+                    warning: locked ? '本轮已选择直连，请核实接收结果后重新配对。' : this.relayTooLarge() ? '' : '可以改用服务器中转，文件经客户端加密后上传，需你确认。',
                     buttons: [
                         ...(this.retryBinding ? [{ label: '重试直连', action: 'retry-direct', primary: true }] : []),
                         ...(locked ? [] : [{ label: '改用服务器中转', action: 'fallback', primary: !this.retryBinding }]),
@@ -2238,7 +2246,7 @@
                 this.paint({
                     file: this.incoming,
                     status: reason || '直连失败',
-                    warning: '请让发送方改用服务器中转，也可请对方手动分享取件码。',
+                    warning: this.incoming?.size > this.config?.relayMaxBytes ? '文件超过服务器中转上限，请让发送方重新配对。' : '请让发送方改用服务器中转，也可请对方手动分享取件码。',
                     buttons: [{ label: '取消', action: 'cancel', danger: true }]
                 });
             }
@@ -2246,7 +2254,12 @@
 
         // ---------- 中转回退 ----------
 
+        relayTooLarge() {
+            return this.mode === 'send' && this.file?.size > this.config?.relayMaxBytes;
+        }
+
         async fallback() {
+            if (this.relayTooLarge()) return;
             // A fixed start may already have reached the server even if its reply was lost.
             if (this.link?.fixed && this.started) return;
             if (this.closed || this.finished || this.mode !== 'send' || this.fallbackActive) return;
@@ -2650,6 +2663,11 @@
                 : '';
             const path = (this.link?.enabled && view.progress) || (this.link && view.verify)
                 ? '<p class="rtc-hint" data-rtc-path></p>' : '';
+            if (this.relayTooLarge() && view.buttons?.some(button => button.action === 'fallback')) {
+                const disk = this.file.size > this.config.maxFileBytes ? '接收方须保存到磁盘。' : '';
+                view = {...view, buttons:view.buttons.filter(button => button.action !== 'fallback'),
+                    hint:[view.hint, disk + '超过服务器中转上限 ' + formatBytes(this.config.relayMaxBytes) + '，无法转为中转。'].filter(Boolean).join(' ')};
+            }
             const hint = view.hint ? `<p class="rtc-hint">${esc(view.hint)}</p>` : '';
             const warning = view.warning ? `<p class="rtc-warning">${esc(view.warning)}</p>` : '';
             const actions = [...(view.buttons || [])];

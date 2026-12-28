@@ -46,6 +46,7 @@ function loadApp(document) {
     const window = { BookmarkIconMethods: bookmarkIconMethods };
     vm.runInNewContext(source.replace(exportPoint, '    window.AppForTest = App;\n' + exportPoint), {
         window,
+        TextEncoder,
         document,
         setTimeout,
         clearTimeout

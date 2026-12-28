@@ -150,7 +150,16 @@ tar -czf pabu-backup-$(date +%Y%m%d).tar.gz \
 
 恢复后执行 `./pabu.sh restart`。文本与文件中转都是临时数据，元数据保存在运行进程内存中，文件密文分片保存在 `transfers/`，服务重启后会一起清除。文件中转默认单文件 64 MiB、总量 256 MiB，可用 `.env` 中的 `PABU_TRANSFER_MAX_FILE`、`PABU_TRANSFER_MAX_TOTAL`、`PABU_TRANSFER_MAX_ENTRIES` 和 `PABU_TRANSFER_CHUNK_SIZE` 调整。
 
-实时传文件使用 WebRTC 直连，服务端只保存短期配对和信令，不落文件。公网部署必须使用 HTTPS，否则浏览器不会提供 WebCrypto 与 WebRTC。默认使用公共 STUN，ICE 会自动收集 IPv4 与 IPv6 候选；需要跨对称 NAT 时可自建 TURN，在 `PABU_RTC_ICE_SERVERS` 里填写地址，并用 `PABU_RTC_TURN_SECRET` 配置 coturn 的短期凭据密钥。静态用户名密码不会下发给客户端。直连失败时页面会回退到上面的服务器中转。实时单文件上限由 `PABU_RTC_MAX_FILE` 调整，默认 256 MiB；接收端默认在内存中重组分片，也可以在传输前选择保存位置，边收边写入磁盘，选择流式落盘时不再受内存上限约束。传输进度下方会显示候选对类型、RTT 与实时吞吐，局域网直连通常会显示为「局域网直连」。
+实时传文件使用 WebRTC 直连，服务端只保存短期配对和信令，不落文件。公网部署必须使用 HTTPS，否则浏览器不会提供 WebCrypto 与 WebRTC。默认使用公共 STUN，ICE 会自动收集 IPv4 与 IPv6 候选；需要跨对称 NAT 时可自建 TURN，在 `PABU_RTC_ICE_SERVERS` 里填写地址，并用 `PABU_RTC_TURN_SECRET` 配置 coturn 的短期凭据密钥。静态用户名密码不会下发给客户端。直连失败后，文件符合中转大小限制时，发送方可手动选择加密中转。传输进度下方会显示候选对类型、RTT 与实时吞吐，局域网直连通常会显示为「局域网直连」。
+
+普通直连与内存下载由 `PABU_RTC_MAX_FILE` 限制，默认 256 MiB。默认兼容模式不放宽上限。需要启用大文件流式接收时，在服务端环境中设置以下两项并在没有活跃会话时重启。固定协议也会影响支持该协议的小文件配对，部署前按 [候选验证](docs/rtc-candidate.md) 回归。
+
+```dotenv
+PABU_RTC_V2=fixed
+PABU_RTC_MAX_DISK_FILE=10737418240
+```
+
+上限单位为字节。旧实例若已指定普通上限但未指定落盘上限，会沿用原限制。两项均未指定时落盘默认 10 GiB。超过普通上限必须由新版接收端先选择磁盘位置，旧端或缺少保存选择器时不会占用接收席位。可用 `.rtc-v2-disabled` 停止新协商。中转限额保持独立。
 
 0.9.0 第六轮冻结快照的静态缓存为 56，只读包为 56-safe，兼容包为 56-compat，恢复包为 57。四套均已登记用于本地验证。部署前另核对实际发布台账。任何资源变化须换新代号并重跑完整集成。
 

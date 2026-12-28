@@ -4,11 +4,18 @@ const assert = require('node:assert/strict');
 const {withSite, log, finishDirect} = require('../helpers/transfer-host.cjs');
 
 const sizeMiB = Number(process.env.RTC_STREAM_MIB || 8);
-assert.ok([8, 32].includes(sizeMiB));
+assert.ok([8, 32, 257].includes(sizeMiB));
 const size = sizeMiB * 1024 * 1024 + 7;
 const delay = Number(process.env.RTC_DELAY || 0);
 assert.ok([0, 2].includes(delay));
-assert.ok(!process.env.PABU_RTC_V2);
+const diskOnly = process.env.PABU_RTC_V2 === 'fixed';
+assert.ok(!process.env.PABU_RTC_V2 || diskOnly);
+assert.ok(sizeMiB !== 257 || diskOnly);
+if (diskOnly) {
+    process.env.PABU_RTC_MAX_FILE = sizeMiB === 257 ? '268435456' : '1048576';
+    process.env.PABU_RTC_MAX_DISK_FILE = String(size);
+    process.env.PABU_TRANSFER_MAX_FILE = '524288';
+}
 
 // 两端只记录各自最长间隔和正文偏移，不比较跨设备时钟。
 function observeStream() {
@@ -61,7 +68,7 @@ function observeStream() {
     };
 }
 
-test('兼容直连写入浏览器私有文件，关闭后核对每个字节', () => withSite('stream', async (site, launch) => {
+test((diskOnly ? '强制落盘' : '兼容直连') + '写入浏览器私有文件，关闭后核对每个字节', () => withSite('stream', async (site, launch) => {
     async function page() {
         const browser = await launch();
         const context = await browser.newContext();
@@ -99,7 +106,14 @@ test('兼容直连写入浏览器私有文件，关闭后核对每个字节', ()
         return rtc.code;
     }, size);
     assert.ok(await receiver.evaluate(code => window.RtcTransfer.receive(code), code));
-    await sender.locator('[data-action=send]').waitFor();
+    if (diskOnly) {
+        await receiver.locator('[data-action=save-target]').waitFor();
+        assert.equal(await receiver.locator('[data-action=download]').count(), 0);
+        assert.equal(await sender.locator('[data-action=fallback]').count(), 0);
+        await receiver.evaluate(() => window.RtcTransfer.readyFixed('download'));
+        assert.equal(await receiver.evaluate(() => window.RtcTransfer.flow.phase), 'choice');
+        assert.equal(await sender.locator('[data-action=send]').count(), 0);
+    } else await sender.locator('[data-action=send]').waitFor();
     await receiver.locator('.rtc-verify strong').waitFor();
     const sas = await sender.innerText('.rtc-verify strong');
     assert.equal(sas.length, 4);

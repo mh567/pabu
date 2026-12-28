@@ -324,6 +324,9 @@ const TRANSFER_MAX_ENTRIES = positiveIntEnv('PABU_TRANSFER_MAX_ENTRIES', 50);
 // 接收端目前在内存里重组分片，默认 256 MiB 是桌面与移动端较稳妥的上限。
 // 需要更大文件时可通过 PABU_RTC_MAX_FILE 调整，但要先确认接收设备内存。
 const RTC_MAX_FILE_BYTES = positiveIntEnv('PABU_RTC_MAX_FILE', 256 * 1024 * 1024);
+// 仅 fixed 协商允许单独的落盘上限。尊重已显式配置的单文件上限。
+const RTC_DISK_BYTES = positiveIntEnv('PABU_RTC_MAX_DISK_FILE',
+    process.env.PABU_RTC_MAX_FILE ? RTC_MAX_FILE_BYTES : 10 * 1024 ** 3);
 const RTC_POLL_TIMEOUT_MS = positiveIntEnv('PABU_RTC_POLL_TIMEOUT', 20 * 1000);
 const RTC_WAITING_TTL_MS = positiveIntEnv('PABU_RTC_WAITING_TTL', 10 * 60 * 1000);
 const RTC_ACTIVE_TTL_MS = positiveIntEnv('PABU_RTC_ACTIVE_TTL', 60 * 60 * 1000);
@@ -435,6 +438,7 @@ app.use(['/api/file/:code/chunk/:index', '/api/file/:code/finish'], (req, res, n
     req.uploadInstance = transferStore.uploadInstance(req.params.code);
     next();
 });
+app.post('/api/p', express.json({ limit: '344kb' }));
 app.use(express.json());
 app.use(compression({ threshold: 1024 }));
 
@@ -805,6 +809,7 @@ async function init() {
         caps: RTC_CAPS, admissionOpen: rtcAdmissionOpen,
         limits: {
             maxFileBytes: RTC_MAX_FILE_BYTES,
+            maxDiskBytes: RTC_DISK_BYTES,
             pollTimeoutMs: RTC_POLL_TIMEOUT_MS,
             waitingTtlMs: RTC_WAITING_TTL_MS,
             activeTtlMs: RTC_ACTIVE_TTL_MS
@@ -1356,7 +1361,10 @@ app.post('/api/p', (req, res) => {
         return res.status(400).json({ error: '内容不能为空' });
     }
 
-    if (content.length > 100000) {
+    // s1: + salt + iv + 两个分隔符占 45 字符。AES-GCM 附加 16 字节标签。
+    const maxCipherBytes = 256 * 1024 + 16;
+    const maxEncoded = 45 + 4 * Math.ceil(maxCipherBytes / 3);
+    if (content.length > maxEncoded || (content.length === maxEncoded && !content.endsWith('='))) {
         return res.status(400).json({ error: '内容过大' });
     }
 
@@ -1729,12 +1737,14 @@ function rtcReady(res) {
 app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.query.v === '2' && rtcAdmissionOpen()) {
-        return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, caps:RTC_CAPS, pollTimeoutMs:RTC_POLL_TIMEOUT_MS,
+        return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, relayMaxBytes:TRANSFER_MAX_FILE_BYTES,
+            ...(RTC_CAPS.includes('receipt1') ? {maxDiskBytes:RTC_DISK_BYTES} : {}),
+            caps:RTC_CAPS, pollTimeoutMs:RTC_POLL_TIMEOUT_MS,
             iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
     }
     res.json({
         maxFileBytes: RTC_MAX_FILE_BYTES,
-        ...(req.query.v === '2' ? {pollTimeoutMs:RTC_POLL_TIMEOUT_MS} : {}),
+        ...(req.query.v === '2' ? {pollTimeoutMs:RTC_POLL_TIMEOUT_MS,relayMaxBytes:TRANSFER_MAX_FILE_BYTES} : {}),
         iceServers: buildRtcIceServers()
     });
 });

@@ -135,7 +135,8 @@ test('HTTP text share v2: 6 位短码 + PIN 端到端加密上传与取回解密
     const id = await ShareCode.deriveId(shortCode);
     const proof = await ShareCode.deriveProof(shortCode);
     const pin = '7391';
-    const plain = '手机发送到电脑的测试文本 123!';
+    const plain = '文'.repeat(87380) + '📄'; // UTF-8 恰好 256 KiB
+    assert.equal(Buffer.byteLength(plain), 256 * 1024);
 
     const salt = webcrypto.getRandomValues(new Uint8Array(16));
     const iv = webcrypto.getRandomValues(new Uint8Array(12));
@@ -157,6 +158,11 @@ test('HTTP text share v2: 6 位短码 + PIN 端到端加密上传与取回解密
     const appUnderTest = await installation(t);
     await appUnderTest.start();
 
+    // 多一字节时 Base64 总长度不变，末尾填充不同。
+    for (const content of [payload.slice(0, -1) + 'A', payload + 'AAAA']) {
+        const rejected = await appUnderTest.request('/api/p', {body:{code:id,content,proof}});
+        assert.equal(rejected.status, 400);
+    }
     const created = await appUnderTest.request('/api/p', {
         body: { code: id, content: payload, pin, ttl: 5, proof }
     });

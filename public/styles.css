@@ -2576,6 +2576,7 @@ body { font-family: var(--pabu-font-ui); }
 .share-desk nav button { flex:1; border:0; background:transparent; }
 .share-desk :is(button[aria-pressed=true],button[data-send],button[data-file],form button) { background:#ceebff; color:#132944; }
 .share-desk form input { flex:1; font-size:var(--pabu-text-input); }
+.share-desk #shareCapacity { display:block; margin:4px 0 12px; color:inherit; font-size:var(--pabu-text-small, 14px); }
 .share-desk textarea { display:block; width:100%; resize:vertical; margin-bottom:12px; font-size:var(--pabu-text-input); }
 .share-desk :is(p,[data-output]) { margin:12px 0; overflow-wrap:anywhere; }
 .share-desk iframe { width:100%; border:0; height:min(360px,50dvh); max-height:65dvh; display:block; }

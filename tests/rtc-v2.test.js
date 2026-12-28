@@ -352,3 +352,28 @@ for(const configured of [43000,20000,400]){
         }
     });
 }
+
+test('大文件仅允许双方明确协商落盘，拒绝后仍可重新加入', async t => {
+    const app = await installation(t, {env:{PABU_RTC_V2:'fixed', PABU_RTC_MAX_FILE:'268435456',
+        PABU_RTC_MAX_DISK_FILE:String(10 * 1024 ** 3)}});
+    await app.start();
+    const config = await (await app.request('/api/rtc/config?v=2')).json();
+    assert.equal(config.maxDiskBytes, 10 * 1024 ** 3);
+    assert.equal(config.relayMaxBytes, 64 * 1024 ** 2);
+    const room = body => app.request('/api/rtc/room', {body});
+    const size = config.maxDiskBytes;
+    assert.equal((await room({caps,size})).status, 413);
+    assert.equal((await room({size,diskOnly:true})).status, 413);
+    assert.equal((await room({caps,size:size+1,diskOnly:true})).status, 413);
+    const {code} = await (await room({caps,size,diskOnly:true})).json();
+    assert.ok(code);
+    const join = body => app.request('/api/rtc/join', {body:{code,...body}});
+    for (const old of [{caps},{diskReady:true}]) {
+        const rejection = await join(old);
+        assert.equal(rejection.status,409);
+        assert.equal((await rejection.json()).code,'disk_required');
+    }
+    const paired = await join({caps,diskReady:true});
+    assert.equal(paired.status,200);
+    assert.equal((await paired.json()).room.size,size);
+});

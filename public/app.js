@@ -3,6 +3,8 @@
 
     const $ = (sel, ctx = document) => ctx.querySelector(sel);
     const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
+    const TEXT_LIMIT = 256 * 1024;
+    const textBytes = text => new TextEncoder().encode(text).byteLength;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const hasSpaceId = row => typeof row?.id === 'string' && row.id.trim().length > 0;
     function validSpaceList(rows) {
@@ -7217,7 +7219,7 @@
                     <section class="share-desk">
                         <header><strong>分享与取件</strong><button data-close>关闭</button></header>
                         <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
-                        <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5"></textarea><button data-send>设置保护并分享</button></div>
+                        <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5" aria-describedby="shareCapacity"></textarea><small id="shareCapacity"></small><button data-send>设置保护并分享</button></div>
                         <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file"><button data-file>选择文件</button></div>
                         <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
                             <p data-pickup-status role="status" hidden></p><div data-output></div><button data-next hidden>继续取件</button></div>
@@ -7260,7 +7262,8 @@
                     find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">支持 6 位文本码、5 位直连码和文件单词码。</small>');
                     find('[data-pickup-error]').id = 'pickupError';
                     const text = find('[data-panel="text"]');
-                    text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError" placeholder="输入要分享的文本" rows="4"></textarea></label>
+                    text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError shareCapacity" placeholder="输入要分享的文本" rows="4"></textarea></label>
+                        <small id="shareCapacity"></small>
                         <small id="shareTextError" role="alert" hidden>请输入要分享的文本</small>
                         <div class="protection"><label>有效期<select data-ttl>
                             <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
@@ -7297,6 +7300,26 @@
                     find('[data-close]').textContent = '返回首页';
                 } else $('#app').inert = true;
                 for (const btn of $$('[data-tab]', root)) btn.onclick = () => this.openShareWorkspace(btn.dataset.tab);
+                const editor = find('textarea');
+                const counter = find('#shareCapacity');
+                const send = find('[data-send]');
+                const normalLabel = send.textContent;
+                root.updateCapacity = () => {
+                    const bytes = editor.value ? textBytes(editor.value.trim()) : 0;
+                    const over = bytes > TEXT_LIMIT;
+                    counter.textContent = over
+                        ? '超过 256 KiB，可改发 TXT 文件。文件不会沿用文本 PIN 和有效期。'
+                        : '剩余 ' + (TEXT_LIMIT - bytes).toLocaleString() + ' 字节 / 256 KiB';
+                    send.textContent = over ? '转为 TXT 文件发送' : normalLabel;
+                    if (this.v3) {
+                        for (const selector of ['[data-ttl]', '[data-protect]', '[data-pin]']) {
+                            find(selector).disabled = over;
+                        }
+                        if (over) find('[data-pin-error]').hidden = true;
+                    }
+                };
+                const validateText = editor.oninput;
+                editor.oninput = () => { validateText?.(); root.updateCapacity(); };
                 find('[data-send]').onclick = async event => {
                     const value = find('textarea').value.trim();
                     if (!value) {
@@ -7324,6 +7347,7 @@
                     button.setAttribute('aria-busy', 'true');
                     let failed = false;
                     try {
+                        if (textBytes(value) > TEXT_LIMIT) return await this.shareTextFile(editor.value);
                         const result = this.v3 ? await this.sendProtectedText(root, value) : await this.showPasteOptions(value);
                         failed = result === false;
                     } finally {
@@ -7394,6 +7418,7 @@
                 input.value = '';
                 this.handleSearchInput(input);
             }
+            root.updateCapacity?.();
             if (tab === 'text') editor.focus();
             else if (tab === 'file') $('[data-file]', root).focus();
             else if (!form.hidden) $('input', form).focus();
@@ -7540,7 +7565,19 @@
             return this.createPaste(content, pin, { ttlMinutes });
         }
 
+        shareTextFile(content) {
+            return this.shareFile(new File([content], 'Pabu.txt', { type: 'text/plain' }));
+        }
+
         async showPasteOptions(content) {
+            if (textBytes(content) > TEXT_LIMIT) {
+                const confirmed = await this.showUiDialog({
+                    title: '文本超过 256 KiB', message: '可转为 TXT 文件发送，文件使用独立的取件流程。',
+                    confirmText: '转为 TXT 文件发送'
+                });
+                if (confirmed) return this.shareTextFile(content);
+                return false;
+            }
             const owner = this.workspace;
             const session = this.pasteSession;
             const PASTE_TTL_LABELS = { 5: '5 分钟', 15: '15 分钟', 60: '1 小时', 1440: '1 天' };
@@ -7625,7 +7662,10 @@
 
                 if (data && data.success) {
                     const unchanged = !edited && input?.value === original;
-                    if (unchanged && editor?.value.trim() === content) editor.value = '';
+                    if (unchanged && editor?.value.trim() === content) {
+                        editor.value = '';
+                        root.updateCapacity?.();
+                    }
                     if (unchanged && !editor && search && this.pasteMode) {
                         $('#searchInput').value = '';
                         this.pasteMode = false;
