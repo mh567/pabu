@@ -229,7 +229,7 @@ for(const upgrade of [true,false]) test('C07 已开标签首次加载 RTC '+(upg
     const shell=()=>page.evaluate(()=>[...document.scripts]
         .map(s=>s.textContent.match(/const coreVersion = '([0-9]+)'/)?.[1]).find(Boolean));
     const version=await shell();
-    assert.equal(version,upgrade?'628':'778');
+    assert.equal(version,upgrade?'628':'784');
     assert.equal(await page.evaluate(()=>!!window.RtcTransfer),false);
     await ctx.checkIdle();
     swap();

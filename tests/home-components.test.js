@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v778');
+            assert.equal((await res.json()).cache,'pabu-v784');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -233,7 +233,9 @@ for(const shadow of [false,true])test('PAB13 帮助按需加载 200 项，普通
     assert.match(markup,/加载 200 项/);
     assert.match(markup,/仅下次/);
     assert.equal(sample,undefined);
-    const trigger=overlay.querySelector('details');
+    assert.match(markup,/无需注册[\s\S]*书签和分类会自动同步/);
+    assert.match(markup,/分类和书签自动保存到本机.*保存配置/);
+    const trigger=overlay.querySelector('[data-sample]');
     trigger.querySelector=overlay.querySelector;
     trigger.open=true;trigger.ontoggle();
     assert.equal(sample.preview,true);

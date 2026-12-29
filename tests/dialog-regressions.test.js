@@ -598,12 +598,12 @@ for(const field of [0,1])test('H05 单改分类或顺序继续编辑保留选项
     assert.equal(await pending,null);
 });
 
-test('范围说明 临时文本确认前说明客户端加密',async()=>{
+test('范围说明 临时文本确认前说明本机加密',async()=>{
     const {document,state}=createDocument();
     const app=loadApp(document);
     const pending=app.showPasteOptions('sample');
     await new Promise(resolve=>setImmediate(resolve));
-    assert.match(state.dialog.markup,/临时文本.*客户端加密.*上传/);
+    assert.match(state.dialog.markup,/文本在本机加密后上传/);
     state.dialog.fire('click',{target:{closest:s=>s==='[data-action="cancel"]'?{}:null}});
     await pending;
 });

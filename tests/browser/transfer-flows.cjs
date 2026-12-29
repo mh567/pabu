@@ -487,6 +487,9 @@ function suite(app, b, name) {
             await p.waitForFunction(() => document.querySelector('.rtc-stats')?.textContent.includes('/s'), null, {
                 timeout: 6500
             });
+            assert.ok((await p.innerText('.rtc-speed')).includes('/s'));
+            assert.equal(await p.locator('.rtc-details').evaluate(el => el.open), false);
+            await p.locator('.rtc-details summary').click();
             const v = await p.innerText('.rtc-stats');
             const percent = await p.locator('.rtc-progress span').evaluate((x) => parseFloat(x.style.width));
             assert.ok(/设备直连|NAT 打洞/.test(v) && /RTT/.test(v) && percent > 0 && percent < 100);

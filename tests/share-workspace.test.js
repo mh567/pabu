@@ -320,8 +320,8 @@ test('独立收发按路径启动对应版本', () => {
 test('独立收发实际启动，切换页签复用同一嵌入页，嵌入模式跟随正文高度',async()=>{
     const {ctx,window,app,document,node,tabs,events}=standaloneShare();
     assert.ok(app.shareOnly);
-    assert.match(document.template,/data-panel="text".*临时文本.*客户端加密/);
-    assert.match(document.template,/data-panel="file".*中转文件.*客户端加密/);
+    assert.match(document.template,/data-panel="text".*文本在本机加密后上传/);
+    assert.match(document.template,/data-panel="file".*点对点直传.*双方需保持在线/);
     await app.openShareWorkspace('receive',app.parsePickup('382615'));
     const frame=node('[data-output]').firstChild;
     assert.equal(frame.src,'/p/'+await ShareCode.deriveId('382615')+'#382615');
@@ -1190,6 +1190,13 @@ test('文本按 UTF-8 字节切换 TXT，保留草稿且不带入 PIN 与有效�
     const {app,node} = standaloneShare({location:{origin,pathname:'/share'},TextEncoder,File,AbortController});
     const editor = node('textarea'), button = node('[data-send]');
     editor.removeAttribute = () => {};
+    const counter = node('#shareCapacity');
+    for (const [bytes, hidden] of [[235929,true],[235930,false],[0,true]]) {
+        editor.value = 'x'.repeat(bytes);
+        editor.oninput();
+        assert.equal(counter.hidden, hidden);
+        assert.equal(counter.textContent === '', hidden);
+    }
     const exact = '文'.repeat(87380) + '📄';
     editor.value = exact;
     editor.oninput();

@@ -117,7 +117,7 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :is(.btn,.ui-dialog-choice,input
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn { color:white; background:#ffffff18; border:1px solid var(--pabu-glass-rim); border-radius:var(--pabu-radius-control); }
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-primary { color:#10284a; background:#bce1ff; font-weight:650; }
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) .btn-danger { color:#812138; background:#ffe1e6; }
-body:has(.v3-share) :is(.rtc-hint,.rtc-stats,.rtc-file,.ui-dialog-hint) { color:var(--pabu-glass-sub); }
+body:has(.v3-share) :is(.rtc-hint,.rtc-speed,.rtc-stats,.rtc-file,.ui-dialog-hint) { color:var(--pabu-glass-sub); }
 body:has(.v3-share) :is(.rtc-warning,.ui-dialog-error) { color:#ffced4; }
 body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 
@@ -289,7 +289,7 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
 :root body:has(.v3-share) .rtc-progress span{background:var(--pabu-pop-ink)}
 @media(max-width:420px){
     .v3-share .share-desk [data-panel=receive]>form{grid-template-columns:minmax(0,1fr)}
-    .v3-share [data-panel=receive]>form button{grid-row:4}
+    .v3-share [data-panel=receive]>form button{grid-row:3}
     .v3-share .share-desk [data-panel=file]{padding:24px 12px}
 }
 @media(max-height:640px){

@@ -365,8 +365,8 @@ function BackupPanel({app,config,editing,dismiss,back,fromSync}){
     const actions=[
         [['恢复 JSON','预览配置或同步恢复包，再确认替换','.json'],
          ['合并 HTML','追加浏览器书签，跳过重复和无效链接','.html,.htm']],
-        [['导出 JSON','保留分类、链接、搜索引擎和主题偏好','localExportBtn'],
-         ['导出 HTML','仅保留分类和链接，适合迁移到浏览器','localHtmlBtn']],
+        [['导出 JSON','包含分类、链接和导航设置','localExportBtn'],
+         ['导出 HTML','仅包含分类和链接','localHtmlBtn']],
         [...(point?[['恢复此版本','查看恢复后的书签','localCheckpointRestore'],
                     ['导出恢复点','保存为独立的 JSON 文件','localCheckpointExport']]:[]),
          ...(app.localPrevious?[['撤销上一操作','预览最近一次保存前的导航','localUndoBtn']]:[]),
@@ -1277,9 +1277,10 @@ function Home({app,root,revision,onReady}) {
         else if(name==='使用说明') { modal.current.close(); show(''); byId('helpBtn').click() }
         else show(name)
     }
+    const defaultEngine=config.searchEngines.find(item=>item.id===config.searchEngine)??config.searchEngines[0]
     const rows=[
-        ['外观与布局','壁纸、视图与时钟','image'],
-        ...(app.canEditHome() ? [['搜索引擎',data.engines.length+' 个引擎 · 默认 '+engine.name,'search'],['导入、导出与恢复','Pabu JSON 与浏览器 HTML 书签','book']] : []),
+        ['外观与布局','','image'],
+        ...(app.canEditHome() ? [['搜索引擎',defaultEngine.name,'search'],['导入、导出与恢复','','book']] : []),
     ]
     return <div ref={onReady} className={'screen'+(config.showBookmarkIcons?'':' textOnly')} data-look="liquid" data-wall={wallId}
         data-bright-top={custom?.upper||undefined} data-bright-bottom={custom?.lower||undefined}>
@@ -1394,7 +1395,7 @@ function Home({app,root,revision,onReady}) {
             {app.canEditHome()&&<button onClick={()=>edit()}>编辑并添加书签</button>}
         </div>}
     </main>
-    {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button>{release&&<small>Pabu v{release} · V3</small>}</footer>}
+    {!editing&&<footer style={{flexWrap:"wrap"}}><button onClick={()=>view('使用说明')}><Icon id="info"/>使用说明</button></footer>}
     {!editing&&!panel&&upgrade.version&&!upgrade.dismissed&&<aside className="updateNotice" aria-label="版本更新">
         <span role="status">{upgrade.message||'发现新版本 v'+upgrade.version}</span>
         <button type="button" className="updateNow" disabled={upgrade.busy} onClick={applyUpdate}>立即更新</button>
@@ -1489,19 +1490,20 @@ function Home({app,root,revision,onReady}) {
             </div>:<button className="danger quietRemoval" type="button" data-removal onClick={()=>confirmRemoval(true)}>从草稿移除</button>)}
         </form>}
         {panel==='多端同步'&&<div className="stack">
-            <div className="syncIntro"><Icon id="sync"/><small>本机导航 · 未连接</small></div><h3>在设备间同步导航</h3>
+            <div className="syncIntro"><Icon id="sync"/><small>本机导航 · 未连接</small></div>
             <p>同步服务可读取导航数据。持有口令的人可读写此空间。</p>
             <button className="primary" onClick={connect}>使用口令连接</button>
             <div className="syncLinks"><button data-return-key="new-sync" className="softLink" onClick={()=>show('新建同步空间')}>新建同步空间</button>
                 {app.canEditHome()&&<button data-return-key="sync-backup" className="softLink" onClick={()=>show('导航备份')}>查看本机备份</button>}</div>
         </div>}
         {panel==='新建同步空间'&&<div className="stack">
-            <p>请设置新口令并重复输入。检查通过后，按站点要求填写邀请码，再确认上传本机导航。</p>
-            <small>口令遗失无法找回。如果口令已被使用，返回并换一条新口令。</small>
+            <p>设置口令后，确认上传本机导航。</p>
+            <small>口令遗失无法找回。</small>
             <button className="primary" onClick={connect}>设置并检查口令</button>
             <button className="plain" onClick={()=>show('多端同步')}>返回</button>
         </div>}
         {panel==='保存与恢复'&&editing&&<div className="stack">
+            <small>JSON 包含导航设置，HTML 仅包含分类和链接。</small>
             <button className="plain" onClick={()=>app.exportLocalNavigation()}>导出当前草稿</button>
             <button className="plain" onClick={()=>byId('localHtmlBtn').click()}>导出 HTML</button>
             {failure&&<p role="alert">{failure}。当前草稿已保留，请先导出副本。</p>}
@@ -1597,7 +1599,7 @@ function Home({app,root,revision,onReady}) {
             <button role="switch" aria-checked={!app.temporaryEngineMode} onClick={()=>byId('engineDropdown').querySelector('[role=switch]').click()}>记住选择<i/></button>
         </div></>}
         {panel==='偏好设置'&&<div className="stack preferences">
-            <div className="rows settingsRows">{rows.map(([label,sub,icon])=><button key={label} disabled={iconBusy||(label==='搜索引擎'&&(!!pendingSave||app.localSettingsSaving))} data-return-key={label} onClick={()=>view(label)}><Icon id={icon}/><span><b>{label}</b><small>{sub}</small></span><Icon id="right"/></button>)}</div>
+            <div className="rows settingsRows">{rows.map(([label,sub,icon])=><button key={label} disabled={iconBusy||(label==='搜索引擎'&&(!!pendingSave||app.localSettingsSaving))} data-return-key={label} onClick={()=>view(label)}><Icon id={icon}/><span><b>{label}</b>{sub&&<small title={sub} aria-label={'默认引擎 '+sub}>{sub}</small>}</span><Icon id="right"/></button>)}</div>
             {release&&<div className="updateSettings">
                 <span role="status">{upgrade.message||(upgrade.version?'发现新版本 v'+upgrade.version:'当前版本 v'+release)}</span>
                 <button type="button" className="plain" disabled={upgrade.busy}
@@ -1617,7 +1619,7 @@ function Home({app,root,revision,onReady}) {
         {panel==='外观与布局'&&<div className="stack">
             <div className="wallSetting" role="group" aria-label="壁纸设置" aria-busy={wallBusy}>
                 <LayoutSample wall={wall} custom={custom} clock={prefs.clock} directory={directory} icons={config.showBookmarkIcons}/>
-                <small>仅保存在此浏览器，可存一张静态 JPG、PNG 或 WebP 图片，最大 5 MiB。</small>
+                <small>仅保存在本机，最大 5 MiB。</small>
                 <div className="actions">
                     <label className="importFile">{wallBusy?'处理中…':custom?'替换壁纸':'上传壁纸'}
                         <input type="file" disabled={wallBusy} accept="image/jpeg,image/png,image/webp" onChange={event=>{

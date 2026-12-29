@@ -2360,7 +2360,7 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                         </button>
                         <h3 id="syncDialogTitle">云端空间</h3>
-                        <p class="sync-hint">同步口令在本机派生证明，服务端可读取同步的导航正文。</p>
+                        <p class="sync-hint">口令在本机派生证明，服务端可读取导航正文。</p>
                         <p class="sync-error" id="syncLocalNotice" role="alert" hidden></p>
                         <div id="syncNavigationRecovery" hidden>
                             <p class="sync-hint">历史任务已放弃。请先保存当前本机导航，再连接云端空间。</p>
@@ -2711,7 +2711,7 @@
                 body.innerHTML = `
                     <p class="sync-state">该口令已存在云端空间</p>
                     <p class="sync-note">最近更新 ${this.esc(info.updatedAt ? this.syncRelTime(info.updatedAt) : '—')} · ${this.esc(String(info.entryCount ?? 0))} 个条目</p>
-                    <p class="sync-hint">先比较本机和云端。相同内容直接连接；有差异时可导出两边，再平等选择保留方向。</p>
+                    <p class="sync-hint">内容相同会直接连接。有差异时可先导出，再选择保留哪一份。</p>
                     ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                     <div class="ui-dialog-actions sync-actions">
                         <button type="button" class="btn" id="syncBack">返回</button>
@@ -2751,7 +2751,6 @@
             body.innerHTML = `
                 <label class="ui-dialog-field"><span>口令</span><input id="syncPassphrase" type="password" autocomplete="new-password" spellcheck="false"></label>
                 <label class="ui-dialog-field"><span>再输一次</span><input id="syncPassphraseConfirm" type="password" autocomplete="new-password" spellcheck="false"></label>
-                    <p class="sync-hint">用一条口令在多台设备之间同步导航；不需要注册账号。</p>
                     <p class="sync-hint">知道口令的人都能读写这个空间，口令遗失无法找回。</p>
                 ${this.syncError ? `<p class="sync-error" role="alert">${this.esc(this.syncError)}</p>` : ''}
                 <div class="ui-dialog-actions sync-actions">
@@ -7217,9 +7216,9 @@
                     <section class="share-desk">
                         <header><strong>分享与取件</strong><button data-close>关闭</button></header>
                         <nav aria-label="收发方式"><button data-tab="text">文本</button><button data-tab="file">文件</button><button data-tab="receive">取件</button></nav>
-                        <div data-panel="text"><p>临时文本在客户端加密后上传，请妥善保管取件码。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5" aria-describedby="shareCapacity"></textarea><small id="shareCapacity"></small><button data-send>设置保护并分享</button></div>
-                        <div data-panel="file"><p>优先使用实时直连。转为加密中转前会再次确认。中转文件内容在客户端加密后上传。</p><input hidden type="file" multiple><button data-file>选择文件（可多选）</button></div>
-                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="取件码或本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
+                        <div data-panel="text"><p>文本在本机加密后上传。</p><textarea aria-label="分享内容" placeholder="输入要分享的文本" rows="5" aria-describedby="shareCapacity"></textarea><small id="shareCapacity" role="status" hidden></small><button data-send>设置保护并分享</button></div>
+                        <div data-panel="file"><p>文件默认点对点直传，双方需保持在线。</p><input hidden type="file" multiple><button data-file>选择文件（可多选）</button></div>
+                        <div data-panel="receive"><form><input aria-label="取件码或本站链接" placeholder="输入取件码或粘贴本站链接" autocomplete="off" required><button>取件</button></form><p data-pickup-error role="alert" hidden></p>
                             <p data-pickup-status role="status" hidden></p><div data-output></div><button data-next hidden>继续取件</button></div>
                         <div data-results></div>
                     </section>
@@ -7248,32 +7247,31 @@
                     };
                     const fileButton = find('[data-file]');
                     fileButton.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>');
-                    find('[data-panel="file"] p').textContent = '优先使用实时直连。需要中转时，将先征求确认，再在本机加密上传。';
                     const receive = find('form input');
                     receive.autocapitalize = 'off';
                     find('form').noValidate = true;
                     receive.insertAdjacentHTML('beforebegin', '<label for="pickupCode">取件码或本站链接</label>');
                     receive.id = 'pickupCode';
-                    receive.placeholder = '输入取件码或粘贴链接';
                     receive.spellcheck = false;
-                    receive.setAttribute('aria-describedby','pickupHint pickupError');
-                    find('form').insertAdjacentHTML('beforeend', '<small id="pickupHint">支持 6 位文本码、5 位直连码和文件单词码。</small>');
+                    receive.setAttribute('aria-describedby','pickupError');
                     find('[data-pickup-error]').id = 'pickupError';
                     const text = find('[data-panel="text"]');
                     text.innerHTML = `<label>分享内容<textarea aria-label="分享内容" aria-describedby="shareTextError shareCapacity" placeholder="输入要分享的文本" rows="4"></textarea></label>
-                        <small id="shareCapacity"></small>
+                        <small id="shareCapacity" role="status" hidden></small>
                         <small id="shareTextError" role="alert" hidden>请输入要分享的文本</small>
                         <div class="protection"><label>有效期<select data-ttl>
                             <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
                             <option value="60">1 小时</option><option value="1440">1 天</option></select></label>
                             <label>PIN 保护<input type="checkbox" role="switch" data-protect></label></div>
-                        <label data-pin-row hidden>4 位数字 PIN 码<input type="password" inputmode="numeric" maxlength="4" autocomplete="off" data-pin></label>
+                        <label data-pin-row hidden>4 位数字 PIN 码<input type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-describedby="pinNotice" data-pin></label>
+                        <small id="pinNotice" hidden>服务端会临时保存 PIN 用于验证，请另行告知接收方。</small>
                         <small role="alert" data-pin-error hidden>PIN 码必须是 4 位数字</small>
                         <button data-send>创建分享</button>
-                        <small>文本在客户端加密。启用 PIN 后，服务端会在内存中保留 PIN 用于验证，请另行告知接收方。</small>`;
+                        <small>文本在本机加密后上传。</small>`;
                     find('[data-protect]').onchange = event => {
                         const enabled = event.target.checked;
                         find('[data-pin-row]').hidden = !enabled;
+                        find('#pinNotice').hidden = !enabled;
                         find('[data-pin-error]').hidden = true;
                         if (enabled) find('[data-pin]').focus();
                         else find('[data-pin]').value = '';
@@ -7305,7 +7303,8 @@
                 root.updateCapacity = () => {
                     const bytes = editor.value ? textBytes(editor.value.trim()) : 0;
                     const over = bytes > TEXT_LIMIT;
-                    counter.textContent = over
+                    counter.hidden = TEXT_LIMIT - bytes >= TEXT_LIMIT * 0.1;
+                    counter.textContent = counter.hidden ? '' : over
                         ? '超过 256 KiB，可改发 TXT 文件。文件不会沿用文本 PIN 和有效期。'
                         : '剩余 ' + (TEXT_LIMIT - bytes).toLocaleString() + ' 字节 / 256 KiB';
                     send.textContent = over ? '转为 TXT 文件发送' : normalLabel;
@@ -7570,7 +7569,7 @@
         async showPasteOptions(content) {
             if (textBytes(content) > TEXT_LIMIT) {
                 const confirmed = await this.showUiDialog({
-                    title: '文本超过 256 KiB', message: '可转为 TXT 文件发送，文件使用独立的取件流程。',
+                    title: '文本超过 256 KiB', message: '可转为 TXT 文件发送，不沿用文本 PIN 和有效期。',
                     confirmText: '转为 TXT 文件发送'
                 });
                 if (confirmed) return this.shareTextFile(content);
@@ -7582,7 +7581,7 @@
 
             const result = await this.showUiDialog({
                 title: '分享保护',
-                message: '临时文本在客户端加密后上传，请妥善保管取件码和链接。',
+                message: '文本在本机加密后上传，请妥善保管取件码和链接。',
                 options: [
                     { kind: 'checkbox', name: 'pin', value: 'on', label: '设置 PIN 码保护', hint: '接收方需输入 PIN 才能查看内容', reveal: true }
                 ],
@@ -8184,39 +8183,32 @@
             const overlay = html(`<div class="help-overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
                 <div class="help-content"><button class="help-close" type="button">关闭</button>
                     <h3 id="helpTitle">Pabu 导航使用说明</h3>
-                    ${this.v3 ? `
                     <div class="help-topics">
-                        <details open><summary>搜索与分类</summary>
-                            <p>按 <kbd>/</kbd> 聚焦搜索框，输入名称、分类或网址筛选书签。按 <kbd>Esc</kbd> 清空筛选。</p>
-                            <p>关闭「记住选择」后，切换引擎仅下次网页搜索有效。打开书签会保留本次选择。</p>
+                        <details open><summary>无需注册即可同步、分享与取件</summary>
+                            <p><strong>多端同步</strong>　在「${this.v3 ? '多端同步' : '同步'}」中新建空间，其他设备用同一口令连接后，书签和分类会自动同步。</p>
+                            <p><strong>快速分享</strong>　${this.v3 ? '打开「分享与取件」，选择文本或文件。' : '点击搜索框下方的「分享文本」或「分享文件」。'}文本在本机加密后上传。文件默认点对点直传，双方需保持在线。</p>
+                            <p><strong>取件</strong>　在首页搜索框输入取件码，或直接打开分享链接。</p>
+                        </details>
+                        <details><summary>搜索与分类</summary>
+                            <p>${this.v3 ? '' : '液态玻璃下，'}输入名称、分类或网址筛选书签，按回车搜索网页。关闭「记住选择」后，切换引擎仅下次网页搜索有效。</p>
                         </details>
                         <details><summary>编辑与排序</summary>
+                            ${this.v3 ? `
                             <p>点击「编辑导航」，拖动书签或分类。触屏上长按拖动手柄。在目录中，拖到折叠分类上稍停即可展开。</p>
-                            <p>聚焦书签或分类后，按 <kbd>Alt</kbd> 和方向键调整顺序。按 <kbd>F2</kbd> 重命名分类。完成后点击「保存」。</p>
+                            <p>聚焦书签或分类后，按 <kbd>Alt</kbd> 和方向键调整顺序。按 <kbd>F2</kbd> 重命名分类。完成后点击「保存」。</p>` : `
+                            <p>点击「编辑」后可拖动分类和书签，或用箭头调整分类。分类和书签自动保存到本机，修改设置后点击「保存配置」。</p>`}
                         </details>
-                        <details><summary>备份与同步</summary>
-                            <p>在「偏好设置」中打开「导入、导出与恢复」。JSON 保留导航设置，HTML 仅包含分类和链接。</p>
-                            <p>在其他设备用同一口令连接同步空间。有冲突时，先对比或导出两份配置，再选择保留哪一份。</p>
+                        <details><summary>快捷键</summary>
+                            <p>按 <kbd>/</kbd> 聚焦搜索框，按 <kbd>Esc</kbd> 清空筛选。输入 <kbd>&gt;</kbd> 分享文本，输入 <kbd>》</kbd> 选择文件。</p>
                         </details>
-                        <details><summary>分享与取件</summary>
-                            <p>在搜索框输入 <kbd>&gt;</kbd> 分享文本，输入 <kbd>》</kbd> 选择文件。输入取件码或本站分享链接即可取件。</p>
-                            <p>直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p>
-                        </details>
-                    </div>` : `
-                    <div class="help-section"><strong>搜索与分类</strong>
-                        <p>按 / 聚焦搜索框，回车搜索网页。关闭「记住选择」后，切换引擎仅下次网页搜索有效。打开书签会保留本次选择。</p>
-                        <p>液态玻璃下输入名称、分类或网址可筛选全部书签。按 Esc 清空筛选，恢复原分类。切换到分类目录后可折叠分组。</p></div>
-                    <div class="help-section"><strong>编辑与同步</strong>
-                        <p>点击「编辑」后可拖动分类名和书签，或用箭头调整分类。点书签可修改所属分类、顺序和图标。更换默认引擎后才能删除原引擎。</p>
-                        <p>分类和书签调整自动保存到本机。修改设置后点击「保存配置」。在其他设备用同一口令连接同步空间，有差异时先比较两边。</p></div>
-                    <div class="help-section"><strong>分享与取件</strong>
-                        <p>输入 &gt; 写文本，输入 》 选文件。输入取件码或本站分享链接取件。直连时核对四位确认码。确认中转后，文件在本机加密并上传，领取一次或过期后失效。</p></div>
-                    <details><summary>加载 200 项示例书签</summary>
+                    </div>
+                    ${this.v3 ? '' : `
+                    <details data-sample><summary>加载 200 项示例书签</summary>
                         <p role="status">示例仅供浏览，点击查看目标地址。</p><div class="grid"></div>
                     </details>`}
                 </div>
             </div>`);
-            const sample = this.v3 ? null : overlay.querySelector('details');
+            const sample = this.v3 ? null : overlay.querySelector('[data-sample]');
             if (sample) sample.ontoggle = () => {
                 if (!sample.open) return;
                 sample.ontoggle = null;
@@ -8373,7 +8365,8 @@
                             ${revealOption ? `<div class="ui-dialog-reveal" hidden>
                                 <label class="ui-dialog-field">
                                     <span>${this.esc(revealOption.label)}</span>
-                                    <input name="revealField" type="password" inputmode="numeric" maxlength="${this.esc(revealOption.maxlength || '')}" placeholder="••••" autocomplete="off">
+                                    <input name="revealField" type="password" inputmode="numeric" maxlength="${this.esc(revealOption.maxlength || '')}" placeholder="••••" autocomplete="off" aria-describedby="revealPinNotice">
+                                    <small id="revealPinNotice">服务端会临时保存 PIN 用于验证，请另行告知接收方。</small>
                                 </label>
                             </div>` : ''}
                             ${groups.map(group => `<div class="ui-dialog-group">

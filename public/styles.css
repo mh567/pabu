@@ -948,6 +948,14 @@ img.bookmark-icon {
     transition: width 160ms ease;
 }
 
+.rtc-details summary {
+    cursor: pointer;
+    min-height: var(--pabu-target);
+    line-height: var(--pabu-target);
+    text-align: center;
+    font-size: var(--pabu-text-small);
+}
+.rtc-speed,
 .rtc-stats {
     min-height: 16px;
     margin: 2px 0 0;

@@ -1025,6 +1025,9 @@ dialog.guard33[open]{display:block}
 }
 .screen dialog .settingsRows button>svg:last-child{width:15px;color:var(--sub)}
 .screen dialog .settingsRows button>span{flex:1}
+.screen dialog .preferences .settingsRows button>span{display:flex;align-items:center;gap:var(--pabu-space-2);min-width:0}
+.screen dialog .preferences .settingsRows b{flex:none}
+.screen dialog .preferences .settingsRows small{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen dialog .settingsRows small{display:block;color:var(--sub);line-height:1.45}
 .screen[data-look=liquid] dialog .preferences .settingsRows{
  border-radius:var(--pabu-pop-radius);padding:6px;gap:0

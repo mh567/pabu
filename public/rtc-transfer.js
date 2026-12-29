@@ -349,6 +349,7 @@
             // 链路诊断：候选对类型、RTT 与按秒采样的吞吐。
             this.statsTimer = null;
             this.statsText = '';
+            this.statsRate = '';
             this.statsSample = null;
 
             window.addEventListener('beforeunload', event => {
@@ -3049,7 +3050,7 @@
                     event.stopPropagation();
                     this.cancel();
                 } else if (event.key === 'Tab') {
-                    const items = overlay.querySelectorAll('button:not(:disabled), [tabindex="0"]');
+                    const items = overlay.querySelectorAll('button:not(:disabled), summary, [tabindex="0"]');
                     const first = items[0], last = items[items.length-1];
                     if (document.activeElement === (event.shiftKey ? first : last)) {
                         event.preventDefault();
@@ -3098,7 +3099,7 @@
                 ? `<div class="rtc-verify"><span>确认码</span><strong>${esc(view.verify || '----')}</strong></div>`
                 : '';
             const progress = view.progress
-                ? '<div class="rtc-progress"><span></span></div><p class="rtc-stats" aria-hidden="true"></p>'
+                ? '<div class="rtc-progress"><span></span></div><p class="rtc-speed"></p>'
                 : '';
             const status = view.status
                 ? `<p class="rtc-status" role="status" aria-live="polite">${esc(view.status)}</p>`
@@ -3126,12 +3127,14 @@
             const list = view.items ? '<ol class="rtc-list" tabindex="0" aria-label="文件清单">' +
                 view.items.map(item=>'<li>'+esc(item.name)+' · '+formatBytes(item.size)+'</li>').join('')+'</ol>' : '';
             const total = batch && !this.closed ? '<p class="rtc-hint" data-total></p>' : '';
-            body.innerHTML = `${file}${code}${verify}${status}${path}${progress}${total}${list}${hint}${warning}<div class="rtc-actions">${buttons}</div>`;
+            const details = progress || path
+                ? '<details class="rtc-details"><summary>连接详情</summary><p class="rtc-stats"></p></details>' : '';
+            body.innerHTML = `${file}${code}${verify}${status}${path}${progress}${details}${total}${list}${hint}${warning}<div class="rtc-actions">${buttons}</div>`;
             this.batchProgress = total ? $('[data-total]',body) : null;
             this.updateBatchProgress(this.mode==='send' ? this.sentBytes : this.receivedBytes);
             this.progressBar = progress ? $('.rtc-progress span', body) : null;
             this.progressStatus = progress ? $('.rtc-status', body) : null;
-            this.progressStats = progress ? $('.rtc-stats', body) : null;
+            this.progressStats = details ? $('.rtc-stats', body) : null;
             this.updateStatsText();
 
             body.querySelectorAll('[data-action]').forEach(button => {
@@ -3156,6 +3159,7 @@
             }
             this.statsSample = null;
             this.statsText = '';
+            this.statsRate = '';
             this.updateStatsText();
         }
 
@@ -3193,6 +3197,7 @@
                 if (this.trace) this.trace.ice.selected = null;
                 this.statsSample = null;
                 this.statsText = '';
+                this.statsRate = '';
                 this.updateStatsText();
                 return;
             }
@@ -3205,6 +3210,7 @@
             const previous = last && last.pairId === pairId && last.stamped === stamped ? last : null;
             if (previous && now < previous.at) {
                 this.statsText = previous.details;
+                this.statsRate = '';
                 this.updateStatsText();
                 return;
             }
@@ -3235,9 +3241,11 @@
             }
             // 缺计数只中断吞吐计算，仍用本次时间保护链路和 RTT。
             this.statsSample = pairId ? { pairId, at: now, bytes, stamped, details: parts.join(' · ') } : null;
+            this.statsRate = '';
             if (previous && previous.bytes !== null && bytes !== null && now > previous.at && bytes >= previous.bytes) {
                 const seconds = (now - previous.at) / 1000;
-                parts.push(formatBytes((bytes - previous.bytes) / seconds) + '/s');
+                this.statsRate = formatBytes((bytes - previous.bytes) / seconds) + '/s';
+                parts.push(this.statsRate);
             }
             this.statsText = parts.join(' · ');
             this.updateStatsText();
@@ -3245,17 +3253,19 @@
 
         updateStatsText() {
             const path = this.overlay?.querySelector?.('[data-rtc-path]');
+            const selected = this.trace?.ice?.selected;
             if (path) {
-                const selected = this.trace?.ice?.selected;
-                const direct = [familyLabel(selected),'设备直连',selected?.protocol]
-                    .filter(Boolean).join(' · ');
                 path.textContent = this.trace?.last === 'relay' ? '实时中继，文件经中继服务器转发'
-                    : this.trace?.last === 'direct' ? direct
+                    : this.trace?.last === 'direct' ? '设备直连'
                         : this.link?.strict ? '已连接，路径确认中' : '路径确认中，可能经中继服务器转发';
             }
             if (!this.progressStats) return;
-            if (this.progressStats.textContent === this.statsText) return;
-            this.progressStats.textContent = this.statsText;
+            const speed = this.overlay?.querySelector?.('.rtc-speed');
+            if (speed && speed.textContent !== this.statsRate) speed.textContent = this.statsRate;
+            const info = this.statsText || [familyLabel(selected), selected?.protocol].filter(Boolean).join(' · ');
+            const details = this.progressStats.closest?.('details');
+            if (details) details.hidden = !info;
+            if (this.progressStats.textContent !== info) this.progressStats.textContent = info;
         }
 
         updateBatchProgress(done) {
