@@ -150,7 +150,8 @@ function CategoryStrip({children,editing,active}){
         }
         const observer=new ResizeObserver(()=>{
             // 吸顶、箭头和目录都会占用空间，按剩余宽度限制长标题。
-            box.style.setProperty('--label-room',Math.max(24,box.clientWidth-36)+'px')
+            const room=Math.max(24,box.clientWidth-36)+'px'
+            if(box.style.getPropertyValue('--label-room')!==room)box.style.setProperty('--label-room',room)
             const selected=box.querySelector('[aria-checked=true]')
             if(selected)revealEditControl(box,selected)
             check()
@@ -354,6 +355,8 @@ function BookmarkFields({app,current,config,categoryId}){
             <summary><Icon id="image"/>图标设置<small>{iconUrl?'自定义':'自动发现'}</small><Icon id="right"/></summary>
             <label>图标地址（可选）<input name="icon" placeholder="留空自动发现" maxLength={2048} value={icon} onChange={e=>setIcon(e.target.value)}/></label>
             {current&&config.showBookmarkIcons&&<label className="tick">应用并刷新图标<input type="checkbox" name="refresh" role="switch"/></label>}
+            {current&&config.showBookmarkIcons&&valid&&!iconUrl&&app.bookmarkIconIsPrivate?.(new URL(address))===false&&
+                <label className="tick">本次由服务端重新发现公网图标<input type="checkbox" name="rediscover" role="switch"/></label>}
         </details>
     </>
 }
@@ -548,15 +551,18 @@ function Home({app,root,revision,onReady}) {
             '.directory .site :is(.label,.logo)',
             '.screen:not(.textOnly) main:not(.editing)>section>.site :is(.label,.logo)'
         ].join(','))
-        let observer,band
+        let observer,band,height
         function track(){
+            if(height===innerHeight)return
+            height=innerHeight
             observer?.disconnect()
             band?.disconnect()
             const middle=innerHeight/2
             observer=new IntersectionObserver(entries=>{
                 for(const {target,boundingClientRect:box} of entries){
                     const light=box.top+box.height/2<middle ? custom.upper : custom.lower
-                    target.dataset.ink=light?'dark':'light'
+                    const ink=light?'dark':'light'
+                    if(target.dataset.ink!==ink)target.dataset.ink=ink
                 }
             },{rootMargin:'100% 0px -'+middle+'px 0px',threshold:[0,.5,1]})
             band=new IntersectionObserver(entries=>{
@@ -595,9 +601,12 @@ function Home({app,root,revision,onReady}) {
     }
     const active=!directory&&config.categories.some(c=>c.id===group)?group:null
     const categories=config.categories.filter(c=>active===null||active===c.id)
-    const list=data.sites.filter(s=>active===null||s.category===active)
-    if(!directory&&active===null)list.sort((a,b)=>(a.allRank??Infinity)-(b.allRank??Infinity))
-    const grouped=directory?groupSites(list):null
+    const list=useMemo(()=>{
+        const items=data.sites.filter(s=>active===null||s.category===active)
+        if(!directory&&active===null)items.sort((a,b)=>(a.allRank??Infinity)-(b.allRank??Infinity))
+        return items
+    },[data,active,directory])
+    const grouped=useMemo(()=>directory?groupSites(list):null,[directory,list])
     const layers=useMemo(()=>[
         {label:'本地书签',value:'local',icon:<Icon id="book"/>,items:data.sites.map(s=>({
             value:s.id,label:s.name,description:s.group,keywords:[s.group,s.url]}))},
@@ -972,7 +981,7 @@ function Home({app,root,revision,onReady}) {
             }
             refreshRail.current?.()
         }
-        box.scrollLeft=position.left
+        if(box.scrollLeft!==position.left)box.scrollLeft=position.left
     })
     function focusSearch(){
         const field=input.current?.querySelector('input')
@@ -1032,10 +1041,11 @@ function Home({app,root,revision,onReady}) {
                     const spare=rail.clientWidth-track.getBoundingClientRect().width-50
                     // 恰好放得下的分类可能在过渡中途开始溢出，需要真实滚动范围。
                     rail.classList.toggle('near-fit',spare<(prefs.clock?82:44)+6)
-                    rail.style.setProperty('--side-room',Math.max(0,spare/2)+'px')
+                    const room=Math.max(0,spare/2)+'px'
+                    if(rail.style.getPropertyValue('--side-room')!==room)rail.style.setProperty('--side-room',room)
                 }
             }
-            if(scroll===0||!sticky)screen.style.removeProperty('min-height')
+            if((scroll===0||!sticky)&&screen.style.minHeight)screen.style.removeProperty('min-height')
             const y=rail.getBoundingClientRect().top
             railTop.current=y
             // translate 不触发 ResizeObserver，逐帧记录到终点，反向切换也从当前位置开始。
@@ -1452,7 +1462,7 @@ function Home({app,root,revision,onReady}) {
                 if(adding){
                     id=app.addDraftBookmark(config,fields)
                     select(id)
-                }else app.editHomeBookmark(cat,pos,app.homeSurface,fields,form.has('refresh'))
+                }else app.editHomeBookmark(cat,pos,app.homeSurface,fields,form.has('refresh'),form.has('rediscover'))
             }catch(error){
                 if(config.categories!==before){
                     config.categories=before
@@ -1655,8 +1665,8 @@ async function attachStyles(root,signal){
     }))
     const style=document.createElement('style')
     style.textContent=styles.join('\n')+'\n:host{display:block;background:#0b1628;color:white;font:var(--pabu-text-label)/1.45 var(--pabu-font-ui);-webkit-font-smoothing:antialiased}.logo{background:var(--pabu-pop-hover)}.logo img{width:70%;height:70%;object-fit:contain}'
+        +'.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
     root.append(style)
-    style.textContent+='.engineRow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center}.engineRow button{min-width:0;min-height:44px}.engineRow span{min-width:0}.engineRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}'
 }
 
 // 后台只取一次静态快照。沙箱不运行脚本，也不读取个人偏好或加载草稿网址。

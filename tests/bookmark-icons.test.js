@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v784'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v790'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -416,7 +416,7 @@ test('bookmark icons: persistent cache enforces its byte limit and expires old f
     assert.equal(await cache.match('https://pabu.test/__pabu_bookmark_icon_cache__/expired-failure/meta'), undefined);
 });
 
-test('bookmark icons: quota errors clear the bounded cache and retry the current write once', async () => {
+test('bookmark icons: quota errors trim without clearing the cache and retry the current write once', async () => {
     const app = Object.create(iconModule());
     const records = new Map();
     let failOnce = true;
@@ -436,7 +436,7 @@ test('bookmark icons: quota errors clear the bounded cache and retry the current
     app.bookmarkIconCacheEpoch = 0;
     app.bookmarkIconCacheKey = async (_key, part) => new Request(`https://pabu.test/__pabu_bookmark_icon_cache__/current/${part}`);
     await withGlobals({ window: { caches: cacheStorage }, caches: cacheStorage }, () => app.writeBookmarkIcon('auto:https://quota.test', { blob: new Blob(['image']), type: 'image/png' }));
-    assert.equal(deletions, 1);
+    assert.equal(deletions, 0);
     assert.equal(records.size, 2);
 });
 
@@ -591,7 +591,7 @@ test('bookmark icons: strategy upgrades restart failure backoff without discardi
     assert.equal(saved.strategyVersion, 2);
 });
 
-test('bookmark icons: replacing a saved Blob with a direct URL removes the old disk image', async () => {
+test('bookmark icons: writing a direct URL preserves the old disk image', async () => {
     const app = Object.create(iconModule());
     const records = new Map([['https://pabu.test/image', new Response('old')]]);
     const cache = { put: async (key, value) => records.set(key.url, value), delete: async key => records.delete(key.url) };
@@ -601,7 +601,7 @@ test('bookmark icons: replacing a saved Blob with a direct URL removes the old d
     app.trimBookmarkIconCache = async () => {};
     const storage = { open: async () => cache };
     await withGlobals({ window: { caches: storage }, caches: storage }, () => app.writeBookmarkIcon('auto:https://example.com', { src: 'https://example.com/favicon.ico' }, { image: false }));
-    assert.equal(records.has('https://pabu.test/image'), false);
+    assert.equal(await records.get('https://pabu.test/image').text(), 'old');
     assert.equal((await records.get('https://pabu.test/meta').json()).src, 'https://example.com/favicon.ico');
 });
 
@@ -626,7 +626,7 @@ test('bookmark icons: manually refreshing a public direct image reports success'
     app.withBookmarkIconTimeout = (_task, run) => run();
     app.loadAutomaticBookmarkIcon = async (_task, options) => { assert.equal(options.refresh, true); return { src: 'https://example.com/favicon.ico' }; };
     app.markBookmarkIconFailure = async () => { throw new Error('must not mark successful loading as failure'); };
-    assert.equal(await app.refreshBookmarkIcon({ url: 'https://example.com' }), '');
+    assert.match((await app.refreshBookmarkIcon({ url: 'https://example.com' })).success, /重新加载，无法比较内容/);
 });
 
 for(const mode of ['public','local','custom'])test('H02 手动探测关闭后停止 '+mode,async()=>{
@@ -723,5 +723,82 @@ test('H02旧图 缓存展示尚未返回时取消，停止局域网探测',async
         gate.resolve();
         await assert.rejects(result);
         assert.deepEqual(requests,[]);
+    });
+});
+
+for (const readable of [true, false]) test('直连只校验命中地址并复用历史方式 readable=' + readable, async () => {
+    const app = Object.create(iconModule()), calls = [];
+    const task = { key: 'auto:https://example.test', mode: 'auto', url: new URL('https://example.test/private'), controller: app.bookmarkIconController() };
+    let saved;
+    app.readBookmarkIcon = async () => saved;
+    app.writeBookmarkIcon = async (_, value) => { saved = value; };
+    app.loadBookmarkImage = async src => {
+        if (!src.endsWith('.png')) throw Error('miss');
+        return src;
+    };
+    app.validateBookmarkIconBlob = async blob => assert.equal(await blob.text(), 'png');
+    const fetch = async (url, opts) => {
+        calls.push(url);
+        assert.equal(opts.credentials, 'omit');
+        assert.equal(opts.referrerPolicy, 'no-referrer');
+        if (!readable) throw TypeError('CORS');
+        return new Response('png', { headers: { 'Content-Type': 'image/png' } });
+    };
+    await withGlobals({ window: { fetch }, fetch, navigator: { onLine: true } }, async () => {
+        await app.loadAutomaticBookmarkIcon(task);
+        await app.loadAutomaticBookmarkIcon(task);
+        assert.deepEqual(calls, ['https://example.test/favicon.png']);
+        assert.equal(Boolean(saved.blob), readable);
+        assert.equal(saved.src, calls[0]);
+    });
+});
+
+test('备用锁覆盖请求执行和拒绝阶段', async () => {
+    const app = Object.create(iconModule()), map = new Map();
+    const localStorage = {getItem: k => map.get(k), setItem: (k,v) => map.set(k,v), removeItem: k => map.delete(k)};
+    await withGlobals({ navigator: {}, localStorage }, async () => {
+        await assert.rejects(app.withBookmarkIconLock('x', new AbortController().signal, async () => {
+            await new Promise(setImmediate);
+            assert.equal(map.size, 1);
+            throw Error('request');
+        }), /request/);
+        assert.equal(map.size, 0);
+    });
+});
+
+test('刷新按实际内容区分结果，冷却及离线不发请求', async () => {
+    const app = Object.create(iconModule()), bm = {url:'https://example.test/a'};
+    const nav = {onLine:true};
+    app.readBookmarkIcon = async () => ({blob:new Blob(['old'])});
+    let calls = 0;
+    app.loadAutomaticBookmarkIcon = async () => ({blob:new Blob([++calls === 1 ? 'old' : 'new'])});
+    await withGlobals({navigator:nav}, async () => {
+        assert.equal((await app.refreshBookmarkIcon(bm)).success, '图标未变化');
+        assert.match(await app.refreshBookmarkIcon(bm), /冷却/);
+        app.bookmarkIconCooldown.clear();
+        assert.equal((await app.refreshBookmarkIcon(bm)).success, '图标已更新');
+        nav.onLine = false;
+        assert.match(await app.refreshBookmarkIcon(bm), /离线/);
+        assert.equal(calls, 2);
+    });
+});
+
+test('手动重新发现仅向服务端提供公网自动图标的源', async () => {
+    const app = Object.create(iconModule()), calls = [];
+    app.readBookmarkIcon = async () => null;
+    app.bookmarkIconHash = async () => null;
+    app.writeBookmarkIcon = async () => {};
+    app.validateBookmarkIconBlob = async () => {};
+    const fetch = async url => {
+        calls.push(String(url));
+        return new Response('png', {headers:{'Content-Type':'image/png'}});
+    };
+    await withGlobals({ navigator:{onLine:true}, location:{origin:'https://pabu.test'}, fetch }, async () => {
+        for (const b of [{url:'http://router.lan/'},{url:'http://192.168.0.1/a'},{url:'https://example.test:9443/'},
+            {url:'https://example.test',iconUrl:'https://icons.test/x?secret=1'}]) {
+            assert.match(await app.refreshBookmarkIcon(b, {}, true), /仅支持/);
+        }
+        assert.equal((await app.refreshBookmarkIcon({url:'https://example.test/private?q=x'}, {}, true)).success,'已获取图标');
+        assert.deepEqual(calls,['https://pabu.test/api/icon?url=https%3A%2F%2Fexample.test&refresh=1']);
     });
 });

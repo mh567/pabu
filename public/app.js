@@ -6422,13 +6422,13 @@
             else this.showToast('导航已添加，回到编辑栏点「保存配置」生效');
         }
 
-        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface, draftFields = null, refreshIcon = false) {
+        async editHomeBookmark(catIdx, bmIdx, surface = this.homeSurface, draftFields = null, refreshIcon = false, rediscover = false) {
             surface = this.surfaceOf(surface);
             const bm = surface.getConfig().categories[catIdx]?.bookmarks[bmIdx];
             if (!bm) return;
             const iconsEnabled = () => !window.__pabuBasicHome && (surface.showIcons ?? (surface.getConfig().showBookmarkIcons === true));
             const result = draftFields && this.v3 && this.editLayout && surface === this.homeSurface
-                ? { values: draftFields, choices: { refreshIcon } }
+                ? { values: draftFields, choices: { refreshIcon, rediscover } }
                 : await this.showUiDialog({
                 title: '编辑导航',
                 message: '更换分类时移至目标分类末尾。',
@@ -6440,7 +6440,8 @@
                         { value: 'previous', label: '前移一位', disabled: bmIdx === 0 },
                         { value: 'next', label: '后移一位', disabled: bmIdx === surface.getConfig().categories[catIdx].bookmarks.length - 1 }
                     ] }],
-                options: iconsEnabled() ? [{ kind: 'checkbox', name: 'refreshIcon', value: 'true', label: '保存并刷新图标' }] : [],
+                options: iconsEnabled() ? [{ kind: 'checkbox', name: 'refreshIcon', value: 'true', label: '保存并刷新图标' },
+                    { kind: 'checkbox', name: 'rediscover', value: 'true', label: '本次由服务端重新发现公网图标（仅自动图标）' }] : [],
                 confirmText: '保存',
                 validate: values => this.bookmarkFieldError(values)
             });
@@ -6463,7 +6464,7 @@
             bm.url = url.trim();
             if (iconUrl.trim()) bm.iconUrl = iconUrl.trim(); else delete bm.iconUrl;
             surface.changed();
-            if (result.choices.refreshIcon && iconsEnabled()) {
+            if ((result.choices.refreshIcon || result.choices.rediscover) && iconsEnabled()) {
                 this.renderGrid(surface);
                 const { id, url: target, iconUrl: icon } = bm;
                 const position = destination.bookmarks.indexOf(bm);
@@ -6471,15 +6472,18 @@
                     surface.getConfig().categories.includes(destination) && destination.bookmarks[position] === bm;
                 await this.ensureBookmarkIcons();
                 if (!current()) return;
-                const message = await this.refreshBookmarkIcon(bm, surface);
+                const message = await this.refreshBookmarkIcon(bm, surface, Boolean(result.choices.rediscover));
                 if (message === null || !current()) return;
-                if (message) this.showToast(message, 'error');
+                if (message && !message.success) this.showToast(message, 'error');
                 else {
                     if (this.v3 && surface === this.homeSurface) {
                         this.iconUpdates ??= new WeakMap();
-                        this.iconUpdates.set(bm, (this.iconUpdates.get(bm) || 0) + 1);
+                        for (const group of surface.getConfig().categories) for (const item of group.bookmarks) {
+                            const same = icon ? item.iconUrl === icon : !item.iconUrl && new URL(item.url).origin === new URL(target).origin;
+                            if (same) this.iconUpdates.set(item, (this.iconUpdates.get(item) || 0) + 1);
+                        }
                     }
-                    this.showToast('图标已刷新');
+                    this.showToast(message?.success || '图标已刷新');
                     this.renderGrid(surface);
                 }
             } else {

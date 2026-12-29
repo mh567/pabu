@@ -30,7 +30,7 @@ test('PAB37 工作线程安装无后台及非首屏模块',async()=>{
                 return;
             }
             assert.equal(new URL(req.url).pathname,'/.pabu-shell-integrity');
-            assert.equal((await res.json()).cache,'pabu-v784');
+            assert.equal((await res.json()).cache,'pabu-v790');
         },addAll:async items=>paths.push(...items.map(i=>i.url?new URL(i.url).pathname:i))})}});
     await new Promise(resolve=>handlers.install({waitUntil:resolve}));
     for(const path of ['admin.css','admin.js','liquid-glass.js','bookmark-icons.js','rtc-transfer.js']){
@@ -875,10 +875,10 @@ test('同批连续按分类时受控组件按已提交值去重，末次选择�
 
 test('编辑态短分类保留吸顶高度，回顶或低高度撤销',()=>{
     const run=homeSource.slice(homeSource.indexOf('let sticky=false, distance='),homeSource.indexOf('function syncHorizontal()'));
-    for(const [scrollY,position,removed] of [[88,'sticky',false],[0,'sticky',true],[88,'relative',true]]){
+    for(const [scrollY,position,removed,minHeight='1000px'] of [[88,'sticky',false],[0,'sticky',true],[88,'relative',true],[0,'sticky',false,'']]){
         let cleared=false;
         let reads=0;
-        const screen={style:{removeProperty(name){assert.equal(name,'min-height');cleared=true;}}};
+        const screen={style:{minHeight,removeProperty(name){assert.equal(name,'min-height');cleared=true;}}};
         const rail={getBoundingClientRect(){reads++;return {top:0};},
             classList:{toggle(){},contains:()=>position==='sticky'},style:{setProperty(){}}};
         const state={window:{scrollY},clippedRail:{current:null},railMotion:{current:null},railTop:{},
