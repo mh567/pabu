@@ -47,7 +47,11 @@ test('browser: 访客主题真实保存、取消、重载、离线回访与经�
     await localSelect(page, 'localThemeStyleSelect', 'classic');
     await localSelect(page, 'localThemeSelect', 'light');
     await localSelect(page, 'localThemeStyleSelect', 'liquid');
-    assert.equal(await page.locator('#localThemeSelect').isDisabled(), true);
+    assert.equal(await page.locator('#localThemeSelect').isEnabled(), true);
+    assert.equal(await page.locator('#localThemeSelect').inputValue(), 'light');
+    await localSelect(page, 'localThemeSelect', 'dark');
+    assert.equal(await page.locator('#localThemeSelect').inputValue(), 'dark');
+    await localSelect(page, 'localThemeSelect', 'light');
     await page.locator('#localDoneBtn').click();
     await page.locator('#localNavigationTools').waitFor({ state: 'hidden' });
     await appearance(page, 'classic', 'light');
@@ -173,7 +177,14 @@ test('browser: 液态玻璃目录折叠、筛选、编辑和切回原主题', as
     const trigger = page.locator('#homeThemeSwitcherTrigger');
     await trigger.click();
     await page.locator('[data-home-theme="liquid"]').click();
-    await appearance(page, 'liquid', 'light');
+    await appearance(page, 'liquid', 'auto');
+    for (const colorScheme of ['light', 'dark', 'light']) {
+        await page.emulateMedia({ colorScheme });
+        const colors = await page.locator('meta[name="theme-color"]').evaluateAll(tags =>
+            tags.filter(tag => matchMedia(tag.media).matches).map(tag => tag.content));
+        assert.deepEqual(colors, [colorScheme === 'dark' ? '#101b2c' : '#d9edfb']);
+        await appearance(page, 'liquid', 'auto');
+    }
     const home = page.locator('#v3Home');
     await home.waitFor();
     await home.getByRole('button',{name:'偏好设置'}).click();
