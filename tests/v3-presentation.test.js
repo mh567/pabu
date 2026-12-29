@@ -154,3 +154,42 @@ test('深色剪影只标记透明单色 Blob，换图或像素不可读时恢复
     image.src='https://example.invalid/icon';
     assert.equal(marked(),false);
 });
+
+function wallpaperObservers(upper=true) {
+    const code=fs.readFileSync('src/v3/home.tsx','utf8');
+    const start=code.indexOf('const screen=',code.indexOf('if(!custom || custom.upper===custom.lower)return'));
+    const end=code.indexOf('window.addEventListener(\'resize\',track)',start);
+    assert.ok(start>=0&&end>start);
+    const observers=[],doc={},tile={dataset:{},toggleAttribute(name,value){this[name]=value;}};
+    const screen={ownerDocument:doc,querySelectorAll:()=>[tile]};
+    class Observer {
+        constructor(callback,options){Object.assign(this,{callback,options});observers.push(this);}
+        observe(){}
+        disconnect(){}
+    }
+    Function('root','custom','IntersectionObserver','innerHeight','document',code.slice(start,end))(
+        {querySelector:()=>screen},{upper,lower:!upper},Observer,900,doc);
+    return {observers,doc,tile};
+}
+
+test('032 文字分区和过渡带都以当前文档为根，不随外层视口变高',()=>{
+    const {observers,doc}=wallpaperObservers();
+    assert.equal(observers.length,2);
+    for(const {options} of observers)assert.equal(options.root,doc);
+});
+
+for(const upper of [true,false])test('032 跳过整个观察区后直接落在下半屏 '+upper,()=>{
+    const {observers:[ink],tile}=wallpaperObservers(upper);
+    const enter=(top,isIntersecting)=>ink.callback([{target:tile,isIntersecting,
+        boundingClientRect:{top,height:20}}]);
+    const top=upper?'dark':'light',bottom=upper?'light':'dark';
+    enter(200,true);
+    assert.equal(tile.dataset.ink,top);
+    enter(-3000,false);
+    // 从上方直接跳到 y=720，前后均在观察区外，不会再收到回调。
+    assert.equal(tile.dataset.ink,bottom);
+    enter(445,true);
+    assert.equal(tile.dataset.ink,bottom);
+    enter(410,true);
+    assert.equal(tile.dataset.ink,top);
+});

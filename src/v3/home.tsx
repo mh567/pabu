@@ -570,17 +570,20 @@ function Home({app,root,revision,onReady}) {
             height=innerHeight
             observer?.disconnect()
             band?.disconnect()
+            // 壁纸固定在当前文档视口。嵌入时默认观察根却是最外层视口。
+            const viewport=screen.ownerDocument
             const middle=innerHeight/2
             observer=new IntersectionObserver(entries=>{
-                for(const {target,boundingClientRect:box} of entries){
-                    const light=box.top+box.height/2<middle ? custom.upper : custom.lower
+                for(const {target,isIntersecting,boundingClientRect:box} of entries){
+                    // 从上方屏外直接跳入下半屏时可能没有新通知。观察区外统一保留下区状态。
+                    const light=isIntersecting && box.top+box.height/2<middle ? custom.upper : custom.lower
                     const ink=light?'dark':'light'
                     if(target.dataset.ink!==ink)target.dataset.ink=ink
                 }
-            },{rootMargin:'100% 0px -'+middle+'px 0px',threshold:[0,.5,1]})
+            },{root:viewport,rootMargin:'0px 0px -'+middle+'px 0px',threshold:[0,.5,1]})
             band=new IntersectionObserver(entries=>{
                 for(const {target,isIntersecting} of entries)target.toggleAttribute('data-seam',isIntersecting)
-            },{rootMargin:'-'+innerHeight*.38+'px 0px'})
+            },{root:viewport,rootMargin:'-'+innerHeight*.38+'px 0px'})
             elements.forEach(el=>{
                 observer.observe(el)
                 band.observe(el)
