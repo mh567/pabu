@@ -565,20 +565,33 @@ function Home({app,root,revision,onReady}) {
             '.screen:not(.textOnly) main:not(.editing)>section>.site :is(.label,.logo)'
         ].join(','))
         let observer,band,height
+        const edges=new Set()
+        function paint(target,box,intersects){
+            const light=intersects && box.top+box.height/2<height/2 ? custom.upper : custom.lower
+            const ink=light?'dark':'light'
+            if(target.dataset.ink!==ink)target.dataset.ink=ink
+        }
+        // 顶边和中线可能有相同的交叉比例。恰好位于中线时，继续滚动也未必跨阈值。
+        // 只复核上次被观察区边缘裁切的元素，先读完几何再更新颜色。
+        function checkEdges(){
+            if(!edges.size)return
+            const boxes=Array.from(edges,target=>[target,target.getBoundingClientRect()])
+            for(const [target,box] of boxes)paint(target,box,box.bottom>=0 && box.top<=height/2)
+        }
         function track(){
             if(height===innerHeight)return
             height=innerHeight
             observer?.disconnect()
             band?.disconnect()
+            edges.clear()
             // 壁纸固定在当前文档视口。嵌入时默认观察根却是最外层视口。
             const viewport=screen.ownerDocument
             const middle=innerHeight/2
             observer=new IntersectionObserver(entries=>{
-                for(const {target,isIntersecting,boundingClientRect:box} of entries){
-                    // 从上方屏外直接跳入下半屏时可能没有新通知。观察区外统一保留下区状态。
-                    const light=isIntersecting && box.top+box.height/2<middle ? custom.upper : custom.lower
-                    const ink=light?'dark':'light'
-                    if(target.dataset.ink!==ink)target.dataset.ink=ink
+                for(const {target,isIntersecting,intersectionRatio,boundingClientRect:box} of entries){
+                    if(isIntersecting && intersectionRatio<1)edges.add(target)
+                    else edges.delete(target)
+                    paint(target,box,isIntersecting)
                 }
             },{root:viewport,rootMargin:'0px 0px -'+middle+'px 0px',threshold:[0,.5,1]})
             band=new IntersectionObserver(entries=>{
@@ -590,10 +603,12 @@ function Home({app,root,revision,onReady}) {
             })
         }
         track()
+        window.addEventListener('scroll',checkEdges,{passive:true})
         window.addEventListener('resize',track)
         return ()=>{
             observer.disconnect()
             band.disconnect()
+            window.removeEventListener('scroll',checkEdges)
             window.removeEventListener('resize',track)
             elements.forEach(el=>{
                 el.removeAttribute('data-ink')

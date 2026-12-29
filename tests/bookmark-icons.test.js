@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v814'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v820'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -1318,3 +1318,61 @@ test('暂存与旧图按双份字节计入淘汰，保留最新记录',async()=>
         for(const part of ['image','next','meta'])assert.ok(await cache.match(key('new/'+part)));
     });
 });
+
+for(const cancel of [false,true])for(const state of ['loaded','loading','failed']){
+    test('仅地址图标完整队列等待后同址收尾 '+state+' cancel='+cancel,async()=>{
+        const {globals}=reviewStorage(),{img}=queueFixture(globals);
+        const gate=Promise.withResolvers(),start=Promise.withResolvers();
+        const src='https://demo.test/favicon.ico',schedule=setTimeout;
+        let retry,probes=0,assignments=0;
+        globals.setTimeout=(fn,ms,...rest)=>{
+            if(fn.constructor.name==='AsyncFunction'&&ms>=1000&&ms<=3000){
+                retry=fn;
+                return {unref(){}};
+            }
+            return schedule(fn,ms,...rest);
+        };
+        globals.window.fetch=globals.fetch=async()=>{start.resolve();await gate.promise;throw new TypeError('CORS');};
+        await withGlobals(globals,async()=>{
+            const a=reviewIcons(),b=reviewIcons();
+            b.initBookmarkIcons();b.homeSurface={};
+            await a.writeBookmarkIcon(reviewKey,{src,access:'display-only',nextCheckAt:Date.now()+86400000},{image:false});
+            const run=b.runBookmarkIconTask,done=[];
+            b.runBookmarkIconTask=task=>{done.push(run.call(b,task));};
+            b.loadBookmarkImage=async url=>{probes++;return url;};
+            let current='';
+            Object.defineProperty(img,'src',{get:()=>current,set:value=>{current=value;assignments++;}});
+            const enter=async()=>{
+                b.bookmarkIconObserver.callback([{target:img,isIntersecting:true,intersectionRatio:1}]);
+                await Promise.all(done);
+            };
+            const manual=a.refreshBookmarkIcon(reviewSite,null,false,true);
+            await start.promise;
+            try {
+                await enter();
+                assert.equal(img.src,src);
+                assert.equal(b.bookmarkIconRetries.size,1);
+                img.complete=state!=='loading';
+                img.naturalWidth=state==='loaded'?32:0;
+                if(state==='loaded')img.onload();
+                if(state==='failed')img.onerror();
+                assert.equal(img.dataset.iconState,state);
+                if(cancel)a.cancelManualBookmarkIcons();
+            } finally {gate.resolve();}
+            const result=await manual;
+            if(cancel)assert.equal(result,null);
+            else assert.match(result.success,/无法比较/);
+            await retry();
+            await enter();
+            const settled=img.dataset.iconState,atEnd=probes;
+            if(state==='loaded')assert.equal(atEnd,0,'已解码同址无需重新探测');
+            for(let i=0;i<3;i++)await enter();
+            assert.deepEqual([settled,img.dataset.iconState,probes-atEnd,assignments,b.bookmarkIconTasks.size,
+                b.bookmarkIconRetries.size,b.bookmarkIconActive],[state,state,0,1,0,0,0]);
+            if(state==='loading'){
+                img.naturalWidth=32;img.complete=true;img.onload();
+                assert.equal(img.dataset.iconState,'loaded');
+            }
+        });
+    });
+}

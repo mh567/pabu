@@ -556,6 +556,11 @@
         }
 
         bookmarkIconImage(img, source) {
+            // 复查会把已显示或仍在解码的图片重新标为 queued。同址时保留原事件和请求。
+            if (img.src === source) {
+                img.dataset.iconState = !img.complete ? 'loading' : img.naturalWidth ? 'loaded' : 'failed';
+                return;
+            }
             const sequence = ++this.bookmarkIconSequence;
             img.dataset.iconRequest = String(sequence);
             const fallback = img.nextElementSibling;
@@ -682,9 +687,17 @@
             }
         }
 
+        displayedIconAddress(task, cached) {
+            if (!cached?.src || cached.blob || cached.failure || !(cached.nextCheckAt > Date.now()) || !task.images?.size) return false;
+            for (const img of task.images) {
+                if (img.src !== cached.src || !img.complete || !img.naturalWidth) return false;
+            }
+            return true;
+        }
+
         async loadAutomaticBookmarkIcon(task, { refresh = false } = {}) {
             const cached = await this.iconTaskRecord(task);
-            if (cached?.waitingForManual) return cached;
+            if (cached?.waitingForManual || (!refresh && this.displayedIconAddress(task, cached))) return cached;
             const fresh = Math.max(cached?.nextCheckAt || 0, cached?.nextRetryAt || 0) > Date.now();
             if (!refresh && fresh && (cached?.blob || (cached?.failure && cached.strategyVersion === BOOKMARK_ICON_STRATEGY))) return cached;
             if (!navigator.onLine) { if (refresh) throw Error('离线'); return cached; }
@@ -830,7 +843,7 @@
         async loadDirectBookmarkIcon(task, { refresh = false } = {}) {
             const url = task.url;
             const cached = await this.iconTaskRecord(task);
-            if (cached?.waitingForManual) return cached;
+            if (cached?.waitingForManual || (!refresh && this.displayedIconAddress(task, cached))) return cached;
             if (!refresh && (cached?.blob || (cached?.failure && cached.strategyVersion === BOOKMARK_ICON_STRATEGY)) && Math.max(cached?.nextCheckAt || 0, cached?.nextRetryAt || 0) > Date.now()) return cached;
             if (cached?.blob) await this.showBookmarkIconRecord(task, cached);
             if (task.controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -926,7 +939,7 @@
                     this.retryVisibleIcons(task, result.nextRetryAt);
                     if (result.blob) await this.showBookmarkIconRecord(task, result);
                     else for (const img of task.images) {
-                        if (result.src && navigator.onLine && img.src !== result.src) this.bookmarkIconImage(img, result.src);
+                        if (img.isConnected && result.src && navigator.onLine) this.bookmarkIconImage(img, result.src);
                         else if (img.dataset.iconState !== 'loaded') img.dataset.iconState = 'pending';
                     }
                     return;
@@ -935,7 +948,7 @@
                 if (result?.nextRetryAt > Date.now() || result?.stale) this.retryVisibleIcons(task, result.nextRetryAt || result.nextCheckAt);
                 if (result?.blob) await this.showBookmarkIconRecord(task, result);
                 else if (result?.src && navigator.onLine) {
-                    for (const img of task.images) if (img.isConnected && img.src !== result.src) this.bookmarkIconImage(img, result.src);
+                    for (const img of task.images) if (img.isConnected) this.bookmarkIconImage(img, result.src);
                 }
                 else if (Math.max(result?.nextCheckAt || 0, result?.nextRetryAt || 0) > Date.now()) {
                     for (const img of task.images) if (img.dataset.iconState !== 'loaded') img.dataset.iconState = 'failed';

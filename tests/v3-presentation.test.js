@@ -160,6 +160,7 @@ function wallpaperObservers(upper=true) {
     const start=code.indexOf('const screen=',code.indexOf('if(!custom || custom.upper===custom.lower)return'));
     const end=code.indexOf('window.addEventListener(\'resize\',track)',start);
     assert.ok(start>=0&&end>start);
+    const listeners={},view={addEventListener(name,fn){listeners[name]=fn;}};
     const observers=[],doc={},tile={dataset:{},toggleAttribute(name,value){this[name]=value;}};
     const screen={ownerDocument:doc,querySelectorAll:()=>[tile]};
     class Observer {
@@ -167,9 +168,9 @@ function wallpaperObservers(upper=true) {
         observe(){}
         disconnect(){}
     }
-    Function('root','custom','IntersectionObserver','innerHeight','document',code.slice(start,end))(
-        {querySelector:()=>screen},{upper,lower:!upper},Observer,900,doc);
-    return {observers,doc,tile};
+    Function('root','custom','IntersectionObserver','innerHeight','document','window',code.slice(start,end))(
+        {querySelector:()=>screen},{upper,lower:!upper},Observer,900,doc,view);
+    return {observers,doc,tile,listeners};
 }
 
 test('032 文字分区和过渡带都以当前文档为根，不随外层视口变高',()=>{
@@ -212,4 +213,46 @@ test('029 清空后设置重绘不重建图标，手动刷新和换址仍触发'
     assert.notDeepEqual(refreshed,before);
     site.iconUrl='https://demo.test/new.png';
     assert.notDeepEqual(render(1),refreshed);
+});
+
+// 只在跨过阈值或相交状态改变时派发，不能假定每次滚动都有通知。
+for(const upper of [true,false])for(const tops of [[-15,445],[460,440,435],[430,440,445]]) {
+    test('032 交叉比例未跨阈值 '+tops+' '+upper,()=>{
+        const {observers,tile,listeners}=wallpaperObservers(upper);
+        const last=new Map();
+        for(const top of tops) {
+            const box={top,bottom:top+20,height:20};
+            tile.getBoundingClientRect=()=>box;
+            listeners.scroll?.();
+            for(const observer of observers) {
+                const {rootMargin,threshold=[0]}=observer.options;
+                const [start,,end=start]=rootMargin.split(' ').map(parseFloat);
+                const height=Math.min(900+end,box.bottom)-Math.max(-start,top);
+                const intersectionRatio=Math.max(0,height)/20,isIntersecting=height>=0;
+                const state=[isIntersecting,threshold.filter(t=>t<=intersectionRatio).length].join('/');
+                if(last.get(observer)===state)continue;
+                last.set(observer,state);
+                observer.callback([{target:tile,isIntersecting,intersectionRatio,boundingClientRect:box}]);
+            }
+            assert.equal(tile.dataset.ink,(top+10<450)===upper?'dark':'light','top='+top);
+        }
+    });
+}
+
+test('032 滚动只读边缘元素，离开边缘后停止测量',()=>{
+    const {observers:[ink],listeners,tile}=wallpaperObservers();
+    let reads=0;
+    const inside=Array.from({length:2000},()=>({
+        target:{dataset:{},getBoundingClientRect:()=>assert.fail('不应逐项读取')},
+        boundingClientRect:{top:100,height:20},isIntersecting:true,intersectionRatio:1
+    }));
+    const edge={target:tile,boundingClientRect:{top:-15,height:20},isIntersecting:true,intersectionRatio:.25};
+    tile.getBoundingClientRect=()=>{reads++;return {top:445,height:20,bottom:465};};
+    ink.callback([...inside,edge]);
+    listeners.scroll();
+    assert.equal(reads,1);
+    assert.equal(tile.dataset.ink,'light');
+    ink.callback([{...inside[0],target:tile}]);
+    listeners.scroll();
+    assert.equal(reads,1);
 });
