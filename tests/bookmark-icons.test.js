@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v808'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v814'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -1127,5 +1127,194 @@ test('旧版入口复制失败时重开从 next 恢复，不依赖再次联网',
         globals.navigator.onLine=false;
         assert.deepEqual(await pair(reviewIcons()),['new','new']);
         assert.deepEqual(await pair(historicalIcons('7b96366')),['new','new']);
+    });
+});
+
+function queueFixture(globals) {
+    const img={isConnected:true,style:{},dataset:{iconState:'idle',iconMode:'auto',bookmarkUrl:reviewSite.url},
+        getBoundingClientRect:()=>({top:0,bottom:20})};
+    const observed=new Set();
+    class Observer {
+        constructor(callback){this.callback=callback;}
+        observe(el){observed.add(el);}
+        unobserve(el){observed.delete(el);}
+    }
+    Object.assign(globals,{innerHeight:600,document:{hidden:false,addEventListener(){},
+        querySelectorAll:s=>!s.includes('waiting')||img.dataset.iconState==='waiting'?[img]:[]},
+        IntersectionObserver:Observer,BroadcastChannel:class {postMessage(){}}});
+    Object.assign(globals.window,{addEventListener(){},IntersectionObserver:Observer,BroadcastChannel:globals.BroadcastChannel});
+    return {img,observed};
+}
+
+for(const finish of ['cancel','success','expiry'])test('经典可见队列等待首次手动刷新 '+finish,async()=>{
+    const {globals,cache}=reviewStorage(),{img}=queueFixture(globals);
+    delete globals.window.BroadcastChannel;
+    const start=Promise.withResolvers(),gate=Promise.withResolvers();
+    let calls=0;
+    globals.fetch=globals.window.fetch=async()=>{
+        calls++;start.resolve();await gate.promise;
+        return new Response('fresh',{headers:{'Content-Type':'image/png'}});
+    };
+    await withGlobals(globals,async()=>{
+        const a=reviewIcons(),b=reviewIcons();
+        b.initBookmarkIcons();b.homeSurface={};
+        let runs=0;
+        const run=b.runBookmarkIconTask,done=[];
+        b.runBookmarkIconTask=function(task){
+            if(++runs===5)this.homeSurface=null;
+            done.push(run.call(this,task));
+        };
+        const result=a.refreshBookmarkIcon(reviewSite,null,false,true);
+        await start.promise;
+        try {
+            b.queueBookmarkIcon(img);
+            for(const promise of done)await promise;
+            assert.equal(runs,1);
+            assert.equal(calls,1);
+            assert.equal(b.bookmarkIconRetries.size,1);
+            assert.equal((await b.readBookmarkIcon(reviewKey)).failure,undefined);
+            if(finish==='expiry'){
+                const key=new Request('https://home.test/meta');
+                const meta=await (await cache.match(key)).json();
+                await cache.put(key,Response.json({...meta,pendingUntil:Date.now()-1}));
+                const task=reviewTask(b);b.beginIconRequest(task);await task.reservation;
+                assert.ok(!task.waitingForManual);
+            }
+        } finally {
+            if(finish!=='success')a.cancelManualBookmarkIcons();
+            gate.resolve();
+            for(const timer of b.bookmarkIconRetries.values())clearTimeout(timer);
+            await result;
+        }
+        const saved=await b.readBookmarkIcon(reviewKey);
+        assert.ok(!saved?.pendingUntil);
+        if(finish==='success')assert.equal(await saved.blob.text(),'fresh');
+        else assert.equal(await result,null);
+    });
+});
+
+test('跨页清空保持屏外观察，隐藏恢复后仍可调度',async()=>{
+    const {globals}=reviewStorage(),{img,observed}=queueFixture(globals);
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons();app.initBookmarkIcons();app.resumeBookmarkIcons();
+        assert.ok(observed.has(img));
+        app.iconChannel.onmessage({data:'clear'});
+        assert.ok(observed.has(img));
+        assert.equal(app.bookmarkIconTasks.size,0);
+        globals.document.hidden=true;app.pauseBookmarkIcons();
+        assert.equal(observed.size,0);
+        globals.document.hidden=false;app.resumeBookmarkIcons();
+        assert.ok(observed.has(img));
+        app.bookmarkIconActive=4;
+        app.bookmarkIconObserver.callback([{target:img,isIntersecting:true,intersectionRatio:1}]);
+        assert.equal(app.bookmarkIconQueue.length,1);
+        app.pauseBookmarkIcons();
+    });
+});
+
+test('兼容复制中断后 778 先读只保留已配对旧图，重开可读新图',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const put=cache.put,old=historicalIcons('7b96366');
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('B'));
+        cache.put=async(k,r)=>{if(k.url.endsWith('/image'))throw Error('interrupted');await put(k,r);};
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('C'));
+        await reviewIcons().trimBookmarkIconCache(cache);
+        assert.deepEqual(await pair(old),['B','B']);
+        cache.put=put;
+        assert.deepEqual(await pair(reviewIcons()),['C','C']);
+        assert.deepEqual(await pair(old),['B','B']);
+        assert.deepEqual(await pair(historicalIcons('7b96366')),['C','C']);
+    });
+});
+
+for(const rev of ['7b96366','d4c3479','63b9210','a369ec5'])test('清空后隔离旧模块迟到写入 '+rev,async()=>{
+    const {globals}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const old=historicalIcons(rev),app=reviewIcons();
+        await old.writeBookmarkIcon(reviewKey,sample('before'));
+        assert.equal((await pair(app))[1],'before');
+        await Object.assign(app,{pauseBookmarkIcons(){},showToast(){},renderGrid(){}}).clearBookmarkIconCache();
+        await old.writeBookmarkIcon(reviewKey,sample('late'));
+        assert.equal((await pair(historicalIcons(rev)))[1],'late');
+        assert.equal((await pair(reviewIcons()))[1],undefined);
+        await app.writeBookmarkIcon(reviewKey,sample('after'));
+        assert.deepEqual(await pair(reviewIcons()),['after','after']);
+    });
+});
+
+test('无广播清空后旧自动任务退出可见队列，不回填',async()=>{
+    const {globals}=reviewStorage(),{img}=queueFixture(globals);
+    delete globals.window.BroadcastChannel;
+    const gate=Promise.withResolvers(),start=Promise.withResolvers();
+    let calls=0;
+    globals.fetch=globals.window.fetch=async()=>{
+        calls++;start.resolve();await gate.promise;
+        return new Response('late',{headers:{'Content-Type':'image/png'}});
+    };
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons(),other=reviewIcons();
+        app.initBookmarkIcons();app.homeSurface={};
+        const done=[],run=app.runBookmarkIconTask;
+        app.runBookmarkIconTask=task=>done.push(run.call(app,task));
+        app.queueBookmarkIcon(img);
+        await start.promise;
+        await Object.assign(other,{showToast(){},renderGrid(){}}).clearBookmarkIconCache();
+        gate.resolve();
+        for(const p of done)await p;
+        assert.equal(done.length,1);
+        assert.equal(calls,1);
+        assert.equal(await reviewIcons().readBookmarkIcon(reviewKey),null);
+    });
+});
+
+test('手动超时释放等待并保留旧图和退避',async()=>{
+    const {globals}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons();
+        await app.writeBookmarkIcon(reviewKey,sample('old'));
+        const run=app.withBookmarkIconTimeout;
+        app.withBookmarkIconTimeout=function(task,fn){
+            task.deadline=Date.now()+15;
+            return run.call(this,task,fn);
+        };
+        app.loadBookmarkImage=()=>new Promise(()=>{});
+        assert.match(await app.refreshBookmarkIcon(reviewSite),/保留/);
+        const saved=await reviewIcons().readBookmarkIcon(reviewKey);
+        assert.equal(await saved.blob.text(),'old');
+        assert.ok(!saved.pendingUntil && saved.nextRetryAt>Date.now());
+    });
+});
+
+test('历史固定入口复制后索引持续故障，778 不读到旧校验标记',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons(),put=cache.put;
+        await app.writeBookmarkIcon(reviewKey,sample('B'));
+        let copied=false;
+        cache.put=async(k,r)=>{
+            if(copied&&k.url.endsWith('/meta'))throw Error('interrupted');
+            await put(k,r);
+            if(k.url.endsWith('/image'))copied=true;
+        };
+        await app.writeBookmarkIcon(reviewKey,sample('C'));
+        assert.deepEqual(await pair(historicalIcons('7b96366')),[undefined,'C']);
+        cache.put=put;
+        assert.deepEqual(await pair(reviewIcons()),['C','C']);
+        assert.deepEqual(await pair(historicalIcons('7b96366')),['C','C']);
+    });
+});
+
+test('暂存与旧图按双份字节计入淘汰，保留最新记录',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const key=name=>new Request('https://home.test/'+name);
+        await cache.put(key('old/meta'),Response.json({lastUsedAt:1,byteSize:16*1024*1024}));
+        await cache.put(key('new/meta'),Response.json({committed:{slot:'next',lastUsedAt:2,byteSize:16*1024*1024}}));
+        await cache.put(key('new/image'),new Response('B'));
+        await cache.put(key('new/next'),new Response('C'));
+        await reviewIcons().trimBookmarkIconCache(cache);
+        assert.equal(await cache.match(key('old/meta')),undefined);
+        for(const part of ['image','next','meta'])assert.ok(await cache.match(key('new/'+part)));
     });
 });

@@ -193,3 +193,23 @@ for(const upper of [true,false])test('032 跳过整个观察区后直接落在�
     enter(410,true);
     assert.equal(tile.dataset.ink,top);
 });
+
+test('029 清空后设置重绘不重建图标，手动刷新和换址仍触发',()=>{
+    const source=fs.readFileSync('src/v3/home.tsx','utf8');
+    const logo=source.slice(source.indexOf('function Logo('),source.indexOf('    return <span ref={host} className="logo bookmark"'));
+    assert.ok(logo.startsWith('function Logo('));
+    const dependencies=Function('useRef','useEffect',logo+'}\nreturn Logo;')(
+        ()=>({}),(_,deps)=>{dependencies.current=deps;});
+    const site={url:'https://demo.test',iconUrl:'',title:'example',refresh:0};
+    function render(epoch){
+        dependencies({site,app:{bookmarkIconCacheEpoch:epoch}});
+        return dependencies.current;
+    }
+    const before=render(0);
+    assert.deepEqual(render(1),before);
+    site.refresh++;
+    const refreshed=render(1);
+    assert.notDeepEqual(refreshed,before);
+    site.iconUrl='https://demo.test/new.png';
+    assert.notDeepEqual(render(1),refreshed);
+});

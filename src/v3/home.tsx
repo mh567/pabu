@@ -118,7 +118,7 @@ function Logo({app, site}) {
             image.onload = image.onerror = null
             element.replaceChildren()
         }
-    }, [site.url, site.iconUrl, site.title, app.bookmarkIconCacheEpoch, site.refresh])
+    }, [site.url, site.iconUrl, site.title, site.refresh])
     return <span ref={host} className="logo bookmark"/>
 }
 
