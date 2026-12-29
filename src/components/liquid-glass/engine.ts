@@ -2651,7 +2651,7 @@ function createEngine(): GlassEngine | null {
     }
     // The canvas's box is written only when it changes.
     const box = `${m.left}|${m.top}|${m.width}|${m.height}`
-    if (box !== on.box) {
+    if (box !== on.box || v.canvas.style.width === '0px') {
       on.box = box
       const st = v.canvas.style
       st.left = `${m.left}px`

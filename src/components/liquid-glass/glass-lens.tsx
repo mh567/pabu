@@ -305,7 +305,14 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       pendingPill?.style.removeProperty('transform')
       pendingPill = null
     }
+    // 清空像素不会缩小滚动溢出区，离场或失去可见性时一并释放画布占位。
+    const hideCanvas = () => {
+      if (!category) return
+      canvas.style.width = canvas.style.height = '0px'
+      canvas.style.left = canvas.style.top = '0px'
+    }
     const stop = () => {
+      hideCanvas()
       releasePill()
       active = false
       press.x = press.v = 0
@@ -345,6 +352,12 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
         let goal: Box = target
         const dragging = dragX !== null || dragY !== null
         if (dragging) {
+          // 整条轨道平移不会触发 ResizeObserver。每帧只重读一个根矩形。
+          if (pointer && pressed) {
+            const [x, y] = localPoint(pointer)
+            if (vertical) dragY = y
+            else dragX = x
+          }
           const all = dragOptions()
           const px = dragX ?? mx.x
           const py = dragY ?? my.x
@@ -562,7 +575,8 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     let downX = 0
     let downY = 0
     let moved = false
-    const localPoint = (e: PointerEvent) => {
+    let pointer: {clientX: number; clientY: number} | null = null
+    const localPoint = (e: {clientX: number; clientY: number}) => {
       const rect = root.getBoundingClientRect()
       return [e.clientX - rect.left, e.clientY - rect.top]
     }
@@ -573,8 +587,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       if (!pressed || active || !target || !view.visible) return
       const all = dragOptions()
       if (!all.length) return
-      const x = dragX ?? downX
-      const y = dragY ?? downY
+      const [x, y] = pointer ? localPoint(pointer) : [dragX ?? downX, dragY ?? downY]
       const near = nearest(x, y, all)
       if (!near) return
       place(clampGoal(x, y, all, near, target.r))
@@ -599,6 +612,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     }
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== finger) return
+      if (category) pointer = { clientX: e.clientX, clientY: e.clientY }
       const [x, y] = localPoint(e)
       if (!moved && Math.abs(vertical ? y - downY : x - downX) < 4) return
       moved = true
@@ -623,7 +637,8 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       holdTimer = 0
       pressed = false
       if (moved && (dragX !== null || dragY !== null) && e.type === 'pointerup') {
-        const near = nearest(dragX ?? mx.x, dragY ?? my.x)
+        const [x, y] = category ? localPoint(e) : [dragX ?? mx.x, dragY ?? my.x]
+        const near = nearest(x, y)
         if (near && !near.el.querySelector('[data-glass-highlight]')) {
           near.el.focus({ preventScroll: true })
           near.el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
@@ -653,6 +668,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       finger = e.pointerId
       moved = false
       invalidate()
+      if (category) pointer = { clientX: e.clientX, clientY: e.clientY }
       const point = localPoint(e)
       downX = point[0]
       downY = point[1]
@@ -690,6 +706,8 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     mo.observe(root, { attributes: true, attributeFilter: ['aria-orientation', 'data-orientation'] })
     const io = new IntersectionObserver(([entry]) => {
       view.visible = entry.isIntersecting
+      if (!view.visible) hideCanvas()
+      else if (category && active) { view.dirty = true; engine.wake() }
     })
     io.observe(root)
     const ro = new ResizeObserver(() => {

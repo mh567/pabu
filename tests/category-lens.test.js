@@ -14,18 +14,32 @@ function mount(reduce = false) {
         vm.runInNewContext(code, {module, require:key => mocks[key], ...globals});
         return module.exports;
     };
-    let left = 0, view;
+    let left = 0, view, offset=0, selected;
+    const handlers={};
+    class Element {
+        constructor(i){ this.i=i; }
+        getBoundingClientRect(){return {left:offset+this.i*60,top:4,width:60,height:32};}
+        querySelector(){return this.i===0;}
+        closest(){return this;}
+        focus(){}
+        dispatchEvent(){}
+        click(){selected=this.i;}
+    }
+    const items=Array.from({length:4},(_,i)=>new Element(i));
     const style = {removeProperty(key){delete this[key];}};
     const root = {style:{}, dataset:{}, offsetWidth:300, offsetHeight:40,
-        addEventListener(){}, getBoundingClientRect:()=>({left:0,top:0}),
+        parentElement:{matches:()=>true,addEventListener(){}},
+        addEventListener:(k,f)=>handlers[k]=f, getBoundingClientRect:()=>({left:offset,top:0}),
+        querySelectorAll:()=>items,
         querySelector:()=>({style,backgroundColor:'pill',parentElement:{
             color:'white', getBoundingClientRect:()=>({left,top:4,width:60,height:32})
         }}), backgroundColor:'track'};
-    const canvas = {parentElement:root, getContext:()=>({})};
+    const canvas = {style:{width:"6778px"},parentElement:root, getContext:()=>({})};
     const effects = [];
     const hooks = {useRef:()=>({current:canvas}), useEffect:f=>effects.push(f), useLayoutEffect:f=>effects.push(f)};
-    class Observer {observe(){}}
-    const globals = {window:{matchMedia:()=>({matches:reduce})}, getComputedStyle:el=>({...el,borderTopLeftRadius:'999px'}),
+    class Observer {observe(){} disconnect(){}}
+    const globals = {Element,MouseEvent:class {},document:{},clearTimeout(){},removeEventListener(){},
+        addEventListener:(k,f)=>handlers[k]=f,window:{addEventListener(){},setTimeout(){},matchMedia:()=>({matches:reduce})}, getComputedStyle:el=>({...el,borderTopLeftRadius:'999px'}),
         MutationObserver:Observer, ResizeObserver:Observer, IntersectionObserver:Observer, setTimeout(){}};
     const engine = load('engine.ts');
     const colors = {pill:[1,1,1,.23],track:[.08,.14,.25,1],white:[1,1,1,1]};
@@ -35,7 +49,16 @@ function mount(reduce = false) {
         })}});
     GlassLens({foregroundLabels:true,value:0,orientation:'horizontal'});
     effects[0]();
-    return {style,draw:()=>view.drawn(),select(x){left=x;effects[1]();}, frame(){view.step(1/60,false);return view.lens();}};
+    return {style,canvas,lost:()=>view.lost(),drag(delta,count){
+        const event=clientX=>({pointerId:1,button:0,clientX,clientY:20,target:items[0]});
+        handlers.pointerdown(event(30));
+        handlers.pointermove(event(150));
+        offset=delta;
+        items.length=count;
+        view.step(1/60,false);
+        handlers.pointerup({...event(150),type:'pointerup'});
+        return selected;
+    },draw:()=>view.drawn(),select(x){left=x;effects[1]();}, frame(){view.step(1/60,false);return view.lens();}};
 }
 
 test('半透明白色镜片按轨道合成，快速反向保留当前位置',()=>{
@@ -74,4 +97,13 @@ test('跨多分类到达时只收拢一次，弹簧回摆不重新打开镜片',
     assert.ok(peak>0);
     const secondRise=frames.findIndex((v,i)=>i>peak&&v>frames[i-1]+.02);
     assert.equal(secondRise,-1,JSON.stringify(frames.map(v=>+v.toFixed(2))));
+});
+
+test('分类镜片停止后不保留旧画布宽度',()=>{
+    const lens=mount();
+    lens.lost();
+    assert.equal(lens.canvas.style.width,'0px');
+});
+for(const [delta,count,index] of [[60,4,1],[-60,4,3],[60,2,1]])test('按住期间轨道移动后按视口坐标释放 '+[delta,count],()=>{
+    assert.equal(mount().drag(delta,count),index);
 });

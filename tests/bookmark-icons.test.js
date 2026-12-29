@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v796'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v802'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -435,7 +435,7 @@ test('bookmark icons: quota errors trim without clearing the cache and retry the
     app.bookmarkIconMemoryBytes = 0;
     app.bookmarkIconCacheEpoch = 0;
     app.bookmarkIconCacheKey = async (_key, part) => new Request(`https://pabu.test/__pabu_bookmark_icon_cache__/current/${part}`);
-    await withGlobals({ window: { caches: cacheStorage }, caches: cacheStorage }, () => app.writeBookmarkIcon('auto:https://quota.test', { blob: new Blob(['image']), type: 'image/png' }));
+    await withGlobals({ navigator:{locks:storageLocks()}, window: { caches: cacheStorage }, caches: cacheStorage }, () => app.writeBookmarkIcon('auto:https://quota.test', { blob: new Blob(['image']), type: 'image/png' }));
     assert.equal(deletions, 0);
     assert.equal(records.size, 2);
 });
@@ -600,7 +600,7 @@ test('bookmark icons: writing a direct URL preserves the old disk image', async 
     app.bookmarkIconCacheKey = async (_key, part) => new Request(`https://pabu.test/${part}`);
     app.trimBookmarkIconCache = async () => {};
     const storage = { open: async () => cache };
-    await withGlobals({ window: { caches: storage }, caches: storage }, () => app.writeBookmarkIcon('auto:https://example.com', { src: 'https://example.com/favicon.ico' }, { image: false }));
+    await withGlobals({ navigator:{locks:storageLocks()}, window: { caches: storage }, caches: storage }, () => app.writeBookmarkIcon('auto:https://example.com', { src: 'https://example.com/favicon.ico' }, { image: false }));
     assert.equal(await records.get('https://pabu.test/image').text(), 'old');
     assert.equal((await records.get('https://pabu.test/meta').json()).src, 'https://example.com/favicon.ico');
 });
@@ -812,6 +812,16 @@ function reviewIcons() {
     return app;
 }
 
+function storageLocks() {
+    let tail=Promise.resolve();
+    return {request(name,options,run){
+        if(name!=='pabu-icon-storage-v1')return run();
+        const next=tail.then(run);
+        tail=next.catch(()=>{});
+        return next;
+    }};
+}
+
 function reviewStorage() {
     const entries = new Map(), cache = {
         keys:async()=>[...entries.keys()].map(k=>new Request(k)),
@@ -820,7 +830,7 @@ function reviewStorage() {
         delete:async key=>entries.delete(key.url)
     };
     const caches = {open:async()=>cache,delete:async()=>{entries.clear();return true;}};
-    return {cache, globals:{window:{caches},caches,navigator:{onLine:true}}};
+    return {cache, globals:{location:{origin:'https://home.test'},window:{caches},caches,navigator:{onLine:true,locks:storageLocks()}}};
 }
 
 const reviewSite = {url:'https://demo.test/page'};
@@ -988,4 +998,134 @@ test('实际历史核心与新版动态模块双向兼容',async()=>{
             assert.deepEqual(messages,[['图标已刷新']]);
         }
     }
+});
+
+function historicalIcons(rev) {
+    const source=require('node:child_process').execFileSync('git',['show',rev+':public/bookmark-icons.js'],{
+        cwd:process.env.PABU_GIT_ROOT||path.join(__dirname,'..'),encoding:'utf8'});
+    const mod={exports:{}};
+    Function('module',source)(mod);
+    return Object.setPrototypeOf(reviewIcons(),mod.exports);
+}
+const sample=value=>({blob:new Blob([value],{type:'image/png'}),etag:value});
+const pair=async app=>{
+    const r=await app.readBookmarkIcon(reviewKey);
+    return [r?.etag,await r?.blob?.text()];
+};
+for(const rev of ['7b96366','d4c3479','63b9210','a369ec5'])test('历史模块真实交替读写 '+rev,async()=>{
+    const {globals}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('first'));
+        assert.deepEqual(await pair(historicalIcons(rev)),['first','first']);
+        await historicalIcons(rev).writeBookmarkIcon(reviewKey,sample('old-writer'));
+        assert.deepEqual(await pair(reviewIcons()),['old-writer','old-writer']);
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('current'));
+        globals.navigator.onLine=false;
+        assert.deepEqual(await pair(historicalIcons(rev)),['current','current']);
+    });
+});
+
+test('旧读取器与本页均看不到未提交图片',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons(),put=cache.put;
+        await app.writeBookmarkIcon(reviewKey,sample('ok'));
+        cache.put=async(k,r)=>{if(k.url.endsWith('/meta'))throw Error('failed');return put(k,r);};
+        await app.writeBookmarkIcon(reviewKey,sample('partial'));
+        for(const reader of [historicalIcons('63b9210'),app,reviewIcons()])assert.deepEqual(await pair(reader),['ok','ok']);
+    });
+});
+
+for(const mode of ['manual','clear','stale'])test('共享代次 '+mode,async()=>{
+    const {globals}=reviewStorage(),a=reviewIcons(),b=reviewIcons();
+    const gate=Promise.withResolvers(),started=Promise.withResolvers();
+    let n=0;
+    globals.fetch=globals.window.fetch=async()=>{
+        const slow=++n===1&&mode!=='stale';
+        if(slow){started.resolve();await gate.promise;}
+        return new Response(slow||n>1&&mode==='stale'?'slow':'new',{headers:{'Content-Type':'image/png'}});
+    };
+    await withGlobals(globals,async()=>{
+        if(mode==='stale')await a.writeBookmarkIcon(reviewKey,{...sample('old'),src:'https://demo.test/favicon.ico'});
+        const refresh=x=>x.refreshBookmarkIcon(reviewSite,null,false,true);
+        const first=mode==='stale'?null:mode==='manual'?refresh(a):a.loadAutomaticBookmarkIcon(reviewTask(a)).catch(e=>assert.equal(e.name,'AbortError'));
+        if(first)await started.promise;
+        try {
+            if(mode==='clear')await Object.assign(b,{pauseBookmarkIcons(){},showToast(){},renderGrid(){}}).clearBookmarkIconCache();
+            else assert.ok((await refresh(b)).success);
+        } finally {gate.resolve();}
+        const result=await first;
+        if(mode==='stale'){
+            const now=Date.now;
+            try { Date.now=()=>now()+1000;await a.loadAutomaticBookmarkIcon(reviewTask(a)); }
+            finally { Date.now=now; }
+        }
+        assert.equal((await pair(reviewIcons()))[1],mode==='clear'?undefined:'new');
+        if(mode==='manual')assert.ok(!result?.success);
+    });
+});
+
+test('缺少跨页锁时仅复用旧磁盘图片，不抢写',async()=>{
+    const {globals}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('saved'));
+        delete globals.navigator.locks;
+        const app=reviewIcons();
+        await app.writeBookmarkIcon(reviewKey,sample('unlocked'));
+        assert.deepEqual(await pair(reviewIcons()),['saved','saved']);
+    });
+});
+
+test('提交后取消不回写旧元数据，旧读取器只接收已提交版本',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons(),put=cache.put,controller=new AbortController();
+        await app.writeBookmarkIcon(reviewKey,sample('old'));
+        let during;
+        cache.put=async(k,r)=>{
+            if(k.url.endsWith('/next'))during=await pair(historicalIcons('63b9210'));
+            await put(k,r);
+            if(k.url.endsWith('/meta'))controller.abort();
+        };
+        await app.writeBookmarkIcon(reviewKey,sample('new'),{signal:controller.signal});
+        assert.deepEqual(during,['old','old']);
+        for(const reader of [historicalIcons('63b9210'),app,reviewIcons()])assert.deepEqual(await pair(reader),['new','new']);
+    });
+});
+
+test('兼容发布中断保留已提交副本，恢复后旧标签仍可读',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const put=cache.put;
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('prior'));
+        cache.put=async(k,r)=>{
+            if(k.url.endsWith('/meta')&&(await r.clone().json()).slot==='image')throw Error('restore failed');
+            await put(k,r);
+        };
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('committed'));
+        await reviewIcons().trimBookmarkIconCache(cache);
+        for(const reader of [reviewIcons(),historicalIcons('7b96366')])
+            assert.deepEqual(await pair(reader),['committed','committed']);
+        cache.put=put;
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('restored'));
+        assert.deepEqual(await pair(historicalIcons('d4c3479')),['restored','restored']);
+    });
+});
+
+test('旧版入口复制失败时重开从 next 恢复，不依赖再次联网',async()=>{
+    const {globals,cache}=reviewStorage();
+    await withGlobals(globals,async()=>{
+        const put=cache.put;
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('last'));
+        cache.put=async(k,r)=>{
+            if(k.url.endsWith('/image'))throw Error('publish interrupted');
+            await put(k,r);
+        };
+        await reviewIcons().writeBookmarkIcon(reviewKey,sample('new'));
+        assert.equal(await (await cache.match(new Request('https://home.test/image'))).text(),'last');
+        cache.put=put;
+        globals.navigator.onLine=false;
+        assert.deepEqual(await pair(reviewIcons()),['new','new']);
+        assert.deepEqual(await pair(historicalIcons('7b96366')),['new','new']);
+    });
 });
