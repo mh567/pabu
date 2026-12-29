@@ -573,13 +573,27 @@ function Home({app,root,revision,onReady}) {
         }
         // 顶边和中线可能有相同的交叉比例。恰好位于中线时，继续滚动也未必跨阈值。
         // 只复核上次被观察区边缘裁切的元素，先读完几何再更新颜色。
-        function checkEdges(){
-            if(!edges.size)return
-            const boxes=Array.from(edges,target=>[target,target.getBoundingClientRect()])
+        function checkEdges(targets=edges){
+            if(!targets.size)return
+            const boxes=Array.from(targets,target=>[target,target.getBoundingClientRect()])
             for(const [target,box] of boxes)paint(target,box,box.bottom>=0 && box.top<=height/2)
         }
+        function onScroll(){checkEdges()}
+        // 断开后仍可能送达上一轮的记录。只接受当前观察器中每个元素最新的采样。
+        function watch(callback,options){
+            const times=new WeakMap()
+            const current=new IntersectionObserver(entries=>{
+                if(current!==observer && current!==band)return
+                callback(entries.filter(({target,time})=>{
+                    if(time<times.get(target))return false
+                    times.set(target,time)
+                    return true
+                }))
+            },options)
+            return current
+        }
         function track(){
-            if(height===innerHeight)return
+            if(height===innerHeight)return checkEdges()
             height=innerHeight
             observer?.disconnect()
             band?.disconnect()
@@ -587,14 +601,24 @@ function Home({app,root,revision,onReady}) {
             // 壁纸固定在当前文档视口。嵌入时默认观察根却是最外层视口。
             const viewport=screen.ownerDocument
             const middle=innerHeight/2
-            observer=new IntersectionObserver(entries=>{
-                for(const {target,isIntersecting,intersectionRatio,boundingClientRect:box} of entries){
-                    if(isIntersecting && intersectionRatio<1)edges.add(target)
-                    else edges.delete(target)
-                    paint(target,box,isIntersecting)
+            observer=watch(entries=>{
+                // 边缘记录可能早于最近一次滚动。按批次读取当前位置，避免用旧矩形覆盖字色。
+                const partial=new Set()
+                for(const {target,isIntersecting,intersectionRatio} of entries){
+                    if(isIntersecting && intersectionRatio<1){
+                        edges.add(target)
+                        partial.add(target)
+                    }else{
+                        edges.delete(target)
+                        partial.delete(target)
+                    }
+                }
+                checkEdges(partial)
+                for(const {target,isIntersecting,boundingClientRect:box} of entries){
+                    if(!partial.has(target))paint(target,box,isIntersecting)
                 }
             },{root:viewport,rootMargin:'0px 0px -'+middle+'px 0px',threshold:[0,.5,1]})
-            band=new IntersectionObserver(entries=>{
+            band=watch(entries=>{
                 for(const {target,isIntersecting} of entries)target.toggleAttribute('data-seam',isIntersecting)
             },{root:viewport,rootMargin:'-'+innerHeight*.38+'px 0px'})
             elements.forEach(el=>{
@@ -603,12 +627,14 @@ function Home({app,root,revision,onReady}) {
             })
         }
         track()
-        window.addEventListener('scroll',checkEdges,{passive:true})
+        window.addEventListener('scroll',onScroll,{passive:true})
         window.addEventListener('resize',track)
         return ()=>{
             observer.disconnect()
             band.disconnect()
-            window.removeEventListener('scroll',checkEdges)
+            observer=band=null
+            edges.clear()
+            window.removeEventListener('scroll',onScroll)
             window.removeEventListener('resize',track)
             elements.forEach(el=>{
                 el.removeAttribute('data-ink')

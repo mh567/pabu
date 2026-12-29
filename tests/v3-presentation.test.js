@@ -158,19 +158,19 @@ test('深色剪影只标记透明单色 Blob，换图或像素不可读时恢复
 function wallpaperObservers(upper=true) {
     const code=fs.readFileSync('src/v3/home.tsx','utf8');
     const start=code.indexOf('const screen=',code.indexOf('if(!custom || custom.upper===custom.lower)return'));
-    const end=code.indexOf('window.addEventListener(\'resize\',track)',start);
+    const end=code.indexOf('},[root,custom,editing,directory',start);
     assert.ok(start>=0&&end>start);
-    const listeners={},view={addEventListener(name,fn){listeners[name]=fn;}};
-    const observers=[],doc={},tile={dataset:{},toggleAttribute(name,value){this[name]=value;}};
+    const listeners={},view={addEventListener(name,fn){listeners[name]=fn;},removeEventListener(name){delete listeners[name];}};
+    const observers=[],doc={},tile={dataset:{},toggleAttribute(name,value){this[name]=value;},removeAttribute(name){if(name==='data-ink')delete this.dataset.ink;else delete this[name];}};
     const screen={ownerDocument:doc,querySelectorAll:()=>[tile]};
     class Observer {
         constructor(callback,options){Object.assign(this,{callback,options});observers.push(this);}
         observe(){}
         disconnect(){}
     }
-    Function('root','custom','IntersectionObserver','innerHeight','document','window',code.slice(start,end))(
+    const dispose=Function('root','custom','IntersectionObserver','innerHeight','document','window',code.slice(start,end))(
         {querySelector:()=>screen},{upper,lower:!upper},Observer,900,doc,view);
-    return {observers,doc,tile,listeners};
+    return {observers,doc,tile,listeners,dispose};
 }
 
 test('032 文字分区和过渡带都以当前文档为根，不随外层视口变高',()=>{
@@ -249,10 +249,63 @@ test('032 滚动只读边缘元素，离开边缘后停止测量',()=>{
     const edge={target:tile,boundingClientRect:{top:-15,height:20},isIntersecting:true,intersectionRatio:.25};
     tile.getBoundingClientRect=()=>{reads++;return {top:445,height:20,bottom:465};};
     ink.callback([...inside,edge]);
+    assert.equal(reads,1);
+    reads=0;
     listeners.scroll();
     assert.equal(reads,1);
     assert.equal(tile.dataset.ink,'light');
     ink.callback([{...inside[0],target:tile}]);
     listeners.scroll();
     assert.equal(reads,1);
+});
+
+function boundaryFixture(){
+    const page=wallpaperObservers();
+    const {tile,observers:[ink,band]}=page;
+    let top=-15;
+    tile.getBoundingClientRect=()=>({top,bottom:top+20,height:20});
+    function sample(time,ratio=.25){
+        return {target:tile,time,isIntersecting:ratio>0,intersectionRatio:ratio,boundingClientRect:tile.getBoundingClientRect()};
+    }
+    return {...page,ink,band,sample,move:y=>{top=y;}};
+}
+
+test('032 同高宽度重排不滚动，边缘重新定位且观察器复用',()=>{
+    const {ink,observers,sample,tile,listeners,move}=boundaryFixture();
+    ink.callback([sample(1)]);
+    assert.equal(tile.dataset.ink,'dark');
+    move(445);
+    listeners.resize();
+    assert.equal(observers.length,2);
+    assert.equal(tile.dataset.ink,'light');
+});
+
+test('032 等比例跳滚后旧的部分相交记录才送达',()=>{
+    const {ink,sample,tile,listeners,move}=boundaryFixture();
+    const delayed=sample(1);
+    move(445);
+    listeners.scroll();
+    ink.callback([delayed]);
+    assert.equal(tile.dataset.ink,'light');
+});
+
+test('032 同一观察器乱序回调不得覆盖更新的字色和过渡带',()=>{
+    const {ink,band,sample,tile,move}=boundaryFixture();
+    move(130);
+    const stale=sample(1,1);
+    move(445);
+    ink.callback([sample(2)]);
+    band.callback([sample(2,1)]);
+    ink.callback([stale]);
+    band.callback([{...stale,isIntersecting:false}]);
+    assert.deepEqual([tile.dataset.ink,tile['data-seam']],['light',true]);
+});
+
+test('032 组件卸载后送达的两种记录均不得重新写入',()=>{
+    const {ink,band,sample,tile,dispose,listeners}=boundaryFixture();
+    const entry=sample(1);
+    dispose();
+    ink.callback([entry]);
+    band.callback([entry]);
+    assert.deepEqual([tile.dataset.ink,tile['data-seam'],Object.keys(listeners)],[undefined,undefined,[]]);
 });

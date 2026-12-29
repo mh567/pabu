@@ -1,21 +1,21 @@
-const CACHE = 'pabu-v820';
+const CACHE = 'pabu-v826';
 const ADMIN_STYLE = 'sha384-mBJtTHyEsMHWKQ4KWAY/GY8Cx6oA15n0O5KNenRNXYXybdfSSmWvgoNPYVstNdi7';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=820": "sha384-ond/Z2iPgFWrz6DYUpXhHZuWslFUmiPbVk1hSoBxGcco5xrDdMfF99bVqkOyznvJ",
-    "/core/share-code.js?v=820": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=820": "sha384-csyCQbwAuOKLdTT5iv8IZUJqk69fOMxlgmcyDtiyWvpufO8coIjEJPjaxeFXR52v",
-    "/core/app.js?v=820": "sha384-BJblltWWxG/Xrf5FgsWyAisqM0L5gfvxljgojeMDjEnyLQg9vYWcwSfNgBEde1oO",
+    "/core/navigation-schema.js?v=826": "sha384-ond/Z2iPgFWrz6DYUpXhHZuWslFUmiPbVk1hSoBxGcco5xrDdMfF99bVqkOyznvJ",
+    "/core/share-code.js?v=826": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=826": "sha384-csyCQbwAuOKLdTT5iv8IZUJqk69fOMxlgmcyDtiyWvpufO8coIjEJPjaxeFXR52v",
+    "/core/app.js?v=826": "sha384-BJblltWWxG/Xrf5FgsWyAisqM0L5gfvxljgojeMDjEnyLQg9vYWcwSfNgBEde1oO",
     "/styles.css": "sha384-ON5Gnzw8SRdiMnxYVrVwHAXkRCQaXSHd7N5TITIcdLxLLvvdav6yJiF7by3OYBHk",
     "/themes.css": "sha384-HNzjosnmUL9iD7iy/oGm1g4rgb80SmpWKeZG/frZXSU2BK/4wm/3Xk3Fbz4gUa/W",
     "/home-controls.css": "sha384-LAKz6AOkEjjLHnea1SIys8HI+Q5a0MadLTLVVKA9derxjULnXe2ZUgnvs+anyOIb",
     "/wallpaper.js": "sha384-fyF8vhpUNqQ3xIErZjLUzV332NhF3N3ph33e8dgZAW6wJjqsL/t7pMyNGWgh5AAx",
-    "/index.html": "sha384-yjwsebLM6Q1jo7T9cIQThHYYifI2ovS41Hsn0io9CXDE9CkkfnVC3JXa+BoD2Aeg",
-    "/": "sha384-yjwsebLM6Q1jo7T9cIQThHYYifI2ovS41Hsn0io9CXDE9CkkfnVC3JXa+BoD2Aeg"
+    "/index.html": "sha384-zIL0hgSsA+FChg4ADAsCNwRnlr70gFspywZVd5YljWiO0MAHphXj4Ufd0//ckCjd",
+    "/": "sha384-zIL0hgSsA+FChg4ADAsCNwRnlr70gFspywZVd5YljWiO0MAHphXj4Ufd0//ckCjd"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-8zbeeiH91AOVIbIT8w35JJhJQi8zLqpncJyIWb9H2B98Z/HF78bzByyQKxLaSqDf",
-    "/v3/home.js": "sha384-hK6DdayzRS70i1W9SQjUj/zxwBRkrzeXhUUW8tQXQESeI9CEF7U6gf4HRIc+NLvX",
+    "/v3/home.js": "sha384-c5PASEuWs9XhMstYXfyxxDXlRGynaRdoFhuC8QDP1AD31XIgQLkmRyqfTeOR39AX",
     "/v3/optics.js": "sha384-kiEEGRqs8sZk2bgy+xSA5NH5tGW3+EoqWIyDQLqzNZEdpdgyKL+t/M6BPSy5JJmc",
     "/v3/home.css": "sha384-J5UkdYHdi1+BBaZMHOkEmHJgNERYfRfxz3FJ5h4ievixNnkyOY2ZcxAAHYx68mg5",
     "/v3/share.css": "sha384-6AUHnsz1OyiQBoHnsRb2I/7TzvfOj7Goa22vDhuC8d8tkxK1FrbhTeBeexnAB/u4",
