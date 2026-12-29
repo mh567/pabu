@@ -1218,3 +1218,20 @@ test('文本按 UTF-8 字节切换 TXT，保留草稿且不带入 PIN 与有效�
     assert.equal(button.textContent,original);
     assert.equal(node('[data-protect]').disabled,false);
 });
+
+test('中转确认说明加密和单次领取，拒绝时不上传并通知对端',async()=>{
+    const {app}=home(),calls=[];
+    const window={},document={readyState:'loading',addEventListener(){}};
+    vm.runInNewContext(read('app.js').replace('    let app;', '    window.API=API; window.App=App; let app;'),
+        {window,document,ShareCode,URL,location:{origin},crypto,TextEncoder});
+    window.API.get=async path=>{assert.equal(path,'/api/file/limits');return {maxFileBytes:4096};};
+    app.uploadFile=()=>assert.fail('未经确认上传');
+    app.showUiDialog=async spec=>{
+        assert.match(spec.message,/客户端加密后上传.*仅可领取一次.*请确认后上传/);
+        assert.equal(spec.closeOnBackdrop,false);
+        calls.push('confirm');
+        return null;
+    };
+    await window.App.prototype.shareFileRelay.call(app,{name:'sample',size:32},value=>calls.push(value));
+    assert.deepEqual(calls,['confirm',null]);
+});

@@ -6441,7 +6441,8 @@
                         { value: 'next', label: '后移一位', disabled: bmIdx === surface.getConfig().categories[catIdx].bookmarks.length - 1 }
                     ] }],
                 options: iconsEnabled() ? [{ kind: 'checkbox', name: 'refreshIcon', value: 'true', label: '保存并刷新图标' },
-                    { kind: 'checkbox', name: 'rediscover', value: 'true', label: '本次由服务端重新发现公网图标（仅自动图标）' }] : [],
+                    { kind: 'checkbox', name: 'rediscover', value: 'true', label: '本次由服务端重新发现公网图标',
+                        available: values => this.canRediscoverIcon?.(values[1], values[2]) === true }] : [],
                 confirmText: '保存',
                 validate: values => this.bookmarkFieldError(values)
             });
@@ -6472,14 +6473,15 @@
                     surface.getConfig().categories.includes(destination) && destination.bookmarks[position] === bm;
                 await this.ensureBookmarkIcons();
                 if (!current()) return;
-                const message = await this.refreshBookmarkIcon(bm, surface, Boolean(result.choices.rediscover));
+                const message = await this.refreshBookmarkIcon(bm, surface, Boolean(result.choices.rediscover), true);
                 if (message === null || !current()) return;
                 if (message && !message.success) this.showToast(message, 'error');
                 else {
                     if (this.v3 && surface === this.homeSurface) {
                         this.iconUpdates ??= new WeakMap();
+                        const origin = new URL(target).origin;
                         for (const group of surface.getConfig().categories) for (const item of group.bookmarks) {
-                            const same = icon ? item.iconUrl === icon : !item.iconUrl && new URL(item.url).origin === new URL(target).origin;
+                            const same = icon ? item.iconUrl === icon : !item.iconUrl && new URL(item.url).origin === origin;
                             if (same) this.iconUpdates.set(item, (this.iconUpdates.get(item) || 0) + 1);
                         }
                     }
@@ -8431,6 +8433,19 @@
             const fieldInputs = [...overlay.querySelectorAll(hasSelect ? 'input[name^="field"], select[name^="field"], .ui-dialog-reveal input' : 'input[name^="field"], .ui-dialog-reveal input')];
             const optionInputs = [...overlay.querySelectorAll('.ui-dialog-option input')];
             const focusables = [...overlay.querySelectorAll(hasSelect ? 'input, select, button' : 'input, button')];
+            for (const [index, option] of allOptions.entries()) {
+                if (!option.available) continue;
+                const input = optionInputs[index];
+                const update = () => {
+                    const enabled = option.available(fieldInputs.map(field => field.value));
+                    input.disabled = !enabled;
+                    input.closest('.ui-dialog-option').hidden = !enabled;
+                    if (!enabled) input.checked = false;
+                };
+                form.addEventListener('input', update);
+                update();
+                if (!this.canRediscoverIcon) this.ensureBookmarkIcons().then(update).catch(() => {});
+            }
             const cancel = overlay.querySelector('[data-action="cancel"]');
             (fieldInputs[0] || optionInputs[0] || (danger && cancel) || focusables.at(-1)).focus();
 

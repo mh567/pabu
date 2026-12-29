@@ -143,10 +143,15 @@ function CategoryStrip({children,editing,active}){
         const box=strip.querySelector('.category')
         const track=box.firstElementChild
         // 用移除箭头后的宽度判断溢出，窗口变宽时不会被箭头自身占位卡住。
+        let limit=0, previous=-1
         const check=()=>{
             const left=box.scrollLeft
-            const overflow=track.getBoundingClientRect().width>strip.clientWidth+1
-            setEdges(overflow?((left>1?1:0)|(box.scrollWidth-box.clientWidth-left>1?2:0)):0)
+            const next=limit>0?((left>1?1:0)|(limit-left>1?2:0)):0
+            if(next!==previous){previous=next;setEdges(next)}
+        }
+        const measure=()=>{
+            limit=track.getBoundingClientRect().width>strip.clientWidth+1 ? box.scrollWidth-box.clientWidth : 0
+            check()
         }
         const observer=new ResizeObserver(()=>{
             // 吸顶、箭头和目录都会占用空间，按剩余宽度限制长标题。
@@ -154,11 +159,11 @@ function CategoryStrip({children,editing,active}){
             if(box.style.getPropertyValue('--label-room')!==room)box.style.setProperty('--label-room',room)
             const selected=box.querySelector('[aria-checked=true]')
             if(selected)revealEditControl(box,selected)
-            check()
+            measure()
         })
         for(const node of [strip,box,track])observer.observe(node)
-        box.addEventListener('scroll',check)
-        check()
+        box.addEventListener('scroll',check,{passive:true})
+        measure()
         return ()=>{observer.disconnect();box.removeEventListener('scroll',check);mouse.removeEventListener('change',updatePointer)}
     },[editing])
     useLayoutEffect(()=>{
@@ -333,6 +338,14 @@ function BookmarkFields({app,current,config,categoryId}){
     const [url,setUrl]=useState(current?.url??'')
     const [icon,setIcon]=useState(current?.iconUrl??'')
     const [preview,setPreview]=useState(null)
+    const [iconsReady,setIconsReady]=useState(()=>!!app.canRediscoverIcon)
+    useEffect(()=>{
+        if(!iconsReady&&current&&config.showBookmarkIcons){
+            let live=true
+            app.ensureBookmarkIcons().then(()=>{if(live)setIconsReady(!!app.canRediscoverIcon)}).catch(()=>{})
+            return ()=>{live=false}
+        }
+    },[app,iconsReady,!!current,config.showBookmarkIcons])
     const address=url.trim(),iconUrl=icon.trim()
     const valid=address&&!app.bookmarkFieldError(['预览',address,iconUrl])
     const host=valid?new URL(address).hostname:''
@@ -355,7 +368,7 @@ function BookmarkFields({app,current,config,categoryId}){
             <summary><Icon id="image"/>图标设置<small>{iconUrl?'自定义':'自动发现'}</small><Icon id="right"/></summary>
             <label>图标地址（可选）<input name="icon" placeholder="留空自动发现" maxLength={2048} value={icon} onChange={e=>setIcon(e.target.value)}/></label>
             {current&&config.showBookmarkIcons&&<label className="tick">应用并刷新图标<input type="checkbox" name="refresh" role="switch"/></label>}
-            {current&&config.showBookmarkIcons&&valid&&!iconUrl&&app.bookmarkIconIsPrivate?.(new URL(address))===false&&
+            {current&&config.showBookmarkIcons&&valid&&iconsReady&&app.canRediscoverIcon(address,iconUrl)&&
                 <label className="tick">本次由服务端重新发现公网图标<input type="checkbox" name="rediscover" role="switch"/></label>}
         </details>
     </>
@@ -974,8 +987,9 @@ function Home({app,root,revision,onReady}) {
         },{start,end:start+rect.width})
         clippedRail.current=null
         if(getComputedStyle(rail).position==='sticky'){
-            screen.style.minHeight='calc(100dvh + '+position.reserve+'px)'
-            window.scrollTo({top:position.y,behavior:'instant'})
+            const height='calc(100dvh + '+position.reserve+'px)'
+            if(screen.style.minHeight!==height)screen.style.minHeight=height
+            if(window.scrollY!==position.y||before.y!==position.y)window.scrollTo({top:position.y,behavior:'instant'})
             if(before.top<=0&&window.scrollY<before.y){
                 clippedRail.current={requested:before.y,landed:window.scrollY}
             }

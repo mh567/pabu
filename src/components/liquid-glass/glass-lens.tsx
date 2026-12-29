@@ -250,6 +250,20 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
         return { el, x: b.left - a.left + b.width / 2, y: b.top - a.top + b.height / 2, w: b.width, h: b.height }
       })
     }
+    // 分类轨道内的相对位置不受整条轨道平移影响。仅在一次按压期间复用。
+    const category = foregroundLabels && root.parentElement?.matches('.category')
+    let geometry: ReturnType<typeof options> | null = null
+    const invalidate = () => { geometry = null }
+    const optionSizes = new ResizeObserver(invalidate)
+    const dragOptions = () => {
+      if (!category) return options()
+      if (!geometry) {
+        geometry = options()
+        // 断开后重新 observe 会再次收到初始尺寸，造成每帧失效。
+        for (const item of geometry) optionSizes.observe(item.el)
+      }
+      return geometry
+    }
     const isColumn = (list: ReturnType<typeof options>) =>
       list.length >= 2 &&
       Math.min(...list.map((o) => o.x + o.w / 2)) > Math.max(...list.map((o) => o.x - o.w / 2)) &&
@@ -331,7 +345,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
         let goal: Box = target
         const dragging = dragX !== null || dragY !== null
         if (dragging) {
-          const all = options()
+          const all = dragOptions()
           const px = dragX ?? mx.x
           const py = dragY ?? my.x
           const near = nearest(px, py, all)
@@ -473,6 +487,8 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
         clearTimeout(graceTimer)
         pressed = false
         finger = -1
+        invalidate()
+        optionSizes.disconnect()
         dragX = dragY = null
         stop()
       },
@@ -503,6 +519,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       return { x: b.left - a.left + w / 2, y: b.top - a.top + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
     }
     const sync = (slide: boolean) => {
+      invalidate()
       const keepColor = selectedColor
       const old = target
       const next = measure()
@@ -545,14 +562,16 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     let downX = 0
     let downY = 0
     let moved = false
-    const localX = (e: PointerEvent) => e.clientX - root.getBoundingClientRect().left
-    const localY = (e: PointerEvent) => e.clientY - root.getBoundingClientRect().top
+    const localPoint = (e: PointerEvent) => {
+      const rect = root.getBoundingClientRect()
+      return [e.clientX - rect.left, e.clientY - rect.top]
+    }
     // Glass appears under a press held on another option: it grows out of the press, already
     // clear, while the selected highlight fades. Nothing is chosen until the press is let go.
     const appear = () => {
       holdTimer = 0
       if (!pressed || active || !target || !view.visible) return
-      const all = options()
+      const all = dragOptions()
       if (!all.length) return
       const x = dragX ?? downX
       const y = dragY ?? downY
@@ -580,8 +599,7 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     }
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== finger) return
-      const x = localX(e)
-      const y = localY(e)
+      const [x, y] = localPoint(e)
       if (!moved && Math.abs(vertical ? y - downY : x - downX) < 4) return
       moved = true
       if (vertical) dragY = y
@@ -596,6 +614,8 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     const onUp = (e: PointerEvent) => {
       if (e.pointerId !== finger) return
       finger = -1
+      invalidate()
+      optionSizes.disconnect()
       removeEventListener('pointermove', onMove)
       removeEventListener('pointerup', onUp)
       removeEventListener('pointercancel', onUp)
@@ -632,8 +652,10 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       pressed = true
       finger = e.pointerId
       moved = false
-      downX = localX(e)
-      downY = localY(e)
+      invalidate()
+      const point = localPoint(e)
+      downX = point[0]
+      downY = point[1]
       // The glass opens where the press lands. On the selected option the lens opens in place,
       // at once. On another, a quick click sends the lens travelling as ever; held (HOLD) or
       // dragged, the press has glass appear under it.
@@ -656,13 +678,22 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
     root.addEventListener('dragstart', onDragStart)
     const touchAction = root.style.touchAction
     syncOrientation()
-    const mo = new MutationObserver(() => syncOrientation())
+    const changes = new MutationObserver(invalidate)
+    if (category) {
+      changes.observe(root, { childList: true, characterData: true, subtree: true, attributes: true,
+        attributeFilter: ['class', 'aria-checked', 'aria-selected', 'disabled', 'dir'] })
+      document.fonts?.addEventListener('loadingdone', invalidate)
+      window.addEventListener('resize', invalidate)
+      root.parentElement?.addEventListener('scroll', invalidate)
+    }
+    const mo = new MutationObserver(() => { invalidate(); syncOrientation() })
     mo.observe(root, { attributes: true, attributeFilter: ['aria-orientation', 'data-orientation'] })
     const io = new IntersectionObserver(([entry]) => {
       view.visible = entry.isIntersecting
     })
     io.observe(root)
     const ro = new ResizeObserver(() => {
+      invalidate()
       syncOrientation()
       if (!active) sync(false)
     })
@@ -676,6 +707,11 @@ function useLens({ value, orientation, disabled = false, foregroundLabels = fals
       io.disconnect()
       ro.disconnect()
       mo.disconnect()
+      changes.disconnect()
+      optionSizes.disconnect()
+      document.fonts?.removeEventListener('loadingdone', invalidate)
+      window.removeEventListener('resize', invalidate)
+      root.parentElement?.removeEventListener('scroll', invalidate)
       root.removeEventListener('pointerdown', onDown)
       root.removeEventListener('keydown', onKey, { capture: true })
       root.removeEventListener('dragstart', onDragStart)

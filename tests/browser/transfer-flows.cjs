@@ -490,7 +490,12 @@ function suite(app, b, name) {
             assert.ok((await p.innerText('.rtc-speed')).includes('/s'));
             assert.equal(await p.locator('.rtc-details').evaluate(el => el.open), false);
             await p.locator('.rtc-details summary').click();
+            assert.equal(await p.locator('.rtc-details').evaluate(el => el.open), true);
             const v = await p.innerText('.rtc-stats');
+            assert.ok(v.includes(await p.innerText('.rtc-speed')));
+            await p.locator('.rtc-details summary').click();
+            assert.equal(await p.locator('.rtc-stats').isVisible(), false);
+            assert.ok(await p.locator('.rtc-speed').isVisible());
             const percent = await p.locator('.rtc-progress span').evaluate((x) => parseFloat(x.style.width));
             assert.ok(/设备直连|NAT 打洞/.test(v) && /RTT/.test(v) && percent > 0 && percent < 100);
             log('measured', { role: p === s ? 'send' : 'receive', percent, stats: v });
@@ -528,6 +533,7 @@ function suite(app, b, name) {
             assert.equal(await r.getByText('连接已断开，请让发送方重新分享', { exact: false }).count(), 0);
         }
         assert.equal(posts.length, 0);
+        assert.match(await s.innerText('.ui-dialog-message'), /客户端加密后上传.*仅可领取一次.*请确认后上传/);
         await shot(s, 'consent');
         if (mode === 'refuse') {
             await s.click('.ui-dialog [data-action=cancel]');

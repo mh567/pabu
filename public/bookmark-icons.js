@@ -89,48 +89,69 @@
             });
         }
 
-        async readBookmarkIcon(key) {
+        // 网络请求不占用存储锁。图片、索引、访问时间和清理共用同一临界区。
+        iconStorage(run) {
+            const pending = this.iconStorageTail || Promise.resolve();
+            const next = pending.then(() => {
+                if (!globalThis.window?.caches) return run();
+                return this.withBookmarkIconLock('storage-v1', this.bookmarkIconController().signal, run);
+            });
+            this.iconStorageTail = next.catch(() => {});
+            return next;
+        }
+
+        beginIconRequest(task, manual = false) {
+            this.iconGenerations ??= new Map();
+            if (manual) {
+                this.iconGenerations.set(task.key, Symbol());
+                const older = this.bookmarkIconTasks?.get(task.key);
+                if (older) older.controller.abort();
+            }
+            task.generation = this.iconGenerations.get(task.key);
+            task.manual = manual;
+            task.startedAt = Date.now();
+            task.epoch ??= this.bookmarkIconCacheEpoch;
+        }
+
+        currentIconRequest(task) {
+            return !task || (task.epoch === this.bookmarkIconCacheEpoch &&
+                task.generation === this.iconGenerations?.get(task.key));
+        }
+
+        async readBookmarkIcon(key, disk = false) {
+            const epoch = this.bookmarkIconCacheEpoch;
             const memory = this.bookmarkIconMemory?.get(key);
-            if (memory) {
-                this.bookmarkIconMemory.delete(key);
-                this.bookmarkIconMemory.set(key, memory);
-                const accessedAt = Date.now();
-                if (accessedAt - (memory.lastUsedAt || 0) > 60 * 60 * 1000) {
-                    memory.lastUsedAt = accessedAt;
-                    if ('caches' in window) this.bookmarkIconCacheKey(key, 'meta').then(async metaKey => {
-                        const cache = await caches.open(BOOKMARK_ICON_CACHE);
-                        const { blob, ...meta } = memory;
-                        await cache.put(metaKey, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
-                    }).catch(() => {});
-                }
+            const touch = Date.now() - (memory?.lastUsedAt || 0) > 3600000;
+            if (memory && !disk && (!touch || !globalThis.window?.caches)) {
+                if (touch) memory.lastUsedAt = Date.now();
+                this.rememberBookmarkIcon(key, memory);
                 return memory;
             }
-            try {
-                if (!('caches' in window)) return null;
-                const imageKey = await this.bookmarkIconCacheKey(key, 'image');
-                const metaKey = await this.bookmarkIconCacheKey(key, 'meta');
-                if (!imageKey || !metaKey) return null;
-                const cache = await caches.open(BOOKMARK_ICON_CACHE);
-                const [image, meta] = await Promise.all([cache.match(imageKey), cache.match(metaKey)]);
-                const details = meta ? await meta.json() : {};
-                if (!image) {
-                    if (!Object.keys(details).length) return null;
-                    const accessedAt = Date.now();
-                    if (accessedAt - (details.lastUsedAt || 0) > 60 * 60 * 1000) {
-                        details.lastUsedAt = accessedAt;
-                        await cache.put(metaKey, new Response(JSON.stringify(details), { headers: { 'Content-Type': 'application/json' } }));
+            return this.iconStorage(async () => {
+                if (epoch !== this.bookmarkIconCacheEpoch) return null;
+                const fallback = () => epoch === this.bookmarkIconCacheEpoch ? this.bookmarkIconMemory?.get(key) || null : null;
+                try {
+                    if (!globalThis.window?.caches) return fallback();
+                    const metaKey = await this.bookmarkIconCacheKey(key, 'meta');
+                    if (!metaKey) return fallback();
+                    const cache = await caches.open(BOOKMARK_ICON_CACHE);
+                    const meta = await cache.match(metaKey);
+                    const details = meta ? await meta.json() : {};
+                    const image = await cache.match(await this.bookmarkIconCacheKey(key, details.slot === 'next' ? 'next' : 'image'));
+                    if (!image && !meta) return fallback();
+                    const blob = image && await image.blob();
+                    if (epoch !== this.bookmarkIconCacheEpoch) return null;
+                    const now = Date.now();
+                    if (now - (details.lastUsedAt || 0) > 3600000) {
+                        details.lastUsedAt = now;
+                        await cache.put(metaKey, Response.json(details)).catch(() => {});
                     }
-                    return details;
-                }
-                const blob = await image.blob();
-                const accessedAt = Date.now();
-                const record = { blob, type: blob.type || image.headers.get('content-type') || 'image/png', ...details, lastUsedAt: accessedAt };
-                this.rememberBookmarkIcon(key, record);
-                if (accessedAt - (details.lastUsedAt || 0) > 60 * 60 * 1000) {
-                    await cache.put(metaKey, new Response(JSON.stringify({ ...details, lastUsedAt: accessedAt }), { headers: { 'Content-Type': 'application/json' } }));
-                }
-                return record;
-            } catch { return null; }
+                    if (epoch !== this.bookmarkIconCacheEpoch) return null;
+                    const record = blob ? { ...details, blob, type: blob.type || details.type } : details;
+                    this.rememberBookmarkIcon(key, record);
+                    return record;
+                } catch { return fallback(); }
+            });
         }
 
         rememberBookmarkIcon(key, record) {
@@ -147,41 +168,37 @@
             }
         }
 
-        async trimBookmarkIconCache(cache) {
+        trimBookmarkIconCache(cache) {
+            return this.iconStorage(() => this.trimIconStorage(cache));
+        }
+
+        async trimIconStorage(cache) {
             const keys = await cache.keys();
             const records = [];
-            const metas = new Set(keys.filter(key => key.url.endsWith('/meta')).map(key => key.url));
+            const live = new Set();
             for (const metaKey of keys.filter(key => key.url.endsWith('/meta'))) {
-                const imageKey = new Request(metaKey.url.replace(/\/meta$/, '/image'));
                 const response = await cache.match(metaKey);
-                try {
-                    if (!response) {
-                        await cache.delete(metaKey);
-                        await cache.delete(imageKey);
-                        continue;
-                    }
-                    const details = await response.json();
-                    const lastUsedAt = Number(details.lastUsedAt) || 0;
-                    if (details.failure && !details.src && !await cache.match(imageKey) && Date.now() - lastUsedAt > 7 * 86400000) {
-                        await cache.delete(metaKey);
-                        await cache.delete(imageKey);
-                        continue;
-                    }
-                    const image = await cache.match(imageKey);
-                    let imageSize = Number(details.byteSize);
-                    if (!Number.isFinite(imageSize)) {
-                        imageSize = image ? (await image.blob()).size : 0;
-                        details.byteSize = imageSize;
-                        await cache.put(metaKey, new Response(JSON.stringify(details), { headers: { 'Content-Type': 'application/json' } }));
-                    }
-                    records.push({ metaKey, imageKey, imageSize, lastUsedAt });
-                } catch {
-                    await cache.delete(metaKey);
-                    await cache.delete(imageKey);
+                if (!response) continue;
+                let details;
+                try { details = await response.json(); }
+                catch {
+                    // 元数据损坏时保留可恢复的副本。
+                    for (const slot of ['image', 'next']) live.add(metaKey.url.replace(/meta$/, slot));
+                    continue;
                 }
+                const imageKey = new Request(metaKey.url.replace(/meta$/, details.slot === 'next' ? 'next' : 'image'));
+                const lastUsedAt = Number(details.lastUsedAt) || 0;
+                const image = await cache.match(imageKey);
+                if (!image && !details.src && details.failure && Date.now() - lastUsedAt > 7 * 86400000) {
+                    await cache.delete(metaKey);
+                    continue;
+                }
+                live.add(imageKey.url);
+                const imageSize = Number(details.byteSize) || (image ? (await image.blob()).size : 0);
+                records.push({ metaKey, imageKey, imageSize, lastUsedAt });
             }
-            for (const key of keys.filter(item => item.url.endsWith('/image'))) {
-                if (!metas.has(key.url.replace(/\/image$/, '/meta'))) await cache.delete(key);
+            for (const key of keys) {
+                if (/\/(image|next)$/.test(key.url) && !live.has(key.url)) await cache.delete(key);
             }
             records.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
             let bytes = records.reduce((sum, record) => sum + record.imageSize, 0);
@@ -193,44 +210,75 @@
             }
         }
 
-        async writeBookmarkIcon(key, record, { image = true, epoch = this.bookmarkIconCacheEpoch, signal } = {}) {
-            if (epoch !== this.bookmarkIconCacheEpoch || signal?.aborted) return;
-            const previous = this.bookmarkIconMemory.get(key);
-            if (!record.blob && previous?.blob) record = { ...record, blob: previous.blob, type: previous.type };
-            record = { ...record, lastUsedAt: Date.now() };
-            this.rememberBookmarkIcon(key, record);
-            if (!('caches' in window)) return;
-            const store = async () => {
-                const metaKey = await this.bookmarkIconCacheKey(key, 'meta');
-                if (!metaKey || signal?.aborted || epoch !== this.bookmarkIconCacheEpoch) return;
-                const cache = await caches.open(BOOKMARK_ICON_CACHE);
-                if (image && record.blob) {
-                    const imageKey = await this.bookmarkIconCacheKey(key, 'image');
-                    if (signal?.aborted || epoch !== this.bookmarkIconCacheEpoch) return;
-                    await cache.put(imageKey, new Response(record.blob, { headers: { 'Content-Type': record.type || record.blob.type || 'image/png' } }));
+        async writeBookmarkIcon(key, value, { image = true, epoch = this.bookmarkIconCacheEpoch, signal, task } = {}) {
+            const current = () => epoch === this.bookmarkIconCacheEpoch && !signal?.aborted && this.currentIconRequest(task);
+            if (!current()) return;
+            return this.iconStorage(async () => {
+                if (!current()) return;
+                const previous = this.bookmarkIconMemory.get(key);
+                const record = { ...value, lastUsedAt: Date.now() };
+                if (!record.blob && previous?.blob) Object.assign(record, { blob: previous.blob, type: previous.type });
+                const remember = () => { if (current()) this.rememberBookmarkIcon(key, record); };
+                if (!globalThis.window?.caches) return remember();
+                let cache;
+                const store = async () => {
+                    const metaKey = await this.bookmarkIconCacheKey(key, 'meta');
+                    if (!metaKey) return remember();
+                    cache = await caches.open(BOOKMARK_ICON_CACHE);
+                    const existing = await cache.match?.(metaKey);
+                    const before = existing ? await existing.json() : {};
+                    if (!current()) return;
+                    if (task && !task.manual && before.manualAt && before.manualAt >= task.startedAt &&
+                        before.manualAt !== task.seenManualAt) {
+                        task.controller.abort();
+                        return;
+                    }
+                    record.manualAt = task?.manual ? Date.now() : before.manualAt;
+                    const oldSlot = before.slot === 'next' ? 'next' : 'image';
+                    const oldKey = await this.bookmarkIconCacheKey(key, oldSlot);
+                    const old = await cache.match?.(oldKey);
+                    record.slot = oldSlot;
+                    if (image && record.blob) {
+                        // 两个位置交替写入。仅 meta 的原子替换使新图片生效。
+                        record.slot = oldSlot === 'image' ? 'next' : 'image';
+                        const target = await this.bookmarkIconCacheKey(key, record.slot);
+                        if (!current()) return;
+                        await cache.put(target, new Response(record.blob, { headers: { 'Content-Type': record.type || record.blob.type || 'image/png' } }));
+                    } else if (old && !record.blob) {
+                        record.blob = await old.blob();
+                        record.type = record.blob.type;
+                    }
+                    if (!current()) return;
+                    const { blob, ...meta } = record;
+                    meta.byteSize = blob?.size || 0;
+                    await cache.put(metaKey, Response.json(meta));
+                    if (!current()) {
+                        if (existing) await cache.put(metaKey, Response.json(before));
+                        else await cache.delete(metaKey);
+                        return;
+                    }
+                    remember();
+                    if (old && oldSlot !== record.slot) await cache.delete(oldKey).catch(() => {});
+                    if (!this.bookmarkIconTrimTimer) {
+                        this.bookmarkIconTrimTimer = setTimeout(() => {
+                            this.bookmarkIconTrimTimer = null;
+                            if (epoch === this.bookmarkIconCacheEpoch) this.trimBookmarkIconCache(cache).catch(() => {});
+                        }, 500);
+                    }
+                };
+                try { await store(); }
+                catch (error) {
+                    if (error.name === 'QuotaExceededError' && cache && current()) {
+                        try { await this.trimIconStorage(cache); await store(); return; } catch {}
+                    }
+                    // 存储不可用时仍支持本次页面，已提交的磁盘记录不变。
+                    remember();
                 }
-                if (signal?.aborted || epoch !== this.bookmarkIconCacheEpoch) return;
-                const { blob, ...meta } = record;
-                meta.byteSize = record.blob?.size || record.byteSize || 0;
-                await cache.put(metaKey, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
-                if (!this.bookmarkIconTrimTimer) {
-                    this.bookmarkIconTrimTimer = setTimeout(() => {
-                        this.bookmarkIconTrimTimer = null;
-                        if (epoch === this.bookmarkIconCacheEpoch) this.trimBookmarkIconCache(cache).catch(() => {});
-                    }, 500);
-                }
-            };
-            try { await store(); }
-            catch (error) {
-                if (error.name !== 'QuotaExceededError' || signal?.aborted || epoch !== this.bookmarkIconCacheEpoch) return;
-                try {
-                    await this.trimBookmarkIconCache(await caches.open(BOOKMARK_ICON_CACHE));
-                    await store();
-                } catch { /* Cache Storage/quota errors fall back to memory and browser image loading. */ }
-            }
+            });
         }
 
         async markBookmarkIconFailure(task, error) {
+            if (!this.currentIconRequest(task)) return;
             const previous = await this.readBookmarkIcon(task.key);
             const previousFailures = previous?.strategyVersion === BOOKMARK_ICON_STRATEGY ? previous.failureCount || 0 : 0;
             const failureCount = error?.throttled ? previousFailures : previousFailures + 1;
@@ -238,7 +286,7 @@
             const delay = error?.retryAfterMs ?? Math.round(delays[Math.min(failureCount - 1, delays.length - 1)] * (0.9 + Math.random() * 0.2));
             const nextRetryAt = Date.now() + delay;
             this.retryVisibleIcons(task, nextRetryAt);
-            await this.writeBookmarkIcon(task.key, { ...(previous || {}), nextCheckAt: nextRetryAt, nextRetryAt, failureCount, failure: error?.throttled ? 'rate-limit' : 'fetch', strategyVersion: BOOKMARK_ICON_STRATEGY }, { image: false, epoch: task.epoch });
+            await this.writeBookmarkIcon(task.key, { ...(previous || {}), nextCheckAt: nextRetryAt, nextRetryAt, failureCount, failure: error?.throttled ? 'rate-limit' : 'fetch', strategyVersion: BOOKMARK_ICON_STRATEGY }, { image: false, task, epoch: task.epoch });
         }
 
         retryVisibleIcons(task, at) {
@@ -291,6 +339,15 @@
             }
         }
 
+        canRediscoverIcon(address, custom) {
+            if (custom?.trim()) return false;
+            try {
+                const url = new URL(address);
+                return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password &&
+                    !url.port && !this.bookmarkIconIsPrivate(url);
+            } catch { return false; }
+        }
+
         bookmarkIconIsPrivate(url) {
             const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
             if (!host.includes('.') || /(?:^|\.)(?:localhost|local|lan|internal|home|home\.arpa)$/.test(host)) return true;
@@ -332,7 +389,7 @@
         }
 
         async showBookmarkIconRecord(task, record) {
-            if (!record?.blob || task.controller?.signal.aborted) return;
+            if (!record?.blob || task.controller?.signal.aborted || !this.currentIconRequest(task)) return;
             this.bookmarkIconDisplayed ??= new WeakMap();
             for (const img of task.images || []) {
                 if (!img.isConnected || this.bookmarkIconDisplayed.get(img) === record.blob) continue;
@@ -393,9 +450,9 @@
 
         async saveDirectIcon(task, src, cached, refresh) {
             const signal = task.controller.signal;
-            if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            if (signal.aborted || !this.currentIconRequest(task)) throw new DOMException('Aborted', 'AbortError');
             if (!refresh && cached?.src === src && cached.nextCheckAt > Date.now() && !cached.failure) return cached;
-            const options = { epoch: task.epoch, signal };
+            const options = { task, epoch: task.epoch, signal };
             const record = { src, source: 'browser', strategyVersion: BOOKMARK_ICON_STRATEGY,
                 nextCheckAt: Date.now() + 30 * 86400000 };
             // 先显示已命中的地址。只读取这一张，跨域不可读时不代理内网或自定义地址。
@@ -403,7 +460,10 @@
                 for (const img of task.images || []) if (img.isConnected) this.bookmarkIconImage(img, src);
                 await this.writeBookmarkIcon(task.key, record, { ...options, image: false });
             }
-            if (typeof globalThis.window?.fetch !== 'function') return record;
+            if (typeof globalThis.window?.fetch !== 'function') {
+                if (refresh) throw Error('无法重新获取图片');
+                return record;
+            }
             try {
                 const response = await fetch(src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
                     redirect: 'error', cache: refresh || cached ? 'no-store' : 'default', signal: task.controller.fetchSignal });
@@ -412,17 +472,24 @@
                 const bytes = await this.readBookmarkIconBytes(response, signal);
                 const blob = new Blob([bytes], { type });
                 await this.validateBookmarkIconBlob(blob, signal);
-                const saved = { ...record, type, blob, validatedAt: new Date().toISOString() };
+                const saved = { ...record, access: 'readable', type, blob, validatedAt: new Date().toISOString() };
                 await this.writeBookmarkIcon(task.key, saved, options);
                 return saved;
             } catch (error) {
-                if (signal.aborted || cached?.blob || refresh) throw error;
-                return record;
+                if (signal.aborted || !this.currentIconRequest(task)) throw error;
+                if (!(error instanceof TypeError) || new URL(src).origin === globalThis.location?.origin) throw error;
+                // 图片元素已成功，CORS 只限制读取，不能据此判断内容更新或站点失败。
+                const address = { ...record, access: 'display-only' };
+                await this.writeBookmarkIcon(task.key, address, { ...options, image: false });
+                return address;
             }
         }
 
         async loadAutomaticBookmarkIcon(task, { refresh = false } = {}) {
+            if (!task.startedAt) this.beginIconRequest(task);
+            if (!task.manual && this.iconRefreshPending?.has(task.key)) await this.iconRefreshPending.get(task.key);
             const cached = await this.readBookmarkIcon(task.key);
+            task.seenManualAt ??= cached?.manualAt;
             const fresh = Math.max(cached?.nextCheckAt || 0, cached?.nextRetryAt || 0) > Date.now();
             if (!refresh && fresh && (cached?.blob || (cached?.failure && cached.strategyVersion === BOOKMARK_ICON_STRATEGY))) return cached;
             if (!navigator.onLine) { if (refresh) throw Error('离线'); return cached; }
@@ -448,20 +515,17 @@
         }
 
         async fetchBookmarkIcon(task, { refresh = false } = {}) {
+            if (!task.startedAt) this.beginIconRequest(task);
+            if (!task.manual && this.iconRefreshPending?.has(task.key)) await this.iconRefreshPending.get(task.key);
             const cached = await this.readBookmarkIcon(task.key);
+            task.seenManualAt ??= cached?.manualAt;
             if (!refresh && (cached?.blob || (cached?.failure && cached.strategyVersion === BOOKMARK_ICON_STRATEGY)) && Math.max(cached?.nextCheckAt || 0, cached?.nextRetryAt || 0) > Date.now()) return cached;
             if (cached?.blob) await this.showBookmarkIconRecord(task, cached);
             if (!navigator.onLine) { if (refresh) throw Error('离线'); return cached; }
-            if (this.bookmarkIconIsPrivate(task.url) || task.url.port || (task.mode && task.mode !== 'auto')) throw Error('仅允许公网自动图标');
+            if (!this.canRediscoverIcon(task.url.href) || (task.mode && task.mode !== 'auto')) throw Error('仅允许公网自动图标');
             const hash = await this.bookmarkIconHash(task.key);
             return this.withBookmarkIconLock(hash, task.controller.fetchSignal || task.controller.signal, async () => {
-                if ('caches' in (globalThis.window || {}) && this.bookmarkIconMemory?.has(task.key)) {
-                    this.bookmarkIconMemoryBytes -= this.bookmarkIconMemory.get(task.key).blob?.size || 0;
-                    this.bookmarkIconMemory.delete(task.key);
-                }
-                const persisted = await this.readBookmarkIcon(task.key);
-                const latest = cached?.blob && !persisted?.blob ? cached : persisted || cached;
-                if (latest === cached && cached?.blob && this.bookmarkIconMemory) this.rememberBookmarkIcon(task.key, cached);
+                const latest = await this.readBookmarkIcon(task.key, true) || cached;
                 if (!refresh && (latest?.blob || (latest?.failure && latest.strategyVersion === BOOKMARK_ICON_STRATEGY)) && Math.max(latest?.nextCheckAt || 0, latest?.nextRetryAt || 0) > Date.now()) return latest;
                 const origin = task.url.origin;
                 const endpoint = new URL('/api/icon', location.origin);
@@ -484,7 +548,7 @@
                     delete record.failure;
                     delete record.failureCount;
                     delete record.nextRetryAt;
-                    await this.writeBookmarkIcon(task.key, record, { image: false, epoch: task.epoch, signal: task.controller.signal });
+                    await this.writeBookmarkIcon(task.key, record, { image: false, task, epoch: task.epoch, signal: task.controller.signal });
                     return record;
                 }
                 if (!response.ok || response.type === 'opaque') {
@@ -510,7 +574,7 @@
                 delete record.failure;
                 delete record.failureCount;
                 delete record.nextRetryAt;
-                await this.writeBookmarkIcon(task.key, record, { epoch: task.epoch, signal: task.controller.signal });
+                await this.writeBookmarkIcon(task.key, record, { task, epoch: task.epoch, signal: task.controller.signal });
                 return record;
             });
         }
@@ -572,7 +636,10 @@
 
         async loadDirectBookmarkIcon(task, { refresh = false } = {}) {
             const url = task.url;
+            if (!task.startedAt) this.beginIconRequest(task);
+            if (!task.manual && this.iconRefreshPending?.has(task.key)) await this.iconRefreshPending.get(task.key);
             const cached = await this.readBookmarkIcon(task.key);
+            task.seenManualAt ??= cached?.manualAt;
             if (!refresh && (cached?.blob || (cached?.failure && cached.strategyVersion === BOOKMARK_ICON_STRATEGY)) && Math.max(cached?.nextCheckAt || 0, cached?.nextRetryAt || 0) > Date.now()) return cached;
             if (cached?.blob) await this.showBookmarkIconRecord(task, cached);
             if (task.controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -591,7 +658,7 @@
                     const bytes = await this.readBookmarkIconBytes(response, task.controller.signal);
                     const record = { blob: new Blob([bytes], { type: response.headers.get('content-type') }), type: response.headers.get('content-type'), nextCheckAt: Date.now() + 30 * 86400000 };
                     await this.validateBookmarkIconBlob(record.blob, task.controller.signal);
-                    await this.writeBookmarkIcon(task.key, record, { epoch: task.epoch, signal: task.controller.signal });
+                    await this.writeBookmarkIcon(task.key, record, { task, epoch: task.epoch, signal: task.controller.signal });
                     return record;
                 }
             }
@@ -614,7 +681,7 @@
                                 const bytes = await this.readBookmarkIconBytes(response, task.controller.signal);
                                 const record = { blob: new Blob([bytes], { type }), type, nextCheckAt: Date.now() + 30 * 86400000 };
                                 await this.validateBookmarkIconBlob(record.blob, task.controller.signal);
-                                await this.writeBookmarkIcon(task.key, record, { epoch: task.epoch, signal: task.controller.signal });
+                                await this.writeBookmarkIcon(task.key, record, { task, epoch: task.epoch, signal: task.controller.signal });
                                 return record;
                             }
                             continue;
@@ -646,7 +713,7 @@
             if (this.bookmarkIconQueue.length >= BOOKMARK_ICON_MAX_QUEUE) { img.dataset.iconState = 'waiting'; return; }
             const budget = mode === 'auto' ? 25000 : mode === 'local' ? 8000 : 3000;
             const task = { key, url, mode, priority, images: new Set([img]), controller: this.bookmarkIconController(), budget };
-            task.epoch = this.bookmarkIconCacheEpoch;
+            this.beginIconRequest(task);
             this.bookmarkIconTasks.set(key, task);
             this.bookmarkIconImageTasks.set(img, task);
             img.dataset.iconState = 'queued';
@@ -663,7 +730,7 @@
                 const result = await this.withBookmarkIconTimeout(task, () => task.mode === 'auto'
                     ? this.loadAutomaticBookmarkIcon(task)
                     : this.loadDirectBookmarkIcon(task));
-                if (task.controller.signal.aborted) return;
+                if (task.controller.signal.aborted || !this.currentIconRequest(task)) return;
                 if (!navigator.onLine && !result?.blob) { for (const img of task.images) img.dataset.iconState = 'failed'; return; }
                 if (result?.nextRetryAt > Date.now() || result?.stale) this.retryVisibleIcons(task, result.nextRetryAt || result.nextCheckAt);
                 if (result?.blob) await this.showBookmarkIconRecord(task, result);
@@ -682,6 +749,7 @@
                     }
                 }
             } catch (error) {
+                if (!this.currentIconRequest(task)) return;
                 const state = error.name === 'AbortError' && !task.expired ? 'waiting' : 'failed';
                 for (const img of task.images) if (img.dataset.iconState !== 'loaded') img.dataset.iconState = state;
                 if (navigator.onLine && (error.name !== 'AbortError' || task.expired)) {
@@ -691,7 +759,7 @@
                 clearTimeout(task.timeout);
                 if (this.bookmarkIconTasks.get(task.key) === task) this.bookmarkIconTasks.delete(task.key);
                 this.bookmarkIconActive--;
-                if (task.controller.signal.aborted) for (const img of task.images) if (img.isConnected && img.dataset.iconState !== 'loaded') img.dataset.iconState = task.expired ? 'failed' : 'waiting';
+                if (task.controller.signal.aborted) for (const img of task.images) if (this.bookmarkIconImageTasks.get(img) === task && img.isConnected && img.dataset.iconState !== 'loaded') img.dataset.iconState = task.expired ? 'failed' : 'waiting';
                 this.pumpBookmarkIcons();
                 this.fillBookmarkIconQueue();
             }
@@ -785,7 +853,8 @@
             this.pauseBookmarkIcons();
             this.bookmarkIconMemory.clear();
             this.bookmarkIconMemoryBytes = 0;
-            try { if ('caches' in window) await caches.delete(BOOKMARK_ICON_CACHE); }
+            this.iconGenerations?.clear();
+            try { if ('caches' in window) await this.iconStorage(() => caches.delete(BOOKMARK_ICON_CACHE)); }
             catch { this.showToast('内存已清除，本机图标缓存删除失败', 'error'); return; }
             this.showToast('本机图标缓存已清除');
             this.renderGrid();
@@ -798,12 +867,14 @@
             }
         }
 
-        async refreshBookmarkIcon(bookmark, surface, rediscover = false) {
+        async refreshBookmarkIcon(bookmark, surface, rediscover = false, detailed = false) {
             const controller = this.bookmarkIconController();
             (this.manualBookmarkIcons ??= new Map()).set(controller, surface);
             try {
                 const message = await this.refreshBookmarkIconSource(bookmark, controller, rediscover);
-                return controller.cancelled ? null : message;
+                // 已打开的旧核心以空串识别成功。
+                if (controller.cancelled) return null;
+                return !detailed && message?.success ? '' : message;
             } finally {
                 this.manualBookmarkIcons.delete(controller);
             }
@@ -814,23 +885,30 @@
             try { url = new URL(bookmark.iconUrl || bookmark.url); } catch { return '图标地址无效'; }
             if (navigator.onLine === false) return '当前离线，无法刷新图标';
             const mode = bookmark.iconUrl ? 'custom' : this.bookmarkIconIsPrivate(url) ? 'local' : 'auto';
-            if (rediscover && (mode !== 'auto' || url.port || !['http:', 'https:'].includes(url.protocol))) {
+            if (rediscover && (mode !== 'auto' || !this.canRediscoverIcon(bookmark.url, bookmark.iconUrl))) {
                 return '服务端重新发现仅支持公网默认端口的自动图标';
             }
             const key = mode + ':' + (mode === 'custom' ? url.href : url.origin);
             const task = { key, url, mode, controller, images: new Set(), epoch: this.bookmarkIconCacheEpoch,
                 deadline: Date.now() + (mode === 'auto' ? 25000 : mode === 'local' ? 8000 : 3000) };
-            const previous = await this.readBookmarkIcon(key);
+            const previous = await this.readBookmarkIcon(key, true);
             this.bookmarkIconCooldown ??= new Map();
-            if (Math.max(this.bookmarkIconCooldown.get(key) || 0, previous?.nextRetryAt || 0) > Date.now()) return '图标刷新冷却中，请稍后重试';
+            if (Math.max(this.bookmarkIconCooldown.get(key) || 0, (previous?.failure === 'rate-limit' ? previous.nextRetryAt : 0) || 0) > Date.now()) return '图标刷新冷却中，请稍后重试';
             for (const [id, until] of this.bookmarkIconCooldown) if (until <= Date.now()) this.bookmarkIconCooldown.delete(id);
             this.bookmarkIconCooldown.set(key, Date.now() + 60000);
+            if (controller.signal.aborted || task.epoch !== this.bookmarkIconCacheEpoch) return null;
+            this.beginIconRequest(task, true);
+            this.iconRefreshPending ??= new Map();
+            let settle;
+            const pending = new Promise(resolve => { settle = resolve; });
+            this.iconRefreshPending.set(key, pending);
             try {
                 const result = await this.withBookmarkIconTimeout(task, () => rediscover
                     ? this.fetchBookmarkIcon(task, { refresh: true })
                     : mode === 'auto'
                     ? this.loadAutomaticBookmarkIcon(task, { refresh: true })
                     : this.loadDirectBookmarkIcon(task, { refresh: true }));
+                if (!this.currentIconRequest(task)) return null;
                 if ((!result?.blob && !result?.src) || result.stale) throw Error('未取得图标');
                 if (!result.blob) return { success: '图标已重新加载，无法比较内容' };
                 if (!previous?.blob) return { success: '已获取图标' };
@@ -842,6 +920,9 @@
                 if (error.name !== 'AbortError' || task.expired) await this.markBookmarkIconFailure(task, error);
                 if (error.throttled) return '图标刷新冷却中，请稍后重试';
                 return previous?.blob || previous?.src ? '图标刷新失败，已保留当前图标' : '图标刷新失败';
+            } finally {
+                settle();
+                if (this.iconRefreshPending.get(key) === pending) this.iconRefreshPending.delete(key);
             }
         }
 

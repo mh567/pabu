@@ -306,7 +306,10 @@ for(const late of [false,true]) test('批量暂停后重新核码，复用原文
                     await captureDialog(s,'paused-'+width);
                 }
             }
+            const oldCode = await s.evaluate(()=>RtcTransfer.code);
             await s.click('[data-action=queue-retry]');
+            await s.waitForFunction(old=>RtcTransfer.code && RtcTransfer.code!==old,oldCode);
+            assert.equal(await s.locator('[data-action=send]').count(),0);
         } else {
             await r.click('[data-action=resume-file]');
             await s.locator('[data-action=send]').waitFor();
