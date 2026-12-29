@@ -189,6 +189,7 @@ tests/helpers/relay-download.cjs
 tests/helpers/rtc-capacity.cjs
 tests/helpers/rtc-clock.cjs
 tests/helpers/rtc-pairs.cjs
+tests/helpers/server-owner.cjs
 tests/helpers/transfer-audit.cjs
 tests/helpers/transfer-checks.cjs
 tests/helpers/transfer-host.cjs
@@ -199,6 +200,7 @@ tests/homepage-material.test.js
 tests/icon-http-handler.test.js
 tests/icon-http.test.js
 tests/icon-service.test.js
+tests/installation.test.js
 tests/login-guard.test.js
 tests/navigation-checkpoint.test.js
 tests/navigation-http.test.js
@@ -215,6 +217,7 @@ tests/rtc-review.test.js
 tests/rtc-session.test.js
 tests/rtc-ui.test.js
 tests/rtc-v2.test.js
+tests/run-node.sh
 tests/session.test.js
 tests/share-code.test.js
 tests/share-guards.test.js
