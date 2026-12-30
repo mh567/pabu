@@ -26,7 +26,7 @@ test('080 fixed '+scenario,()=>withSite('recovery',async(site,launch)=>{
             await window.app.ensureRtcTransfer();
             const rtc=window.RtcTransfer;
             rtc.directOnly=true;
-            window.hits={reads:0,start:0,received:0,result:0};
+            window.hits={reads:0,ranges:[],messages:[],start:0,received:0,result:0};
             if(scenario!=='receipt') return;
             const original=window.fetch;
             window.fetch=async function(url,options){
@@ -58,7 +58,11 @@ test('080 fixed '+scenario,()=>withSite('recovery',async(site,launch)=>{
     const code=await s.evaluate(async()=>{
         const file=new File([new Uint8Array(65537).fill(42)],'fixture.bin');
         const slice=file.slice.bind(file);
-        file.slice=(...args)=>{window.hits.reads++;return slice(...args);};
+        file.slice=(...args)=>{
+            window.hits.reads++;
+            window.hits.ranges.push(args);
+            return slice(...args);
+        };
         await window.app.shareFile(file);
         return window.RtcTransfer.code;
     });
@@ -97,6 +101,13 @@ test('080 fixed '+scenario,()=>withSite('recovery',async(site,launch)=>{
         await pair(next);
     }
     const current=await r.evaluate(()=>window.RtcTransfer.code);
+    if(scenario==='receipt')await s.evaluate(()=>{
+        const dc=window.RtcTransfer.dc,send=dc.send.bind(dc);
+        dc.send=data=>{
+            send(data);
+            if(typeof data!=='string')window.hits.messages.push(data.byteLength);
+        };
+    });
     const [download]=await Promise.all([r.waitForEvent('download'),s.tap('[data-action=send]')]);
     const file=process.env.OUT+'/saved.bin';
     await download.saveAs(file);
@@ -106,7 +117,17 @@ test('080 fixed '+scenario,()=>withSite('recovery',async(site,launch)=>{
     if(scenario==='receipt'){
         const left=await s.evaluate(()=>window.hits), right=await r.evaluate(()=>window.hits);
         assert.equal(left.start,2);
-        assert.equal(left.reads,5);
+        // 首片单读，随后两片可以合读。重试登记不得重复读取或重复发送。
+        assert.equal(left.reads,left.ranges.length);
+        assert.ok(left.reads===4 || left.reads===5);
+        let end=0;
+        for(const [start,stop] of left.ranges){
+            assert.equal(start,end);
+            assert.ok(stop>start && stop-start<=32768);
+            end=stop;
+        }
+        assert.equal(end,65537);
+        assert.deepEqual(left.messages,[16384,16384,16384,16384,1]);
         assert.equal(right.received,2);
         assert.equal(right.result,1);
         log('replayed',{left,right});

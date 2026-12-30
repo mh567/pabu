@@ -12,6 +12,7 @@
     //
     // 兼容发送每次读取一至两片，只预读下一批。每片仍单独检查背压和协商上限。
     const CHUNK_SIZE = 16 * 1024;
+    const FIXED_WRITE_MAX = 128 * 1024;
     const DISK_BUDGET = 4 * 1024 * 1024;
     // 按固定字节边界计算 SHA-256 链，独立于两端实际消息长度。
     const HASH_BLOCK = 1024 * 1024;
@@ -86,6 +87,9 @@
     const WRITE_BATCH_BYTES = WRITE_BATCH_CHUNKS * CHUNK_SIZE;
     const BUFFER_HIGH = 1024 * 1024;
     const BUFFER_LOW = 256 * 1024;
+    // 已收到写入反馈时，优先维持三批反馈量。反馈变慢后恢复使用完整额度。
+    const DISK_PACE_BYTES = 768 * 1024;
+    const DISK_PACE_MS = 8;
     const BUFFER_STALL_MS = 90000;
     const STATS_INTERVAL_MS = 1000;
     const ICE_TIMEOUT_MS = 25000;
@@ -388,7 +392,26 @@
                 serverErrors:[],selected:null};
             this.trace = { ice, origin: performance.now(), at: 0, stages: {}, paths: [], wait: {},
                 suspendedMs:0, resumeCheckMs:0, peak: 0, overlap: 0, written: 0, failures: 0 };
+            this.beginFileMetrics();
             this.mark('paired');
+        }
+
+        // 仅在本页显式启用。每个文件单独汇总，不持有文件、连接或原始样本。
+        beginFileMetrics() {
+            if (!this.trace) return;
+            this.trace.metrics = this.measurePerformance === true ? {
+                readEmptyMs:0, digestMs:0, diskWriteMs:0, writes:0, interrupted:0,
+                firstChunkBytes:null, maxGapMs:null, lastChunkAt:null, closeMs:null
+            } : null;
+        }
+
+        noteChunk(bytes) {
+            const m = this.trace?.metrics;
+            if (!m) return;
+            const now = this.traceTime();
+            if (m.lastChunkAt !== null) m.maxGapMs = Math.max(m.maxGapMs || 0,now-m.lastChunkAt);
+            m.firstChunkBytes ??= bytes;
+            m.lastChunkAt = now;
         }
 
         noteCandidates(side,message) {
@@ -423,10 +446,13 @@
                 const ms = now - t.since;
                 t.wait[t.reason] = (t.wait[t.reason] || 0) + ms;
                 if (t.multiple) t.overlap += ms;
+                if (t.metrics && t.readEmpty) t.metrics.readEmptyMs += ms;
             }
-            const active = ['paused', 'connection', 'credit', 'buffer', 'read'].filter(k => flags?.[k]);
+            const active = ['paused', 'connection', 'credit', 'buffer', 'pace', 'read'].filter(k => flags?.[k]);
             t.reason = flags && (active[0] || 'sending');
             t.multiple = active.length > 1;
+            // 只按开始等待时的排队量分类，不推断等待全程的网络空闲时间。
+            if (t.metrics) t.readEmpty = t.reason === 'read' && this.dc?.bufferedAmount === 0;
             t.since = now;
         }
 
@@ -445,6 +471,8 @@
             };
             const {stages, paths, wait, peak, overlap, written, failures, first, last} = this.trace;
             return JSON.parse(JSON.stringify({stages, paths, wait, peak, overlap, written, failures,
+                stripeBytes:this.trace.stripeBytes, stripeOffset:this.trace.stripeOffset,
+                performanceV1:this.trace.metrics || undefined,
                 writeMs:summary(this.trace.writeMs), feedbackMs:summary(this.trace.feedbackMs),
                 interruptedWriteMs:summary(this.trace.interruptedWriteMs),
                 interruptedFeedbackMs:summary(this.trace.interruptedFeedbackMs),
@@ -1566,7 +1594,8 @@
             f.queuedBytes = 0;
             for (const data of backlog) {
                 if (!this.owns(f) || this.finished) return;
-                this.onChannelMessage(data);
+                if (data.secondary) this.onChannelMessage(data.secondary,1);
+                else this.onChannelMessage(data);
             }
             if (this.owns(f) && !this.finished && this.mode === 'receive' && f.mode === 'disk') {
                 this.credit(f);
@@ -1590,6 +1619,7 @@
             this.clearSaveWait();
             this.releaseReceiveResources();
             this.sentBytes = this.receivedBytes = this.lastProgressAt = 0;
+            this.beginFileMetrics();
             this.metaAccepted = this.finishing = this.started = this.transferring = false;
             this.expected = null;
             if (this.mode === 'send') {
@@ -1651,7 +1681,8 @@
                     f.phase = 'manifest';
                     this.paint({file:this.file,verify:this.sas,items:batch.items,status:'请核对确认码，确认后向对方发送文件清单',
                         buttons:[{label:'核码并发送清单',action:'manifest',primary:true},{label:'取消',action:'cancel'}]});
-                } else this.sendFrame('prepare',{size:f.size,...(f.hashOffered ? {hash:HASH_VERSION} : {})});
+                } else this.sendFrame('prepare',{size:f.size,...(f.hashOffered ? {hash:HASH_VERSION} : {}),
+                    ...(this.config?.dual && !batch && f.size >= 32*1024*1024 ? {trickle:1,adaptive:1} : {})});
             }
             if (this.earlyPrepare) {
                 const early = this.earlyPrepare;
@@ -1750,6 +1781,238 @@
             }
         }
 
+        canStripe(f) {
+            return this.config?.dual === true && !this.link.batch && f.mode === 'disk' &&
+                !!f.digest && !f.saved && !f.resume && f.size >= 32 * 1024 * 1024 &&
+                this.resolveChunkSize() === CHUNK_SIZE;
+        }
+
+        lanePeer(poolSize) {
+            return new RTCPeerConnection({
+                iceCandidatePoolSize:poolSize,
+                iceServers:(this.config.iceServers || []).filter(s=>/^stuns?:/i.test(s.urls))
+            });
+        }
+
+        releasePool(f) {
+            clearTimeout(f.poolTimer);
+            f.pool?.close();
+            f.pool = null;
+        }
+
+        prewarmLane(f) {
+            // 本地预收集不发信令、不读文件，也不启动四秒协商计时。
+            if (!f.trickle || !this.owns(f) || f.paused || f.pool) return;
+            try {
+                const pc = f.pool = this.lanePeer(1);
+                f.poolTimer = setTimeout(()=>{
+                    if (f.pool === pc) this.releasePool(f);
+                },30000);
+            } catch { /* 不支持候选池的浏览器在确认后正常建连。 */ }
+        }
+
+        closeLane(f) {
+            this.releasePool(f);
+            const lane = f.lane;
+            if (!lane) return;
+            f.lane = null;
+            clearTimeout(lane.timer);
+            lane.resolve(false);
+            lane.pc?.close();
+        }
+
+        // 仅通过已核码的主通道交换第二个 DTLS 连接的描述。副通道不使用 TURN。
+        openLane(f) {
+            const lane = f.lane = {next:[0,CHUNK_SIZE],bytes:[0,0]};
+            lane.ready = new Promise(resolve => { lane.resolve = resolve; });
+            const current = () => this.owns(f) && f.lane === lane && !this.finished;
+            const lost = lane.fail = () => {
+                if (!current() || lane.failed) return;
+                if (this.mode === 'receive' && !lane.accepted && !f.paused) {
+                    try { this.sendFrame('stripe-decline',{}); } catch { /* 发送方仍有超时回退。 */ }
+                }
+                lane.failed = true;
+                lane.resolve(false);
+                if (lane.active && f.phase === 'body' &&
+                    (this.mode === 'send' || lane.next[1] < f.size))
+                    this.onConnectionFailed('并行连接中断，请重新配对',true);
+            };
+            lane.arm = () => {
+                lane.timer = setTimeout(() => {
+                    if (current() && !lane.active) lost();
+                },4000);
+            };
+            if (this.mode === 'receive') lane.arm();
+            try {
+                clearTimeout(f.poolTimer);
+                const pc = lane.pc = f.pool || this.lanePeer(0);
+                f.pool = null;
+                if (f.trickle) {
+                    let count = 0;
+                    pc.onicecandidate = ({candidate}) => {
+                        if (!current() || !lane.signaled || lane.failed || lane.accepted || f.paused ||
+                            !candidate?.candidate || candidate.type === 'relay' || count >= 32) return;
+                        try {
+                            const frame = this.encodeFrame('stripe-ice',{candidate:candidate.candidate});
+                            if (new TextEncoder().encode(frame).length > 2048) return;
+                            f.dc.send(frame);
+                            count++;
+                        } catch { lost(); }
+                    };
+                }
+                const dc = lane.dc = pc.createDataChannel('pabu-stripe-1',{ordered:true,negotiated:true,id:0});
+                dc.binaryType = 'arraybuffer';
+                dc.bufferedAmountLowThreshold = BUFFER_LOW;
+                dc.onclose = dc.onerror = lost;
+                pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') lost(); };
+                dc.onopen = () => {
+                    if (!current() || lane.failed) return;
+                    if (pc.sctp?.maxMessageSize > 0 && pc.sctp.maxMessageSize < CHUNK_SIZE) return lost();
+                    if (this.mode === 'receive') {
+                        lane.accepted = true;
+                        clearTimeout(lane.timer);
+                        try { dc.send(f.id); } catch { lost(); }
+                    }
+                };
+                dc.onmessage = ({data}) => {
+                    if (!current()) return;
+                    if (this.mode === 'send') {
+                        if (data !== f.id || lane.accepted) return lost();
+                        lane.accepted = true;
+                        lane.resolve(true);
+                    } else if (lane.accepted && typeof data !== 'string') {
+                        this.onChannelMessage(data,1);
+                    } else lost();
+                };
+            } catch { lost(); }
+            return lane;
+        }
+
+        async prepareOffer(f,lane) {
+            const offer = await lane.pc.createOffer();
+            if (this.owns(f) && f.lane === lane && !lane.failed) await lane.pc.setLocalDescription(offer);
+        }
+
+        async describeLane(f,lane,offer) {
+            const pc = lane.pc;
+            const valid = () => this.owns(f) && f.lane === lane && !lane.failed;
+            try {
+                if (!valid()) return;
+                if (offer === undefined) {
+                    await (lane.offer || this.prepareOffer(f,lane));
+                } else {
+                    lane.remote = this.remoteLane(pc,'offer',offer);
+                    await lane.remote;
+                    if (!valid()) return;
+                    const answer = await pc.createAnswer();
+                    if (!valid()) return;
+                    await pc.setLocalDescription(answer);
+                }
+                // 旧端只接收一次描述。新版先发含已有候选的 SDP，再增量传递新候选。
+                for (let i=0; !f.trickle && valid() && i<20 && pc.iceGatheringState!=='complete'; i++) await delay(25);
+                if (!valid() || f.paused) throw Error();
+                this.sendFrame(offer === undefined ? 'stripe-offer' : 'stripe-answer',{sdp:pc.localDescription.sdp});
+                lane.signaled = true;
+            } catch {
+                if (valid()) lane.fail();
+            }
+        }
+
+        remoteLane(pc,type,sdp) {
+            if (typeof sdp !== 'string' || (sdp.match(/^m=/gm)||[]).length !== 1 ||
+                !/^m=application /m.test(sdp) || /\btyp relay\b/i.test(sdp)) throw Error('副连接描述无效');
+            return pc.setRemoteDescription({type,sdp});
+        }
+
+        async startStripes(f) {
+            const lane = f.lane || this.openLane(f);
+            lane.arm();
+            this.describeLane(f,lane);
+            const ready = await lane.ready;
+            while (this.owns(f) && f.paused) await f.barrier;
+            if (!this.owns(f) || f.lane !== lane) return;
+            clearTimeout(lane.timer);
+            if (this.fingerprints() !== f.fingerprints) throw Error('配对已变更');
+            if (!ready || lane.failed || lane.dc.readyState !== 'open') {
+                this.closeLane(f);
+                if (!f.adaptive) this.sendFrame('stripe-single',{});
+                return;
+            }
+            if (f.adaptive) {
+                lane.join = true;
+                return;
+            }
+            this.trace.stripeBytes = lane.bytes;
+            lane.active = true;
+            this.sendFrame('stripe-start',{});
+        }
+
+        // 主路上的切换帧与前缀同序。只在偶数片前同步提交，不能在 permit 等待中换通道。
+        joinLane(f) {
+            const lane = f.lane;
+            if (!lane?.join || lane.failed || this.sentBytes % (2*CHUNK_SIZE) ||
+                f.size-this.sentBytes < 2*CHUNK_SIZE || lane.dc.readyState !== 'open') return;
+            if (this.fingerprints() !== f.fingerprints) throw Error('配对已变更');
+            this.sendFrame('stripe-start',{offset:this.sentBytes});
+            lane.join = false;
+            lane.active = true;
+            lane.bytes[0] = this.sentBytes;
+            this.trace.stripeOffset = this.sentBytes;
+            this.trace.stripeBytes = lane.bytes;
+        }
+
+        // 按接收片间隔采样，避免把均匀的低带宽误判成反复停顿。
+        observeDelivery(f,now) {
+            if (f.requestLane) return;
+            if (f.deliveryEpoch !== f.freezeCount) {
+                f.deliveryEpoch = f.freezeCount;
+                f.sampleAfter = now+1000;
+                f.delivery = null;
+            }
+            if (now < f.sampleAfter) return;
+            const w = f.delivery;
+            if (!w) {
+                f.delivery = {start:now,last:now,count:0,largest:0,second:0};
+                return;
+            }
+            const gap = now-w.last;
+            w.last = now;
+            w.count++;
+            w.second = Math.max(w.second,Math.min(w.largest,gap));
+            w.largest = Math.max(w.largest,gap);
+            const ms = now-w.start;
+            if (ms < 600 || w.count < 6) return;
+            const ordinary = (ms-w.largest-w.second)/(w.count-2);
+            f.requestLane = w.count*CHUNK_SIZE/ms < 5*1024 && w.second > Math.max(18,ordinary*2);
+            f.delivery = null;
+        }
+
+        // 用写入确认估算每毫秒可发字节，保留探速空间，停顿后不积攒突发额度。
+        samplePace(f,now) {
+            const w = f.pacing;
+            if (!w || w.epoch !== f.freezeCount) {
+                f.pacing = {start:now,base:f.written,epoch:f.freezeCount,next:now,rate:0,
+                    feedback:now,window:192*1024};
+                return;
+            }
+            w.feedback = now;
+            if (w.latency === undefined) {
+                w.latency = Math.max(10,now-w.start);
+                w.start = now;
+                w.base = f.written;
+                // 高时延链路允许多批在途，避免启动小窗口限制带宽探测。
+                if (w.latency > 70) w.window = DISK_BUDGET;
+                return;
+            }
+            const elapsed = now-w.start;
+            if (elapsed < 160) return;
+            const rate = (f.written-w.base)/elapsed;
+            w.rate = rate >= 16384 ? 0 : Math.max(4096,rate*1.5);
+            w.window = w.rate ? Math.min(DISK_BUDGET,Math.max(192*1024,w.rate*(w.latency+40))) : DISK_BUDGET;
+            w.start = now;
+            w.base = f.written;
+        }
+
         readyFixed(mode) {
             const f = this.flow;
             if (!this.owns(f) || this.mode !== 'receive' || f.phase !== 'choice' ||
@@ -1770,7 +2033,11 @@
                 }
                 f.limit = mode === 'disk' ? Math.min(f.size, offset + DISK_BUDGET) : f.size;
                 if (mode === 'disk') f.ring = new Uint8Array(Math.min(f.size, DISK_BUDGET));
-                this.sendFrame('ready',{mode,limit:f.limit,...(f.digest ? {hash:HASH_VERSION,offset} : {})});
+                f.stripes = this.canStripe(f);
+                f.trickle = f.stripes && f.fastOffer;
+                f.adaptive = f.trickle && f.adaptive;
+                this.prewarmLane(f);
+                this.sendFrame('ready',{mode,limit:f.limit,...(f.stripes ? {stripes:1} : {}),...(f.trickle ? {trickle:1} : {}),...(f.adaptive ? {adaptive:1} : {}),...(f.digest ? {hash:HASH_VERSION,offset} : {})});
                 f.lastFeedbackAt = performance.now();
                 this.mark('ready');
                 f.phase = 'ready';
@@ -1779,7 +2046,7 @@
             } catch { this.onConnectionFailed('接收准备失败，请重新配对'); }
         }
 
-        fixedMessage(data) {
+        fixedMessage(data,side=0) {
             const f = this.flow;
             const text = typeof data === 'string';
             const m = text ? JSON.parse(data) : null;
@@ -1801,15 +2068,22 @@
                 if (!text) {
                     if (this.mode !== 'receive' || !data?.byteLength || data.byteLength > this.resolveChunkSize()) return invalid();
                     f.queuedBytes = (f.queuedBytes || 0)+data.byteLength;
-                    if (this.receivedBytes+f.queuedBytes > f.limit) return invalid();
+                    if (this.receivedBytes+f.queuedBytes+(f.lane?.earlyBytes || 0) > f.limit) return invalid();
                 } else {
                     // 兼容上一版已发出的长清单，仅首项的第一帧可使用旧额度。
                     const manifest = this.mode === 'receive' && f.phase === 'prepare' &&
                         this.link.batch?.index === 0 && !backlog.length && m.type === 'prepare';
-                    if (frameBytes > (manifest ? LEGACY_MANIFEST_BYTES : MANIFEST_BYTES) ||
-                        (this.mode === 'receive' && backlog.length > 0 && m.type !== 'done')) return invalid();
+                    if (f.trickle && m.type === 'stripe-ice') {
+                        if ((f.queuedIce = (f.queuedIce || 0)+1) > 32 || frameBytes > 2048) return invalid();
+                        backlog.push(data);
+                        return;
+                    }
+                    const setup = f.stripes && ['stripe-offer','stripe-answer','stripe-single','stripe-start','stripe-decline'].includes(m.type);
+                    if (setup && (f.queuedSetup = (f.queuedSetup || 0)+1) > 2) return invalid();
+                    if (!setup && (frameBytes > (manifest ? LEGACY_MANIFEST_BYTES : MANIFEST_BYTES) ||
+                        (this.mode === 'receive' && backlog.length > 0 && m.type !== 'done'))) return invalid();
                 }
-                backlog.push(data);
+                backlog.push(side ? {secondary:data} : data);
                 return;
             }
             if (this.mode === 'receive' && f.phase === 'prepare') {
@@ -1817,6 +2091,8 @@
                     m.size !== f.size || !Number.isSafeInteger(f.size) || f.size <= 0 || !(f.size <= this.config.maxFileBytes || f.size <= this.config.maxDiskBytes)) return invalid();
                 f.hashOffered = m.hash === HASH_VERSION && !!window.crypto?.subtle?.digest;
                 f.id = m.transferId;
+                f.fastOffer = m.trickle === 1;
+                f.adaptive = m.adaptive === 1;
                 const batch = this.link.batch;
                 if (batch && !f.hashOffered) return invalid();
                 if (batch && !batch.index) {
@@ -1835,7 +2111,38 @@
                 return;
             }
             if (text && m.transferId !== f.id) return invalid();
+            if (m?.type === 'stripe-ice' && f.trickle && f.phase === 'body') {
+                const lane = f.lane;
+                if (!lane || lane.failed || lane.accepted) return;
+                const candidate = m.candidate;
+                if (!lane.remote || (lane.receivedIce = (lane.receivedIce || 0)+1) > 32 ||
+                    frameBytes > 2048 || typeof candidate !== 'string' || !/^candidate:/.test(candidate) ||
+                    /[\r\n]|\btyp\s+relay\b/i.test(candidate)) return invalid();
+                lane.remote.then(()=>{
+                    if (this.owns(f) && f.lane === lane && !lane.failed && !lane.accepted)
+                        return lane.pc.addIceCandidate({candidate,sdpMLineIndex:0});
+                }).catch(()=>{ /* 其他候选仍可成功，统一由协商超时兜底。 */ });
+                return;
+            }
             if (this.mode === 'send') {
+                if (f.adaptive && f.phase === 'receipt' && !f.lane &&
+                    ['stripe-answer','stripe-decline','stripe-ice'].includes(m?.type)) return;
+                if (f.stripes && f.phase === 'body' && m?.type === 'stripe-decline') {
+                    if (f.lane?.active) return invalid();
+                    f.lane?.resolve(false);
+                    return;
+                }
+                if (f.stripes && f.phase === 'body' && m?.type === 'stripe-answer') {
+                    const lane = f.lane;
+                    if (!lane) return; // 单连接回退后迟到的应答。
+                    if (lane.answered || lane.active) return invalid();
+                    lane.answered = true;
+                    try {
+                        lane.remote = this.remoteLane(lane.pc,'answer',m.sdp);
+                        lane.remote.catch(()=>lane.resolve(false));
+                    } catch { lane.resolve(false); }
+                    return;
+                }
                 if (f.phase === 'prepare' && m?.type === 'ready') {
                     const resume = m.offset ?? 0;
                     if (m.hash !== undefined && (!f.hashOffered || m.hash !== HASH_VERSION)) return invalid();
@@ -1849,6 +2156,10 @@
                         m.limit !== (m.mode === 'disk' ? Math.min(f.size,resume+DISK_BUDGET) : f.size)) return invalid();
                     this.mark('ready');
                     f.mode = m.mode;
+                    f.stripes = m.stripes === 1 && this.canStripe(f);
+                    f.trickle = f.stripes && m.trickle === 1;
+                    f.adaptive = f.trickle && m.adaptive === 1;
+                    this.prewarmLane(f);
                     f.limit = m.limit;
                     f.phase = 'ready';
                     if (this.link.batch?.index && !resume) return this.sendFixed(f);
@@ -1859,11 +2170,21 @@
                 }
                 if (!['body','receipt'].includes(f.phase) || f.mode !== 'disk' || m?.type !== 'credit' ||
                     !Number.isSafeInteger(m.written) || m.written < f.written || m.written > this.sentBytes ||
+                    (f.lane?.active && m.written !== f.size && m.written % CHUNK_SIZE !== 0) ||
                     m.limit !== Math.min(f.size,m.written+DISK_BUDGET)) return invalid();
                 if (m.written > f.written) {
                     f.written = m.written;
                     f.limit = m.limit;
                     f.progress = performance.now();
+                    if (f.pacing) this.samplePace(f,f.progress);
+                    if (f.adaptive && m.requestLane === 1 && !f.attempted && f.phase === 'body' &&
+                        f.size-this.sentBytes >= DISK_BUDGET) {
+                        f.attempted = true;
+                        this.startStripes(f).catch(()=>{
+                            if (this.owns(f)) this.onConnectionFailed('并行连接身份已变化，请重新配对',true);
+                        });
+                    }
+                    if (this.sentBytes - f.written <= DISK_PACE_BYTES) f.paceUntil = f.progress + DISK_PACE_MS;
                     f.wake?.();
                 }
                 return;
@@ -1873,6 +2194,11 @@
                     return this.onConnectionFailed('已写入内容与发送文件不匹配，已停止续传',true);
                 }
                 f.phase = 'body';
+                if (m.stripes !== undefined && (!f.stripes || m.stripes !== 1)) return invalid();
+                f.negotiating = m.stripes === 1;
+                f.trickle = f.trickle && f.negotiating && m.trickle === 1;
+                f.adaptive = f.trickle && f.adaptive && m.adaptive === 1;
+                if (!f.trickle) this.releasePool(f);
                 f.metaAt = performance.now();
                 this.expected = f.size;
                 this.metaAccepted = this.transferring = true;
@@ -1889,6 +2215,32 @@
             if (m?.type === 'done' && f.phase === 'drain') return;
             if (f.phase !== 'body') return invalid();
             if (text) {
+                if (f.negotiating) {
+                    if (m.type === 'stripe-offer' && !f.lane && typeof m.sdp === 'string') {
+                        this.describeLane(f,this.openLane(f),m.sdp);
+                        return;
+                    }
+                    if (m.type === 'stripe-single' && !f.lane?.bytes[1] && !f.lane?.earlyBytes) this.closeLane(f);
+                    else if (m.type === 'stripe-start' && f.lane?.accepted && !f.lane.failed) {
+                        if (f.adaptive) {
+                            const offset = this.receivedBytes;
+                            if (m.offset !== offset || offset % (2*CHUNK_SIZE) || offset+2*CHUNK_SIZE > f.size) return invalid();
+                            f.lane.next = [offset,offset+CHUNK_SIZE];
+                            f.lane.bytes[0] = offset;
+                            this.trace.stripeOffset = offset;
+                        }
+                        this.trace.stripeBytes = f.lane.bytes;
+                        f.lane.active = true;
+                    } else return invalid();
+                    f.negotiating = false;
+                    if (f.lane?.early) {
+                        const early = f.lane.early;
+                        f.lane.early = null;
+                        f.lane.earlyBytes = 0;
+                        for (const part of early) this.fixedMessage(part,1);
+                    }
+                    return;
+                }
                 if (m.type !== 'done' || this.receivedBytes !== f.size) return invalid();
                 if (f.digest && (typeof m.digest !== 'string' || !/^[a-f0-9]{64}$/.test(m.digest))) return invalid();
                 f.expectedHash = m.digest;
@@ -1898,19 +2250,42 @@
             }
             const chunk = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : new Uint8Array(data);
             const n = chunk.byteLength;
-            if (!n || n > this.resolveChunkSize() || this.receivedBytes+n > f.limit) return invalid();
+            // 协商期间主路仍按单路写入。抢先到达的副片暂存于原有接收额度内。
+            const pending = f.adaptive && f.negotiating;
+            if (pending && side) {
+                const joining = f.lane;
+                if (!joining?.accepted || !n || n > CHUNK_SIZE || joining.early?.length >= DISK_BUDGET/CHUNK_SIZE ||
+                    this.receivedBytes+(joining.earlyBytes || 0)+n > f.limit) return invalid();
+                (joining.early ??= []).push(chunk);
+                joining.earlyBytes = (joining.earlyBytes || 0)+n;
+                return;
+            }
+            const lane = pending ? null : f.lane;
+            if ((side && !lane?.accepted) || (!side && f.negotiating && !pending) ||
+                (pending && (n !== Math.min(CHUNK_SIZE,f.size-this.receivedBytes) ||
+                    this.receivedBytes+n+(f.lane?.earlyBytes || 0) > f.limit))) return invalid();
+            const position = lane ? lane.next[side] : this.receivedBytes;
+            if (!n || n > this.resolveChunkSize() || position+n > f.limit ||
+                (lane && n !== Math.min(CHUNK_SIZE,f.size-position))) return invalid();
+            if (pending && !f.lane) this.observeDelivery(f,performance.now());
             this.mark('first');
             if (f.mode === 'disk') {
-                const offset = this.receivedBytes % f.ring.length;
+                const offset = position % f.ring.length;
                 const take = Math.min(n,f.ring.length-offset);
                 f.ring.set(chunk.subarray(0,take),offset);
                 if (take<n) f.ring.set(chunk.subarray(take));
             } else this.receivedChunks.push(chunk);
-            this.receivedBytes += n;
+            this.noteChunk(n);
+            if (lane) {
+                // 两条可靠有序通道分别传偶数片与奇数片，只释放连续前缀。
+                lane.bytes[side] += n;
+                lane.next[side] += 2*CHUNK_SIZE;
+                this.receivedBytes = Math.min(f.size,...lane.next);
+            } else this.receivedBytes += n;
             f.progress = performance.now();
             if (this.receivedBytes === f.size) this.mark('full');
             if (f.mode === 'disk') {
-                this.trace.peak = Math.max(this.trace.peak,this.receivedBytes-f.written);
+                this.trace.peak = Math.max(this.trace.peak,(lane ? lane.bytes[0]+lane.bytes[1] : this.receivedBytes)-f.written);
                 this.pump(f);
             }
             this.updateProgress(this.receivedBytes,f.size);
@@ -1922,12 +2297,16 @@
             try {
                 while (this.owns(f) && !f.paused && f.written < this.receivedBytes) {
                     const offset = f.written % f.ring.length;
-                    const n = Math.min(CHUNK_SIZE,f.ring.length-offset,this.receivedBytes-f.written);
+                    // 只合并已经到达的连续数据。不可跨环尾或越过可恢复的整块摘要。
+                    const n = Math.min(FIXED_WRITE_MAX,f.ring.length-offset,
+                        HASH_BLOCK-f.written%HASH_BLOCK,this.receivedBytes-f.written);
+                    const metrics = this.trace.metrics;
                     const epoch = f.freezeCount;
                     const before = performance.now();
                     const bytes = f.ring.subarray(offset,offset+n);
                     await this.writable.write(bytes);
                     if (!this.owns(f)) return;
+                    const afterWrite = metrics ? performance.now() : 0;
                     if (f.digest) {
                         await f.digest.append(bytes);
                         if (f.digest.offset > (f.saved?.offset || 0) && f.digest.offset < f.size) {
@@ -1936,7 +2315,16 @@
                     }
                     if (!this.owns(f)) return;
                     // The browser cannot tell when a write settled while JS was suspended.
-                    this.sampleTiming(epoch === f.freezeCount ? 'writeMs' : 'interruptedWriteMs',performance.now()-before);
+                    const after = performance.now();
+                    this.sampleTiming(epoch === f.freezeCount ? 'writeMs' : 'interruptedWriteMs',after-before);
+                    if (metrics) {
+                        if (epoch !== f.freezeCount) metrics.interrupted++;
+                        else {
+                            metrics.writes++;
+                            metrics.diskWriteMs += afterWrite-before;
+                            if (f.digest) metrics.digestMs += after-afterWrite;
+                        }
+                    }
                     while (this.owns(f) && f.paused) await f.barrier;
                     if (!this.owns(f)) return;
                     f.written += n;
@@ -1966,7 +2354,8 @@
             f.feedback = null;
             const limit = Math.min(f.size,f.written+DISK_BUDGET);
             try {
-                const frame = this.encodeFrame('credit',{written:f.written,limit});
+                const frame = this.encodeFrame('credit',{written:f.written,limit,
+                    ...(f.adaptive && f.requestLane && !f.lane ? {requestLane:1} : {})});
                 f.dc.send(frame);
                 const now = performance.now();
                 if (!f.lastCredit) this.trace.firstFeedbackMs = now-f.metaAt;
@@ -1998,23 +2387,38 @@
             check();
         }
 
-        async permit(f,n) {
+        stripeChannel(f) {
+            return f.lane?.active && (this.sentBytes / CHUNK_SIZE) % 2 === 1 ? f.lane.dc : f.dc;
+        }
+
+        async permit(f,n,drain=false) {
+            const dc = this.stripeChannel(f);
             while (this.owns(f)) {
-                if (f.dc.readyState !== 'open') throw Error('通道已关闭');
-                const flags = {paused:f.paused,connection:f.pc.connectionState === 'disconnected',
-                    credit:f.limit <= this.sentBytes,buffer:f.dc.bufferedAmount+n > BUFFER_HIGH};
+                if (dc.readyState !== 'open') throw Error('通道已关闭');
+                let pace = !drain && f.paceUntil && this.sentBytes + n > f.written + DISK_PACE_BYTES
+                    ? f.paceUntil - performance.now() : 0;
+                const w = f.pacing;
+                if (!drain && w && w.epoch === f.freezeCount) {
+                    const now = performance.now();
+                    if (w.rate) pace = Math.max(pace,w.next-now-128*1024/w.rate);
+                    if (this.sentBytes+n > f.written+w.window)
+                        pace = Math.max(pace,w.feedback+Math.max(150,2*(w.latency || 0))-now);
+                }
+                const flags = {paused:f.paused,connection:f.pc.connectionState === 'disconnected' ||
+                    (f.lane?.active && f.lane.pc.connectionState === 'disconnected'),
+                    credit:drain ? f.written < f.size : f.limit <= this.sentBytes,pace:pace > 0,buffer:dc.bufferedAmount+n > BUFFER_HIGH};
                 this.waitReason(flags);
                 if (!Object.values(flags).some(Boolean)) return;
                 await new Promise(resolve => {
                     const wake = f.wake = () => {
                         clearTimeout(f.poll);
-                        f.dc.removeEventListener?.('bufferedamountlow',wake);
+                        dc.removeEventListener?.('bufferedamountlow',wake);
                         f.wake = null;
                         resolve();
                     };
-                    f.dc.addEventListener?.('bufferedamountlow',wake);
-                    f.poll = setTimeout(wake,100);
-                    if (flags.buffer && f.dc.bufferedAmount+n <= BUFFER_HIGH) wake();
+                    dc.addEventListener?.('bufferedamountlow',wake);
+                    f.poll = setTimeout(wake,pace > 0 ? Math.ceil(pace) : 100);
+                    if (flags.buffer && dc.bufferedAmount+n <= BUFFER_HIGH) wake();
                 });
             }
         }
@@ -2044,7 +2448,7 @@
                     this.sentBytes = f.resume;
                     f.phase = 'register';
                 }
-                const meta = this.encodeFrame('meta',{name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream',
+                const meta = this.encodeFrame('meta',{...(f.stripes ? {stripes:1} : {}),...(f.trickle ? {trickle:1} : {}),...(f.adaptive ? {adaptive:1} : {}),name:this.file.name,size:f.size,mime:this.file.type || 'application/octet-stream',
                     ...(f.resume ? {offset:f.resume,prefix:f.digest.hex()} : {})});
                 const done = this.encodeFrame('done',f.digest ? {digest:'0'.repeat(64)} : {});
                 // register 防重复确认。两帧预检通过后才锁定直连，响应丢失也不解锁。
@@ -2052,6 +2456,10 @@
                 this.transferActive(true);
                 this.requestWakeLock();
                 this.started = true;
+                if (f.trickle && !f.adaptive) {
+                    const lane = this.openLane(f);
+                    if (!lane.failed) lane.offer = this.prepareOffer(f,lane).catch(lane.fail);
+                }
                 const reply = await this.sendControl('start',{transferId:f.id,mode:f.mode,
                     ...(this.link.batch ? {index:this.link.batch.index} : {})});
                 while (this.owns(f) && f.paused) await f.barrier;
@@ -2063,41 +2471,75 @@
                 this.watchProgress(f);
                 this.paint({file:this.file,status:'正在发送 0%',progress:true,warning:'传输期间请不要关闭或刷新页面。',
                     buttons:[{label:'取消',action:'cancel',danger:true}]});
-                // Keep one read ahead within the already granted byte range.
-                const read = (start,n) => {
-                    const result = f.file.slice(start,start+n).arrayBuffer();
-                    result.catch(()=>{}); // the flow can end before this read is consumed
-                    return {n,result};
+                if (f.stripes && !f.adaptive) {
+                    await this.startStripes(f);
+                    if (!this.owns(f)) return;
+                }
+                // 首片单读，随后最多预读一批。只合并已获额度内的两片完整消息。
+                const chunkSize = this.resolveChunkSize();
+                const read = (start, length) => {
+                    const result = f.file.slice(start,start+length).arrayBuffer();
+                    result.catch(()=>{}); // 取消后可能不再消费这次预读。
+                    return {length,result};
                 };
+                if (f.mode === 'disk' && !f.resume && !this.link.batch && f.size >= 32*1024*1024)
+                    this.samplePace(f,performance.now());
                 let next;
                 while (this.sentBytes < f.size) {
-                    const n = next?.n ?? Math.min(this.resolveChunkSize(),f.limit-this.sentBytes,f.size-this.sentBytes);
-                    await this.permit(f,n);
+                    const first = Math.min(chunkSize,f.limit-this.sentBytes);
+                    await this.permit(f,first);
                     if (!this.owns(f)) return;
-                    if (!n || f.paused || f.pc.connectionState === 'disconnected') continue;
+                    if (!first || f.paused || f.pc.connectionState === 'disconnected') continue;
+                    const batch = next || read(this.sentBytes,first);
                     this.waitReason({read:true});
-                    const buffer = await (next || read(this.sentBytes,n)).result;
+                    const buffer = await batch.result;
                     if (!this.owns(f)) return;
-                    if (buffer.byteLength !== n) throw Error('文件读取不完整');
-                    const offset = this.sentBytes+n;
-                    const ahead = Math.min(this.resolveChunkSize(),f.limit-offset,f.size-offset);
-                    next = !f.paused && f.pc.connectionState !== 'disconnected' && ahead > 0 ? read(offset,ahead) : null;
-                    await this.permit(f,n);
-                    if (!this.owns(f)) return;
-                    if (f.digest) {
-                        await f.digest.append(new Uint8Array(buffer));
+                    if (buffer.byteLength !== batch.length) throw Error('文件读取不完整');
+                    const end = this.sentBytes + batch.length;
+                    const remaining = f.limit - end;
+                    next = null;
+                    if (!f.paused && f.pc.connectionState !== 'disconnected' && remaining > 0) {
+                        const pair = remaining >= 2*chunkSize && f.dc.bufferedAmount < 2*chunkSize;
+                        next = read(end,pair ? 2*chunkSize : Math.min(chunkSize,remaining));
+                    }
+                    for (let offset = 0; offset < batch.length; offset += chunkSize) {
+                        const n = Math.min(chunkSize,batch.length-offset);
+                        const bytes = new Uint8Array(buffer,offset,n);
                         await this.permit(f,n);
                         if (!this.owns(f)) return;
+                        if (f.digest) {
+                            const metrics = this.trace.metrics;
+                            const epoch = f.freezeCount;
+                            const before = metrics ? performance.now() : 0;
+                            await f.digest.append(bytes);
+                            if (metrics && epoch === f.freezeCount) metrics.digestMs += performance.now()-before;
+                            await this.permit(f,n);
+                            if (!this.owns(f)) return;
+                        }
+                        if (f.adaptive) this.joinLane(f);
+                        this.stripeChannel(f).send(bytes);
+                        if (f.lane?.active) f.lane.bytes[(this.sentBytes/chunkSize)%2] += n;
+                        this.sentBytes += n;
+                        f.progress = performance.now();
+                        const w = f.pacing;
+                        if (w?.rate && w.epoch === f.freezeCount)
+                            w.next = Math.max(w.next,f.progress)+n/w.rate;
+                        this.updateProgress(this.sentBytes,f.size);
                     }
-                    f.dc.send(buffer);
-                    this.sentBytes += n;
-                    f.progress = performance.now();
-                    this.updateProgress(this.sentBytes,f.size);
                 }
                 if (f.digest) {
+                    const metrics = this.trace.metrics;
+                    const epoch = f.freezeCount;
+                    const before = metrics ? performance.now() : 0;
                     const digest = await f.digest.finish();
+                    if (metrics && epoch === f.freezeCount) metrics.digestMs += performance.now()-before;
+                    if (f.lane?.active) await this.permit(f,0,true);
                     while (this.owns(f) && f.paused) await f.barrier;
                     if (!this.owns(f)) return;
+                    if (f.adaptive && !f.lane?.active) {
+                        this.closeLane(f);
+                        this.sendFrame('stripe-single',{});
+                    }
                     this.sendFrame('done',{digest});
                 } else f.dc.send(done);
                 this.mark('done');
@@ -2158,6 +2600,7 @@
             const f = this.flow;
             if (f) {
                 f.stopped = true;
+                this.closeLane(f);
                 f.release?.();
                 f.backlog = null;
                 f.wake?.();
@@ -2168,10 +2611,10 @@
             this.earlyPrepare = this.flow = null;
         }
 
-        onChannelMessage(data) {
+        onChannelMessage(data,side=0) {
             if (this.closed || this.finished || this.streamWriteError || this.link?.stopped) return;
             if (this.link?.fixed) {
-                try { this.fixedMessage(data); }
+                try { this.fixedMessage(data,side); }
                 catch { this.onConnectionFailed('文件传输顺序、长度或额度无效'); }
                 return;
             }
@@ -2233,6 +2676,7 @@
                 this.onConnectionFailed('接收到的数据超过文件大小');
                 return;
             }
+            this.noteChunk(chunk.byteLength);
             if (this.streaming && this.trace) this.trace.peak = Math.max(this.trace.peak, this.receivedBytes - this.trace.written);
             if (this.streaming) this.writeChunk(chunk);
             else this.receivedChunks.push(chunk);
@@ -2391,6 +2835,7 @@
                 tail.bytes += chunk.byteLength;
                 return;
             }
+            const trace = this.trace;
             const batch = {parts:[chunk], bytes:chunk.byteLength};
             this.pendingWrite = batch;
             this.writeChain = this.writeChain.then(async () => {
@@ -2405,8 +2850,15 @@
                         offset += part.byteLength;
                     }
                 }
+                const metrics = trace?.metrics;
+                const before = metrics ? performance.now() : 0;
                 await writable.write(data);
-                if (writable === this.writable && this.trace) this.trace.written += batch.bytes;
+                if (writable !== this.writable || !trace || trace !== this.trace) return;
+                trace.written += batch.bytes;
+                if (metrics) {
+                    metrics.writes++;
+                    metrics.diskWriteMs += performance.now()-before;
+                }
             }).catch(error => this.onStreamWriteFailed(writable, error));
         }
 
@@ -2490,6 +2942,9 @@
             if (f?.digest) {
                 this.finishing = true;
                 try {
+                    const metrics = this.trace.metrics;
+                    const epoch = f.freezeCount;
+                    const before = metrics ? performance.now() : 0;
                     if (f.mode === 'download') {
                         for (const chunk of this.receivedChunks) {
                             await f.digest.append(chunk);
@@ -2497,6 +2952,7 @@
                         }
                     }
                     const actual = await f.digest.finish();
+                    if (metrics && epoch === f.freezeCount) metrics.digestMs += performance.now()-before;
                     while (this.owns(f) && f.paused) await f.barrier;
                     if (!this.owns(f)) return;
                     if (actual !== f.expectedHash) throw Error();
@@ -2551,7 +3007,12 @@
                 if (this.closed || writable !== this.writable) return;
                 if (this.streamWriteError) throw this.streamWriteError;
                 if (!writable) throw new Error('写入目标已关闭');
+                const metrics = this.trace?.metrics;
+                const before = metrics ? performance.now() : 0;
+                const epoch = flow?.freezeCount;
                 await writable.close();
+                if (metrics && writable === this.writable && epoch === flow?.freezeCount)
+                    metrics.closeMs = performance.now()-before;
                 while (this.owns(flow) && flow.paused) await flow.barrier;
                 if (this.closed || writable !== this.writable) return;
                 this.writable = null;

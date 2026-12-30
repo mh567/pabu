@@ -1739,6 +1739,7 @@ app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     if (req.query.v === '2' && rtcAdmissionOpen()) {
         return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, relayMaxBytes:TRANSFER_MAX_FILE_BYTES,
             ...(RTC_CAPS.includes('receipt1') ? {maxDiskBytes:RTC_DISK_BYTES} : {}),
+            ...(RTC_CAPS.includes('receipt1') && process.env.PABU_RTC_DUAL === '1' ? {dual:true} : {}),
             caps:RTC_CAPS, pollTimeoutMs:RTC_POLL_TIMEOUT_MS,
             iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
     }

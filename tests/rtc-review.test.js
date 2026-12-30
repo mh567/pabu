@@ -3675,7 +3675,9 @@ test('修订C P2-03 P2-04 尾部按实际反馈间隔合并并记录写耗时',a
     for(let i=0;i<3;i++)c.onChannelMessage(new Uint8Array(16384));
     await tick();
     const m=c.diagnostics();
-    assert.equal(m.writeMs.count,4);
+    // 首片、再次空闲时的一片、积压的两片，实际写入共三次。
+    assert.equal(m.writeMs.count,3);
+    assert.equal(m.written,65536);
     assert.ok(m.feedbackBytes>0 && m.feedbackMs.count<=2);
     c.onConnectionFailed('fixture');
     assert.equal(c.diagnostics().failureStage,'body');
@@ -4478,4 +4480,443 @@ test('窄通道重试按协商上限缩小批次，不跳过文件',async()=>{
     const room=calls.find(q=>q.path==='/api/rtc/room');
     assert.equal(room.name,files[0].name);
     assert.ok(room.batchSizes.length>1 && room.batchSizes.length<10);
+});
+
+test('P0 Fixed 空闲立即写，积压按 128 KiB 合并且保留摘要边界与尾片',async()=>{
+    const M=1024**2, size=M+16384+7;
+    const {c,frame}=fixedClient('receive',undefined,size);
+    const first=gate(),all=gate(),writes=[];
+    c.writable={async write(b){writes.push(Buffer.from(b));if(writes.length===1)await first.promise;},async abort(){}};
+    c.streaming=true;
+    c.flow.hashOffered=true;
+    c.readyFixed('disk');
+    frame('meta',{size});
+    const data=Buffer.alloc(size);
+    for(let i=0;i<size;i++)data[i]=(i*7+(i>>>14))&255;
+    c.credit=f=>{if(f.written===size)all.resolve();};
+    for(let i=0;i<size;i+=16384)c.onChannelMessage(new Uint8Array(data.subarray(i,i+16384)));
+    assert.deepEqual(writes.map(x=>x.length),[16384]);
+    assert.equal(c.flow.written,0);
+    first.resolve();
+    await all.promise;
+    assert.deepEqual(writes.map(x=>x.length),[16384,...Array(7).fill(131072),114688,16391]);
+    assert.deepEqual(Buffer.concat(writes),data);
+    assert.equal(c.flow.saved.offset,M);
+    assert.deepEqual(Buffer.from(c.flow.saved.hash),require('node:crypto').createHash('sha256')
+        .update(Buffer.alloc(32)).update(data.subarray(0,M)).digest());
+    c.close({keepRoom:true});
+});
+
+test('P0 Fixed 合并批写入失败不追加额度、成功量或回执',async()=>{
+    const n=16384,size=10*n;
+    const {c,frame,calls}=fixedClient('receive',undefined,size);
+    const writes=[],dc=c.dc;
+    c.writable={async write(b){writes.push(b.length);if(writes.length===2)throw Error('写入失败');},async abort(){}};
+    c.streaming=true;c.readyFixed('disk');frame('meta',{size});
+    for(let i=0;i<10;i++)c.onChannelMessage(new Uint8Array(n));
+    await tick();
+    assert.deepEqual(writes,[n,8*n]);
+    assert.equal(c.diagnostics().written,n);
+    assert.ok(!calls.some(q=>q.message?.event==='received'));
+    assert.ok(!dc.sent.some(x=>JSON.parse(x).written>n));
+});
+
+test('P1 显式诊断区分实际写入、摘要与接收间隔，不跨轮累加',async()=>{
+    let now=0;
+    const {c,frame}=fixedClient('receive',undefined,3,{now:()=>now});
+    assert.equal(c.diagnostics().performanceV1,undefined);
+    c.measurePerformance=true;c.beginTrace();
+    c.writable={async write(){now+=3;},async abort(){}};
+    c.streaming=true;c.readyFixed('disk');frame('meta',{size:3});
+    c.flow.digest={async append(){now+=5;}};
+    c.onChannelMessage(new Uint8Array([1]));await tick();
+    now=20;c.onChannelMessage(new Uint8Array([2]));await tick();
+    const d=c.diagnostics();
+    assert.equal(d.performanceV1.diskWriteMs,6);
+    assert.equal(d.performanceV1.digestMs,10);
+    assert.equal(d.performanceV1.maxGapMs,20);
+    assert.equal(d.performanceV1.writes,2);
+    assert.equal(d.writeMs.p95,8);
+    c.beginTrace();
+    assert.equal(c.diagnostics().performanceV1.writes,0);
+    c.close({keepRoom:true});
+});
+
+test('P1 预读等待仅计阻塞部分，区分等待开始时的空队列与有积压',()=>{
+    let now=0;
+    const {c}=client('send',undefined,{now:()=>now});
+    c.measurePerformance=true;c.beginTrace();c.dc=channel();c.dc.bufferedAmount=0;
+    c.waitReason({read:true});now=3;c.waitReason({});
+    c.dc.bufferedAmount=64;
+    c.waitReason({read:true});now=10;c.waitReason({buffer:true,credit:true});now=15;c.waitReason();
+    const d=c.diagnostics();
+    assert.equal(d.wait.read,10);
+    assert.equal(d.performanceV1.readEmptyMs,3);
+    assert.equal(d.wait.credit,5);
+    assert.equal(d.overlap,5);
+});
+
+test('Fixed 合并读取随排队量收缩，逐片遵守协商上限和尾部长度',async()=>{
+    const n=4096,size=7*n+3,reads=[];
+    const {c,frame}=fixedClient('send',()=>Response.json({ok:true,closed:false}),size);
+    const data=Uint8Array.from({length:size},(_,i)=>i%251);
+    c.pc.sctp.maxMessageSize=n;
+    c.file.slice=(a,b)=>{
+        reads.push([a,b]);
+        return {arrayBuffer:async()=>data.slice(a,b).buffer};
+    };
+    const chunks=[];
+    c.dc.send=chunk=>{
+        if(typeof chunk==='string')return;
+        chunks.push(Buffer.from(chunk));
+        c.dc.bufferedAmount=chunks.length===1 ? 2*n : 0;
+    };
+    frame('ready',{mode:'download',limit:size});
+    await c.startSending();
+    assert.deepEqual(reads,[[0,n],[n,3*n],[3*n,4*n],[4*n,6*n],[6*n,7*n],[7*n,size]]);
+    assert.deepEqual(chunks.map(b=>b.length),[n,n,n,n,n,n,n,3]);
+    assert.deepEqual(Buffer.concat(chunks),Buffer.from(data));
+    c.close({keepRoom:true});
+});
+
+test('Fixed 合并预读不越过磁盘额度，非对齐反馈只读取已授权字节',async()=>{
+    const limit=4*1024**2,size=limit+32769,reads=[];
+    const {c,frame}=fixedClient('send',()=>Response.json({ok:true,closed:false}),size);
+    c.file.slice=(a,b)=>{
+        reads.push([a,b]);
+        return {arrayBuffer:async()=>new ArrayBuffer(b-a)};
+    };
+    frame('ready',{mode:'disk',limit});
+    const sending=c.startSending();
+    await tick();
+    assert.equal(c.sentBytes,limit);
+    assert.equal(reads.at(-1)[1],limit);
+    assert.ok(reads.every(([a,b])=>b<=limit && b-a<=32768));
+    assert.ok(reads.some(([a,b])=>b-a===32768));
+    frame('credit',{written:1,limit:limit+1});
+    await tick();
+    assert.deepEqual(reads.at(-1),[limit,limit+1]);
+    assert.equal(c.sentBytes,limit+1);
+    frame('credit',{written:32769,limit:size});
+    await sending;
+    assert.equal(c.sentBytes,size);
+    assert.equal(c.flow.phase,'receipt');
+    c.close({keepRoom:true});
+});
+
+test('Fixed 合并读取后第二片仍受背压控制，取消不能发送余片或结束帧',async()=>{
+    const n=16384,size=5*n;
+    const {c,frame}=fixedClient('send',()=>Response.json({ok:true,closed:false}),size);
+    const dc=c.dc,late=gate(),reads=[];
+    c.file.slice=(a,b)=>{
+        reads.push([a,b]);
+        return {arrayBuffer:()=>a>=3*n ? late.promise : Promise.resolve(new ArrayBuffer(b-a))};
+    };
+    const send=dc.send.bind(dc);
+    dc.send=data=>{
+        send(data);
+        if(typeof data!=='string' && c.sentBytes===n)dc.bufferedAmount=1048576;
+    };
+    frame('ready',{mode:'disk',limit:size});
+    const sending=c.startSending();
+    await tick();
+    assert.equal(c.sentBytes,2*n);
+    assert.deepEqual(reads,[[0,n],[n,3*n],[3*n,5*n]]);
+    c.close({keepRoom:true});
+    late.reject(Error('合成文件关闭'));
+    await sending;
+    assert.equal(dc.sent.filter(x=>typeof x!=='string').length,2);
+    assert.ok(!dc.sent.some(x=>typeof x==='string' && JSON.parse(x).type==='done'));
+});
+
+test('Fixed 磁盘快速反馈限制超前量，反馈延迟则恢复原额度，不能越过硬上限',async()=>{
+    const block=256*1024,size=32*block,budget=16*block;
+    let now=0;
+    const {c,frame,advance}=fixedClient('send',undefined,size,{now:()=>now});
+    frame('ready',{mode:'disk',limit:budget});
+    const f=c.flow;
+    f.phase='body';
+    c.sentBytes=4*block;
+    frame('credit',{written:block,limit:budget+block});
+    let ready=false;
+    const attempt=()=>c.permit(f,16384).then(()=>{ready=true;});
+    const pending=attempt();
+    await tick();
+    assert.equal(ready,false);
+    assert.equal(c.trace.reason,'pace');
+    now=2;
+    frame('credit',{written:2*block,limit:budget+2*block});
+    await tick();
+    assert.equal(ready,true);
+    await pending;
+    c.sentBytes=5*block;
+    ready=false;
+    const delayed=attempt();
+    now=9;
+    await advance(7);
+    assert.equal(ready,false);
+    now=10;
+    await advance(8);
+    assert.equal(ready,true);
+    await delayed;
+    c.sentBytes=f.limit;
+    ready=false;
+    const hard=attempt();
+    now=200;
+    await advance(100);
+    assert.equal(ready,false);
+    assert.equal(c.trace.reason,'credit');
+    frame('credit',{written:3*block,limit:budget+3*block});
+    await tick();
+    assert.equal(ready,true);
+    await hard;
+    c.close({keepRoom:true});
+});
+
+test('双连接只允许固定协议中带摘要的首次单文件落盘',()=>{
+    const {c}=fixedClient('send',undefined,32*1024**2);
+    const f=c.flow;
+    f.mode='disk';f.digest={};
+    assert.equal(c.canStripe(f),false);
+    c.config.dual=true;
+    assert.equal(c.canStripe(f),true);
+    for(const change of [{digest:null},{mode:'download'},{resume:1048576},{saved:{}},{size:f.size-1}])
+        assert.equal(c.canStripe({...f,...change}),false);
+    c.pc.sctp.maxMessageSize=4096;
+    assert.equal(c.canStripe(f),false);
+    c.pc.sctp.maxMessageSize=16384;c.link.batch={};
+    assert.equal(c.canStripe(f),false);
+    c.close({keepRoom:true});
+});
+
+test('双连接乱序跨环尾只提交连续前缀，拒绝越权、短片和提前结束',async()=>{
+    const n=16384,size=6*n+7;
+    const {c,frame}=fixedClient('receive',undefined,size);
+    const writes=[];
+    c.streaming=true;
+    c.writable={async write(bytes){writes.push(...bytes);},async abort(){}};
+    c.readyFixed('disk');frame('meta',{size});
+    const f=c.flow;
+    f.ring=new Uint8Array(4*n);
+    f.limit=4*n;
+    f.lane={accepted:true,active:true,next:[0,n],bytes:[0,0],resolve(){}};
+    const put=(index,len=n)=>c.fixedMessage(new Uint8Array(len).fill(index),index%2);
+    put(1);put(3);
+    assert.equal(c.receivedBytes,0);
+    assert.equal(writes.length,0);
+    assert.throws(()=>put(5));
+    assert.throws(()=>put(0,n-1));
+    assert.throws(()=>c.fixedMessage(JSON.stringify({type:'done',transferId:f.id})));
+    put(0);await tick();
+    assert.equal(f.written,2*n);
+    f.limit=size;
+    put(5);put(2);await tick();
+    assert.equal(f.written,4*n);
+    put(4);put(6,7);await tick();
+    assert.equal(f.written,size);
+    assert.equal(writes.length,size);
+    assert.ok(writes.every((v,i)=>v===Math.floor(i/n)));
+    assert.throws(()=>put(6,7));
+    c.close({keepRoom:true});
+});
+
+test('双连接奇数片选择副通道，取消时关闭并撤销归属',()=>{
+    const {c}=fixedClient('send');
+    const f=c.flow;
+    const dc=channel();
+    let closed=0;
+    const lane={active:true,dc,pc:{close(){closed++;}},resolve(){}};
+    f.phase='body';f.lane=lane;
+    c.sentBytes=16384;
+    assert.equal(c.stripeChannel(f),dc);
+    c.stopFlow();
+    assert.equal(closed,1);
+    assert.equal(c.owns(f),false);
+    c.close({keepRoom:true});
+});
+
+test('双连接分别检查通道背压，结束前须收到覆盖全文件的写入进度',async()=>{
+    const n=16384,size=32*1024**2;
+    const {c,frame,advance}=fixedClient('send',undefined,size);
+    frame('ready',{mode:'disk',limit:4*1024**2});
+    const f=c.flow;
+    f.phase='body';
+    const other=channel();
+    f.lane={active:true,dc:other,pc:{close(){}},resolve(){}};
+    c.sentBytes=n;
+    other.bufferedAmount=1024*1024;
+    let allowed=false;
+    const sending=c.permit(f,n).then(()=>{allowed=true;});
+    await advance(100);
+    assert.equal(allowed,false);
+    assert.equal(c.trace.reason,'buffer');
+    other.bufferedAmount=0;
+    await advance(100);
+    assert.equal(allowed,true);
+    await sending;
+    c.sentBytes=size;
+    f.written=size-n;
+    f.limit=size;
+    let drained=false;
+    const drain=c.permit(f,0,true).then(()=>{drained=true;});
+    await advance(100);
+    assert.equal(drained,false);
+    frame('credit',{written:size,limit:size});
+    await tick();
+    assert.equal(drained,true);
+    await drain;
+    c.close({keepRoom:true});
+});
+
+test('双连接交错到达时副通道可以先到，不能用其字节覆盖单连接回退',()=>{
+    const size=32*1024**2,n=16384;
+    const {c,frame}=fixedClient('receive',undefined,size);
+    c.streaming=true;
+    c.writable={async write(){},async abort(){}};
+    c.readyFixed('disk');
+    const f=c.flow;
+    f.stripes=true;
+    frame('meta',{size,stripes:1});
+    f.lane={accepted:true,next:[0,n],bytes:[0,0],resolve(){}};
+    c.fixedMessage(new Uint8Array(n),1);
+    assert.equal(c.receivedBytes,0);
+    assert.throws(()=>c.fixedMessage(JSON.stringify({type:'stripe-single',transferId:f.id})));
+    frame('stripe-start');
+    assert.equal(f.lane.active,true);
+    c.fixedMessage(new Uint8Array(n));
+    assert.equal(c.receivedBytes,2*n);
+    c.close({keepRoom:true});
+});
+
+test('双连接预建只分配本地资源，等待发送确认不占协商超时，过期和取消都释放',async()=>{
+    const {c,win,frame,advance}=fixedClient('send',undefined,32*1024**2);
+    c.config.dual=true;
+    let closed=0;
+    win.RTCPeerConnection.prototype.close=()=>{closed++;};
+    c.file.slice=()=>assert.fail('未确认不能读取正文');
+    frame('ready',{mode:'disk',limit:4194304,hash:'sha256-chain-1m-v1',stripes:1,trickle:1});
+    assert.ok(c.flow.pool);
+    assert.equal(c.dc.sent.length,1);
+    await advance(4000);
+    assert.ok(c.flow.pool);
+    await advance(30000);
+    assert.equal(closed,1);
+    assert.ok(!c.flow.pool);
+    c.prewarmLane(c.flow);
+    c.stopFlow();
+    assert.equal(closed,2);
+    assert.equal(c.dc.sent.length,1);
+    c.close({keepRoom:true});
+});
+
+test('双连接增量候选等待远端描述，拒绝中继，旧连接回调失效',async()=>{
+    const {c}=fixedClient('send');
+    const f=c.flow,remote=gate(),added=[];
+    f.phase='body';f.stripes=f.trickle=true;
+    const lane=f.lane={pc:{addIceCandidate:async x=>added.push(x),close(){}},remote:remote.promise,resolve(){}};
+    const ice=candidate=>c.fixedMessage(JSON.stringify({type:'stripe-ice',transferId:f.id,candidate}));
+    const host='candidate:1 1 UDP 1 ::1 1234 typ host';
+    ice(host);
+    assert.equal(added.length,0);
+    assert.throws(()=>ice(host.replace('host','relay')));
+    remote.resolve();
+    await tick();
+    assert.equal(added.length,1);
+    assert.equal(added[0].candidate,host);
+    ice(host);
+    c.closeLane(f);
+    await tick();
+    assert.equal(added.length,1);
+    c.close({keepRoom:true});
+});
+
+test('双连接发送登记并行准备 offer，回执前不发描述和候选，取消后迟到的登记回执无效',async()=>{
+    const ack=gate(),size=32*1024**2;
+    const {c,win,frame}=fixedClient('send',undefined,size);
+    c.config.dual=true;
+    const pc=win.RTCPeerConnection.prototype;
+    pc.createDataChannel=()=>channel();
+    pc.createOffer=async()=>({type:'offer',sdp:'v=0'});
+    pc.setLocalDescription=async function(local){this.localDescription=local;};
+    c.sendControl=()=>ack.promise;
+    c.file.slice=()=>assert.fail('登记前不可读文件');
+    frame('ready',{mode:'disk',limit:4194304,hash:'sha256-chain-1m-v1',stripes:1,trickle:1});
+    const pool=c.flow.pool,dc=c.dc;
+    const sending=c.startSending();
+    await tick();
+    assert.equal(c.flow.lane.pc,pool);
+    assert.equal(pool.localDescription.type,'offer');
+    assert.ok(!c.flow.lane.timer);
+    const candidate={candidate:'candidate:1 1 UDP 1 ::1 1234 typ host',type:'host'};
+    pool.onicecandidate({candidate});
+    assert.equal(dc.sent.length,1);
+    c.stopFlow();
+    ack.resolve({ok:true,closed:false});
+    await sending;
+    pool.onicecandidate({candidate});
+    assert.equal(dc.sent.length,1);
+    c.close({keepRoom:true});
+});
+
+test('双连接动态切入保留已写主路前缀，提前到达的副片等主路边界',async()=>{
+    const n=16384,size=32*1024**2;
+    const {c,frame}=fixedClient('receive',undefined,size);
+    const writes=[];
+    c.streaming=true;
+    c.writable={async write(bytes){writes.push(...bytes);},async abort(){}};
+    c.readyFixed('disk');
+    const f=c.flow;
+    f.stripes=f.trickle=f.adaptive=true;
+    frame('meta',{size,stripes:1,trickle:1,adaptive:1});
+    const put=i=>c.fixedMessage(new Uint8Array(n).fill(i),i===3?1:0);
+    put(0);
+    f.lane={accepted:true,next:[0,n],bytes:[0,0],resolve(){}};
+    put(3);
+    assert.equal(c.receivedBytes,n);
+    put(1);
+    assert.throws(()=>c.fixedMessage(JSON.stringify({type:'stripe-start',transferId:f.id,offset:0})));
+    assert.throws(()=>c.fixedMessage(JSON.stringify({type:'stripe-single',transferId:f.id})));
+    frame('stripe-start',{offset:2*n});
+    put(2);await tick();
+    assert.equal(f.written,4*n);
+    assert.deepEqual(Array.from(f.lane.bytes),[3*n,n]);
+    for(let i=0;i<4;i++) assert.ok(writes.slice(i*n,(i+1)*n).every(v=>v===i));
+    c.close({keepRoom:true});
+});
+
+test('双连接仅在持续低速且反复停顿时建议分流，冻结不计入采样',()=>{
+    const {c}=fixedClient('receive');
+    const sample=intervals=>{
+        const f={freezeCount:0};
+        let now=0;
+        for(const gap of intervals) c.observeDelivery(f,now+=gap);
+        return f;
+    };
+    assert.ok(!sample(Array(200).fill(7)).requestLane);
+    assert.ok(!sample(Array(100).fill(40)).requestLane);
+    assert.ok(!sample([0,10,300,...Array(400).fill(1)]).requestLane);
+    const weak=sample(Array.from({length:250},(_,i)=>i%6===0?35:5));
+    assert.equal(weak.requestLane,true);
+    const frozen=sample([0,1010,200,10]);
+    frozen.freezeCount++;
+    c.observeDelivery(frozen,5000);
+    assert.ok(!frozen.requestLane);
+    c.close({keepRoom:true});
+});
+
+test('大文件发送节奏跟随写入速率，快速链路解除限速，冻结后重采样',()=>{
+    const {c}=fixedClient('send');
+    const f={written:0,freezeCount:0};
+    c.samplePace(f,0);
+    assert.equal(f.pacing.window,192*1024);
+    f.written=16384;c.samplePace(f,20);
+    f.written+=400000;c.samplePace(f,220);
+    assert.equal(f.pacing.rate,4096);
+    assert.equal(f.pacing.window,4096*60);
+    f.written+=4000000;c.samplePace(f,420);
+    assert.equal(f.pacing.rate,0);
+    assert.equal(f.pacing.window,4194304);
+    f.freezeCount++;c.samplePace(f,9000);
+    assert.equal(f.pacing.window,192*1024);
+    c.close({keepRoom:true});
 });

@@ -85,7 +85,8 @@ async function setup(site, launch) {
 for (const scenario of ['resume','disconnect','wrongPrefix','corrupt']) {
     test('固定协议校验与续传 ' + scenario, () => withSite(scenario,async(site,launch)=>{
         const {s,r,pair} = await setup(site,launch);
-        const bytes = Buffer.alloc(6*block+3,71);
+        const dualDrop = scenario === 'disconnect' && process.env.PABU_RTC_DUAL === '1';
+        const bytes = Buffer.alloc((dualDrop ? 32 : 6)*block+3,71);
         const choose = () => s.setInputFiles('#transferFileInput',{name:'test.bin',mimeType:'application/octet-stream',buffer:bytes});
         await choose();
         await pair();
@@ -97,8 +98,11 @@ for (const scenario of ['resume','disconnect','wrongPrefix','corrupt']) {
                 const channel = RtcTransfer.dc, send = channel.send.bind(channel);
                 channel.send = data => {
                     if (typeof data !== 'string') {
-                        const copy = data.slice(0);
-                        new Uint8Array(copy)[0] ^= 1;
+                        // 仅复制当前消息的有效区间，直接修改实际发送的副本。
+                        const copy = ArrayBuffer.isView(data)
+                            ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice()
+                            : new Uint8Array(data.slice(0));
+                        copy[0] ^= 1;
                         channel.send = send;
                         return send(copy);
                     }
@@ -109,15 +113,21 @@ for (const scenario of ['resume','disconnect','wrongPrefix','corrupt']) {
         } else {
             await r.evaluate(disconnect=>{
                 const rtc = RtcTransfer, credit = rtc.credit.bind(rtc);
+                if (disconnect === 'secondary') rtc.flow.requestLane = true;
                 rtc.credit = function(f) {
-                    if (!f.saved) return credit(f);
+                    if (!f.saved || (disconnect === 'secondary' && !f.lane?.bytes[1])) return credit(f);
                     rtc.credit = credit;
-                    if (disconnect) rtc.dc.close();
+                    if (disconnect === 'secondary') {
+                        if (!f.lane?.active || !f.lane.bytes.every(n=>n>0)) throw Error('未建立双连接');
+                        window.droppedSecondary = true;
+                        f.lane.dc.close();
+                    } else if (disconnect) rtc.dc.close();
                     else rtc.overlay.querySelector('[data-action=pause-file]').click();
                 };
-            },scenario === 'disconnect');
+            },dualDrop ? 'secondary' : scenario === 'disconnect');
             await s.click('[data-action=send]');
             await r.waitForFunction(()=>!!RtcTransfer.checkpoint);
+            if (dualDrop) assert.ok(await r.evaluate(()=>window.droppedSecondary && !RtcTransfer.finished));
             if (scenario === 'disconnect') await r.evaluate(()=>RtcTransfer.cancel());
             await r.waitForFunction(()=>!RtcTransfer.active);
             await r.evaluate(()=>RtcTransfer.termination);

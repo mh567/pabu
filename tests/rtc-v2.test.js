@@ -421,3 +421,13 @@ test('暂停仅接受当前接收方的匹配磁盘传输，普通取消不标�
         assert.deepEqual(s.result(ref,a.token),{state:'finished',reason:'cancelled'});
     }
 });
+
+test('双连接开关只在 fixed 的新版配置中显式启用',async t=>{
+    for(const [mode,value,enabled] of [['fixed','1',true],['fixed','0',false],['signal2','1',false]]) {
+        const app=await installation(t,{env:{PABU_RTC_V2:mode,PABU_RTC_DUAL:value}});
+        await app.start();
+        const config=await (await app.request('/api/rtc/config?v=2')).json();
+        assert.equal(config.dual===true,enabled);
+        assert.equal((await (await app.request('/api/rtc/config')).json()).dual,undefined);
+    }
+});
