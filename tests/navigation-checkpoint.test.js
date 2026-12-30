@@ -6190,3 +6190,93 @@ test('V3 默认副本短等后丢弃迟到结果，下次允许完整刷新',asy
     await visit(db,config('更新'),{v3:true},env);
     assert.ok(delay<=200);
 });
+
+for (const mode of ['不变','变化','取消','复核失败','本机并发'])
+test('044 恢复前复核站点 '+mode,async()=>{
+    let count=0;
+    const previews=[];
+    const f=await disconnectedPage(await conflictFixture(async url=>{
+        assert.equal(url,'/api/config');
+        count++;
+        if(count===2 && mode==='复核失败')throw Error('断网');
+        if(count===2 && mode==='本机并发')await f.db.write(config('并发'),3);
+        return Response.json(config(count===1 || mode==='不变' ? '乙':'丙'));
+    }));
+    const {app,db,ordinary}=f;
+    app.v3=true;
+    app.showUiDialog=async({preview})=>{
+        previews.push(preview.searchEngines[0].name);
+        return mode!=='取消'||previews.length===1;
+    };
+    await app.resetLocalNavigation();
+    const changed=['变化','取消'].includes(mode);
+    assert.equal(count,mode==='变化'?3:2);
+    const record=await db.read();
+    if(mode==='本机并发'){
+        assert.deepEqual(record.config,config('并发'));
+        assert.deepEqual(record.checkpoint,ordinary.checkpoint);
+        return;
+    }
+    assert.deepEqual(previews,changed?['乙','丙']:['乙']);
+    if(['取消','复核失败'].includes(mode))return assert.deepEqual(record,ordinary);
+    assert.deepEqual(record.config,config(changed?'丙':'乙'));
+    assert.deepEqual(record.checkpoint.config,ordinary.config);
+});
+
+for(const trigger of ['poll','manual','读取失败'])
+test('055 同库其他页确认待发后重新核对 '+trigger,async()=>{
+    const methods=[];
+    const {app,db,sync,cloud,ordinary}=await conflictFixture(async(url,options)=>{
+        methods.push(options.method||'GET');
+        if(trigger==='读取失败')throw Error('断网');
+        return Response.json(cloud);
+    });
+    const base=await db.writeSync({connection:{...sync.connection,comparison:null}},3,1);
+    app.applySyncRecord(base);
+    Object.assign(app,{v3:true,syncConflict:null,syncStatus:'syncing',scheduleSyncUpload(){assert.fail('重复调度')}});
+    cloud.config=app.config;
+    const disk=await db.writeSync({connection:{...base.connection,revision:9},pending:null,
+        uploadedPayloadKey:app.syncPayloadKey(),lastSuccessAt:Date.now()},4,1);
+    if(trigger==='poll')await app.onSyncOnline('poll');
+    else await app.runManualSync();
+    assert.deepEqual(methods,['GET']);
+    assert.deepEqual(await db.readSync(),disk);
+    assert.deepEqual(await db.read(),ordinary);
+    if(trigger==='读取失败'){
+        assert.equal(app.syncStatus,'failed');
+        assert.ok(!app.syncVerified);
+        return;
+    }
+    assert.equal(app.syncStatus,'synced');
+    assert.equal(app.syncPending,null);
+    assert.equal(app.syncConnection.revision,9);
+    assert.equal(app.syncVerified.connection,app.syncConnection);
+});
+
+for(const reason of ['新编辑','暂停','冲突','待发未清','上传在途','本机错误'])
+test('055 同库通知保留 '+reason,async()=>{
+    let requests=0;
+    const {app,db,sync,ordinary}=await conflictFixture(async()=>{requests++;throw Error("不应联网");});
+    const base=await db.writeSync({connection:{...sync.connection,comparison:null}},3,1);
+    app.applySyncRecord(base);
+    Object.assign(app,{v3:true,syncConflict:null,syncStatus:'pending'});
+    const disk=await db.writeSync({connection:{...base.connection,revision:9},pending:reason==='待发未清'?base.pending:null,
+        uploadedPayloadKey:app.syncPayloadKey()},4,1);
+    if(reason==='新编辑')app.config=config('新编辑');
+    if(reason==='暂停')await db.writeSync({connection:{...disk.connection,personalPaused:true}},5,1);
+    if(reason==='冲突')app.syncConflict={local:app.syncPayload()};
+    if(reason==='上传在途')app.syncUploadInFlight=app.syncContextSnapshot();
+    if(reason==='本机错误')app.localError='未保存';
+    const before=await db.readSync();
+    await app.onSyncOnline('peer');
+    app.stopSyncTimers();
+    assert.equal(requests,0);
+    assert.deepEqual(await db.readSync(),before);
+    assert.deepEqual(await db.read(),ordinary);
+    assert.ok(!app.syncVerified);
+    if(reason==='暂停')assert.equal(app.syncStatus,'paused');
+    else assert.equal(app.syncPending.operationId,base.pending.operationId);
+    if(reason==='新编辑')assert.deepEqual(app.config,config('新编辑'));
+    if(reason==='冲突')assert.ok(app.syncConflict);
+    if(reason==='本机错误')assert.equal(app.localError,'未保存');
+});

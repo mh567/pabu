@@ -243,6 +243,9 @@ body:has(.v3-share) :is(.rtc-dialog,.ui-dialog) :focus-visible { outline:2px sol
     border:1px solid var(--border);background:var(--pabu-pop-picked);border-radius:var(--pabu-row-radius);
     color:var(--text);min-width:0;font-size:var(--pabu-text-input)
 }
+:root body .share-shell.v3-share .share-desk textarea{
+    --border:light-dark(var(--pabu-pop-sub),var(--pabu-panel-edge))
+}
 :root .v3-share .share-desk textarea{padding:14px;line-height:1.5;max-height:40dvh}
 :root body .share-shell.v3-share .share-desk .protection{
     border:none;background:var(--pabu-pop-hover);padding:2px 14px;gap:0;border-radius:var(--pabu-row-radius)

@@ -949,7 +949,7 @@
             return '本机恢复点 · ' + new Date(point.savedAt).toLocaleString('zh-CN') + ' · ' + this.navigationCounts(point.config);
         }
 
-        async previewLocalChange(config, revision, title, detail = '', undo = false) {
+        async previewLocalChange(config, revision, title, detail = '', undo = false, readSite = null) {
             window.NavigationSchema.normalizeLegacy(config);
             window.NavigationSchema.validate(config);
             if (this.localPending || revision !== this.localRevision) throw new Error('导航已变化，请重新预览');
@@ -968,11 +968,26 @@
                 point ? '将更新以下恢复点，可先下载旧版本。\n' + this.checkpointLabel(point) : '',
                 connection ? '完成后需在同步中重新核对云端，不会直接上传。' : ''
             ];
-            if (!await this.showUiDialog({
-                title, message: lines.filter(Boolean).join('\n'), preview: config, previewLabel: '查看操作后的书签',
-                compareWith: this.v3 ? this.localSaved : null,
-                checkpoint: point, confirmText: undo ? '确认撤销' : '确认' + title, danger: true
-            })) return;
+            for (;;) {
+                if (!await this.showUiDialog({
+                    title, message: lines.filter(Boolean).join('\n'), preview: config, previewLabel: '查看操作后的书签',
+                    compareWith: this.v3 ? this.localSaved : null,
+                    checkpoint: point, confirmText: undo ? '确认撤销' : '确认' + title, danger: true
+                })) return;
+                if (!readSite) break;
+                const latest = await readSite();
+                window.NavigationSchema.normalizeLegacy(latest);
+                window.NavigationSchema.validate(latest);
+                const saved = await this.localStore.read();
+                if (saved?.revision !== revision || this.localPending || revision !== this.localRevision || draft !== this.localDraftKey() ||
+                    this.syncConnection !== connection || $('.ui-dialog-overlay')) {
+                    throw new Error('导航、设置或同步状态已变化，请重新预览');
+                }
+                // 公开配置接口以整份正文标识版本，始终只写入用户确认过的预览。
+                if (JSON.stringify(latest) === JSON.stringify(config)) break;
+                config = latest;
+                lines[0] = '站点默认导航已更新，请核对新预览后重新确认。';
+            }
             if (connection) {
                 if (!this.canRunOrdinarySync() || this.syncBusy || this.syncHalted || this.syncPending ||
                     this.syncUploadInFlight || this.syncConflict || this.syncConnection !== connection) {
@@ -1031,8 +1046,9 @@
         async resetLocalNavigation() {
             const revision = this.localRevision;
             try {
-                const config = await API.get('/api/config');
-                await this.previewLocalChange(config, revision, '恢复站点默认');
+                const readSite = () => API.get('/api/config', { cache: 'no-store' });
+                const config = this.v3 ? await readSite() : await API.get('/api/config');
+                await this.previewLocalChange(config, revision, '恢复站点默认', '', false, this.v3 ? readSite : null);
             } catch (error) { this.showToast('重置失败，原导航已保留：' + error.message, 'error'); }
         }
 
@@ -2261,7 +2277,19 @@
             const next = record?.connection;
             const pauseChanged = !!next?.personalPaused !== !!this.syncConnection?.personalPaused ||
                 (next?.resumeReview && next.resumeReview !== this.syncConnection?.resumeReview);
-            if (checkPause && next && !pauseChanged) return record;
+            if (checkPause && next && !pauseChanged) {
+                // 另一页可能已经提交了本页仍显示待发的同一份正文。只接入同归属的
+                // 已确认基线，避免以旧修订再次写库。云端证明仍由后续 GET 提供。
+                const pending = this.syncPending;
+                const acknowledged = this.v3 && pending && !this.pendingNeedsReview() &&
+                    !this.syncUploadInFlight && !this.syncConflict && !this.syncHalted && !this.syncConnection.comparison &&
+                    !next.personalPaused && !next.comparison && !record.pending && record.revision > this.syncRecordRevision &&
+                    next.revision > this.syncConnection.revision && next.revision > pending.baseRevision &&
+                    record.uploadedPayloadKey === pending.payloadKey && record.uploadedPayloadKey === this.syncPayloadKey() &&
+                    this.syncContentEqual(pending.content.config, this.config, pending.content.modules, this.localModulePayload()) &&
+                    !this.localError && !this.localPending && !this.localSettingsChanged();
+                if (!acknowledged) return record;
+            }
             const orphanCleared = this.hasOrphanPending() && record?.revision > this.syncRecordRevision &&
                 record.connEpoch === this.syncConnEpoch && !record.connection && !record.pending;
             this.syncRecordRevision = record?.revision || 0;
@@ -2540,6 +2568,7 @@
             this.syncBusy = true;
             this.setSyncState('connected');
             try {
+                if (this.v3 && this.syncPending) return await this.onSyncOnline('manual');
                 await this.syncPullCheck();
                 if (this.syncPending && !this.syncConflict && !this.syncConnection?.comparison) this.scheduleSyncUpload();
             } finally {
@@ -4495,7 +4524,7 @@
         async onSyncOnline(trigger = 'online') {
             const polling = trigger === 'poll';
             if (!polling && this.localStore?.writeBlocked) this.localStore.refreshMode?.();
-            if (!polling) {
+            if (!polling && trigger !== 'peer') {
                 this.syncBackoffMs = 0;
                 clearTimeout(this.syncRetryTimer); this.syncRetryTimer = null;
             }
@@ -4503,6 +4532,7 @@
             const context = this.syncContextSnapshot();
             const record = await this.refreshSyncRecord({ checkPause: true, visibleOnly: polling || trigger === 'visible' });
             if (!record || !this.syncContextHeld(context) || !this.canRunOrdinarySync()) return;
+            if (trigger === 'peer' && this.syncPending) return;
             if (trigger === 'visible' && !document.hidden) this.startSyncPolling();
             return this.syncPullCheck();
         }
@@ -4565,8 +4595,8 @@
                     return;
                 }
                 if (event.data.type !== 'changed') return;
-                // 别的标签页刚上传过：本机若无待上传改动就去看一眼，
-                // 免得两边显示不同的内容。
+                // 待发镜像也可能已经由另一页上传，先核对同库回执。
+                if (this.v3 && this.syncPending && !this.syncUploadInFlight) return this.onSyncOnline('peer');
                 if (!this.syncPending && !this.syncUploadInFlight) this.syncPullCheck();
             };
         }

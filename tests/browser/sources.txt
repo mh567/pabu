@@ -164,6 +164,7 @@ tests/browser/transfer-flows.cjs
 tests/browser/category-picker.cjs
 tests/browser/v3-home.cjs
 tests/browser/v3-preview.cjs
+tests/browser/v3-share-edge.cjs
 tests/browser/v3-upgrade.cjs
 tests/browser/wallpaper-contrast.cjs
 tests/browser/wallpaper-upgrade.cjs
