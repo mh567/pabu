@@ -339,8 +339,11 @@ function rtcAdmissionOpen() {
     catch (error) { return error.code === 'ENOENT'; }
     return false;
 }
-const RTC_CAPS = process.env.PABU_RTC_V2 === 'fixed' ? ['signal2','credit1','receipt1']
-    : process.env.PABU_RTC_V2 === 'signal2' ? ['signal2'] : [];
+// 仅缺省时启用。保留明确设置的空值、兼容模式和单连接配置。
+const RTC_PROTOCOL = process.env.PABU_RTC_V2 ?? 'fixed';
+const RTC_DUAL = RTC_PROTOCOL === 'fixed' && (process.env.PABU_RTC_DUAL ?? '1') === '1';
+const RTC_CAPS = RTC_PROTOCOL === 'fixed' ? ['signal2','credit1','receipt1']
+    : RTC_PROTOCOL === 'signal2' ? ['signal2'] : [];
 const RTC_TURN_SECRET = process.env.PABU_RTC_TURN_SECRET || '';
 const RTC_TURN_TTL_SECONDS = positiveIntEnv('PABU_RTC_TURN_TTL', 600);
 const RTC_DEFAULT_ICE_SERVERS = [
@@ -1739,7 +1742,7 @@ app.get('/api/rtc/config', publicReadLimit, (req, res) => {
     if (req.query.v === '2' && rtcAdmissionOpen()) {
         return res.json({maxFileBytes:RTC_MAX_FILE_BYTES, relayMaxBytes:TRANSFER_MAX_FILE_BYTES,
             ...(RTC_CAPS.includes('receipt1') ? {maxDiskBytes:RTC_DISK_BYTES} : {}),
-            ...(RTC_CAPS.includes('receipt1') && process.env.PABU_RTC_DUAL === '1' ? {dual:true} : {}),
+            ...(RTC_DUAL ? {dual:true} : {}),
             caps:RTC_CAPS, pollTimeoutMs:RTC_POLL_TIMEOUT_MS,
             iceServers:resolveRtcIceServers().filter(s => /^stuns?:/i.test(s.urls))});
     }

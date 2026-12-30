@@ -422,12 +422,39 @@ test('暂停仅接受当前接收方的匹配磁盘传输，普通取消不标�
     }
 });
 
-test('双连接开关只在 fixed 的新版配置中显式启用',async t=>{
+test('双连接显式开关只在 fixed 的新版配置中生效',async t=>{
     for(const [mode,value,enabled] of [['fixed','1',true],['fixed','0',false],['signal2','1',false]]) {
         const app=await installation(t,{env:{PABU_RTC_V2:mode,PABU_RTC_DUAL:value}});
         await app.start();
         const config=await (await app.request('/api/rtc/config?v=2')).json();
         assert.equal(config.dual===true,enabled);
         assert.equal((await (await app.request('/api/rtc/config')).json()).dual,undefined);
+    }
+});
+
+test('未配置时默认 fixed 和自适应双连接，兼容旧端和显式回退',async t=>{
+    for(const [protocol,dual,expected,enabled] of [
+        [undefined,undefined,caps,true],['fixed',undefined,caps,true],
+        [undefined,'0',caps,false],[undefined,'',caps,false],['fixed','invalid',caps,false],
+        ['signal2',undefined,['signal2'],false],['0','1',undefined,false],
+        ['',undefined,undefined,false],['invalid','1',undefined,false]
+    ]) {
+        const app=await installation(t,{env:{PABU_RTC_V2:protocol,PABU_RTC_DUAL:dual}});
+        await app.start();
+        const config=async suffix=>(await (await app.request('/api/rtc/config'+suffix)).json());
+        const current=await config('?v=2');
+        assert.deepEqual(current.caps,expected);
+        assert.equal(current.dual,enabled?true:undefined);
+        assert.equal(current.maxDiskBytes!==undefined,expected===caps);
+        const legacy=await config('');
+        assert.equal(legacy.caps,undefined);
+        assert.equal(legacy.dual,undefined);
+        if(enabled) {
+            fs.writeFileSync(app.dir+'/.rtc-v2-disabled','');
+            const stopped=await config('?v=2');
+            assert.equal(stopped.caps,undefined);
+            assert.equal(stopped.dual,undefined);
+        }
+        await app.stop();
     }
 });

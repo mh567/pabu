@@ -3,14 +3,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {withSite, log, finishDirect} = require('../helpers/transfer-host.cjs');
 
-const dual = process.env.PABU_RTC_DUAL === '1';
+const diskOnly = (process.env.PABU_RTC_V2 ?? 'fixed') === 'fixed';
+const dual = diskOnly && (process.env.PABU_RTC_DUAL ?? '1') === '1';
 const failLane = process.env.RTC_FAIL_LANE === '1';
 const sizeMiB = Number(process.env.RTC_STREAM_MIB || 8);
 assert.ok([8, 32, 257].includes(sizeMiB));
 const size = sizeMiB * 1024 * 1024 + 7;
 const delay = Number(process.env.RTC_DELAY || 0);
 assert.ok([0, 2].includes(delay));
-const diskOnly = process.env.PABU_RTC_V2 === 'fixed';
 assert.ok(!process.env.PABU_RTC_V2 || diskOnly);
 assert.ok(sizeMiB !== 257 || diskOnly);
 if (diskOnly) {

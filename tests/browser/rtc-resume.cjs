@@ -249,14 +249,22 @@ test('四个入口多选队列布局与取消',()=>withSite('layout',async(site,
             await captureDialog(page,'queue'+route.replaceAll('/','_')+'-'+width);
         }
         await page.setViewportSize({width:720,height:640});
-        await page.evaluate(()=>{ document.documentElement.style.zoom='2'; });
+        // 让视口变更和两倍缩放先完成布局，避免 Tab 按旧位置滚动。
+        await page.evaluate(async()=>{
+            document.documentElement.style.zoom='2';
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        });
         await page.keyboard.press('Tab');
         const wrapped = await page.evaluate(()=>document.activeElement.dataset.action==='copy');
         await page.keyboard.press('Shift+Tab');
         const reverse = await page.evaluate(()=>document.activeElement.dataset.action==='cancel');
-        const reachable = await page.locator('[data-action=cancel]').evaluate(el=>{
-            const b=el.getBoundingClientRect();
-            return el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+        const reachable = await page.locator('[data-action=cancel]').evaluate(async el=>{
+            for (let frame=0; frame<2; frame++) {
+                await new Promise(requestAnimationFrame);
+                const b=el.getBoundingClientRect();
+                if (!el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))) return false;
+            }
+            return true;
         });
         await captureDialog(page,'zoom'+route.replaceAll('/','_'));
         await page.locator('[data-action=cancel]').focus();
