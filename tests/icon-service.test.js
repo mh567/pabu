@@ -665,8 +665,42 @@ test('icon service route: isolates fetched SVG and marks all retryable responses
     assert.match(route, /sandbox/);
     assert.match(route, /X-Pabu-Icon-Source/);
     assert.match(route, /res\.once\('close', abortIfClosed\)/);
-    assert.match(route, /getIcon\(origin, \{ signal: controller\.signal \}\)/);
+    assert.match(route, /getIcon\(origin, \{ revalidate: req\.query\.revalidate === '1', signal: controller\.signal \}\)/);
     assert.match(route, /Cache-Control',\s*'private, max-age=86400/);
     assert.match(route, /Retry-After/);
     assert.match(route, /iconNotModified/);
+});
+
+test('懒复查等待同一站点的最新结果，普通读取仍可直接使用旧图', async () => {
+    const service = createService();
+    const origin = 'https://lazy.example';
+    service.cache.set(origin, { data: PNG, validatedAt: 1, contentType: 'image/png' });
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    service._discover = async () => {
+        calls++;
+        await gate.promise;
+        return { data: SVG, contentType: 'image/svg+xml', source: 'html' };
+    };
+    const pending = [1, 2].map(() => service.getIcon(origin, { revalidate: true }));
+    assert.equal((await service.getIcon(origin)).stale, true);
+    gate.resolve();
+    for (const result of await Promise.all(pending)) assert.deepEqual(result.data, SVG);
+    assert.equal((await service.getIcon(origin, { revalidate: true })).stale, false);
+    assert.equal(calls, 1);
+});
+
+test('懒复查最后一个等待者退出时取消过期图片抓取', async () => {
+    const service = createService(), origin = 'https://leave.example';
+    service.cache.set(origin, { data: PNG, validatedAt: 1, contentType: 'image/png' });
+    const controller = new AbortController();
+    let upstream;
+    service._discover = async (_, deadline, signal) => new Promise(resolve => {
+        upstream = signal;
+        signal.addEventListener('abort', () => resolve(null), {once:true});
+    });
+    const pending = service.getIcon(origin, {revalidate:true, signal:controller.signal});
+    controller.abort();
+    await assert.rejects(pending, {code:'client_closed'});
+    assert.equal(upstream.aborted, true);
 });

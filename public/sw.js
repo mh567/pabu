@@ -1,17 +1,17 @@
-const CACHE = 'pabu-v850';
+const CACHE = 'pabu-v862';
 const ADMIN_STYLE = 'sha384-mBJtTHyEsMHWKQ4KWAY/GY8Cx6oA15n0O5KNenRNXYXybdfSSmWvgoNPYVstNdi7';
 const ICON_CACHE = 'pabu-bookmark-icons-v1';
 const SHELL = {
-    "/core/navigation-schema.js?v=850": "sha384-ond/Z2iPgFWrz6DYUpXhHZuWslFUmiPbVk1hSoBxGcco5xrDdMfF99bVqkOyznvJ",
-    "/core/share-code.js?v=850": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
-    "/core/local-navigation.js?v=850": "sha384-csyCQbwAuOKLdTT5iv8IZUJqk69fOMxlgmcyDtiyWvpufO8coIjEJPjaxeFXR52v",
-    "/core/app.js?v=850": "sha384-7LGymJJ1eM1eVTLwLDPrhyJtxoT2SxRCeEnbLZYu876UEpiDjCcawf+8QCNUj2aj",
+    "/core/navigation-schema.js?v=862": "sha384-ond/Z2iPgFWrz6DYUpXhHZuWslFUmiPbVk1hSoBxGcco5xrDdMfF99bVqkOyznvJ",
+    "/core/share-code.js?v=862": "sha384-Ia4UnzxZ+qoTWb9a9djZM7vEMKHr3Evv6hJiltUbgBSZRD0ldMBigheTixgud+Kj",
+    "/core/local-navigation.js?v=862": "sha384-csyCQbwAuOKLdTT5iv8IZUJqk69fOMxlgmcyDtiyWvpufO8coIjEJPjaxeFXR52v",
+    "/core/app.js?v=862": "sha384-7LGymJJ1eM1eVTLwLDPrhyJtxoT2SxRCeEnbLZYu876UEpiDjCcawf+8QCNUj2aj",
     "/styles.css": "sha384-ON5Gnzw8SRdiMnxYVrVwHAXkRCQaXSHd7N5TITIcdLxLLvvdav6yJiF7by3OYBHk",
     "/themes.css": "sha384-HNzjosnmUL9iD7iy/oGm1g4rgb80SmpWKeZG/frZXSU2BK/4wm/3Xk3Fbz4gUa/W",
     "/home-controls.css": "sha384-LAKz6AOkEjjLHnea1SIys8HI+Q5a0MadLTLVVKA9derxjULnXe2ZUgnvs+anyOIb",
     "/wallpaper.js": "sha384-fyF8vhpUNqQ3xIErZjLUzV332NhF3N3ph33e8dgZAW6wJjqsL/t7pMyNGWgh5AAx",
-    "/index.html": "sha384-WNT+wbw5aKN1JUB2d6MqcPwicAcGe9TGukcfmm5PryRuX7iCyzZZD98n6UaNqnXZ",
-    "/": "sha384-WNT+wbw5aKN1JUB2d6MqcPwicAcGe9TGukcfmm5PryRuX7iCyzZZD98n6UaNqnXZ"
+    "/index.html": "sha384-olTCRXbf+pqDtgRC2o1z2CBozEFacCKuTajbLO9UXPmSjBZZfDYsfCCQ8kD444BI",
+    "/": "sha384-olTCRXbf+pqDtgRC2o1z2CBozEFacCKuTajbLO9UXPmSjBZZfDYsfCCQ8kD444BI"
 };
 const V3 = {
     "/v3/manifest.json": "sha384-8zbeeiH91AOVIbIT8w35JJhJQi8zLqpncJyIWb9H2B98Z/HF78bzByyQKxLaSqDf",
@@ -289,6 +289,8 @@ self.addEventListener('fetch', event => {
         }
         return response;
     });
+    // 显式图标复查必须看到源站当前字节，普通离线展示仍使用静态缓存。
+    if (event.request.cache === 'no-store' && ['/pabu-tab.svg', '/pabu.svg'].includes(url.pathname)) return;
     if (IMMUTABLE_PATHS.has(url.pathname)) {
         event.respondWith(caches.match(event.request, { cacheName: CACHE }).then(cached => cached || fetchAndCache()));
         return;

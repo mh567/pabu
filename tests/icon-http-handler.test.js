@@ -102,3 +102,11 @@ test('icon HTTP handler stops waiting when the requesting client disconnects', a
     await Promise.race([signalAborted, new Promise((_, reject) => setTimeout(() => reject(new Error('handler did not abort the icon waiter')), 1000))]);
     assert.equal(requestSignal.aborted, true);
 });
+
+test('懒复查通过普通请求传递等待选项，不强制刷新', async t => {
+    let options;
+    const base = await serve(t, service({getIcon: async (_, value) => { options = value; return icon; }}));
+    const result = await fetch(iconUrl(base) + '&revalidate=1', {headers:{'If-None-Match':icon.etag}});
+    assert.equal(result.status, 304);
+    assert.equal(options.revalidate, true);
+});

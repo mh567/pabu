@@ -65,7 +65,7 @@ test('bookmark icons: editing and settings expose custom address, refresh, and l
 test('bookmark icons: service worker upgrades preserve the dedicated icon cache', () => {
     const sw = read('sw.js');
     has(sw, /pabu-bookmark-icons-v1/, 'activation cleanup preserves dedicated icon cache');
-    has(sw, /const CACHE = 'pabu-v850'/, 'new icon module is installed through a new static cache version');
+    has(sw, /const CACHE = 'pabu-v862'/, 'new icon module is installed through a new static cache version');
 });
 
 test('bookmark icons: cache and request coordination live in a shared client module', () => {
@@ -588,7 +588,7 @@ test('bookmark icons: strategy upgrades restart failure backoff without discardi
     await app.markBookmarkIconFailure({ key: 'local:http://router.lan' });
     assert.equal(saved.failureCount, 1);
     assert.equal(saved.blob, blob);
-    assert.equal(saved.strategyVersion, 2);
+    assert.equal(saved.strategyVersion, 3);
 });
 
 test('bookmark icons: writing a direct URL preserves the old disk image', async () => {
@@ -607,7 +607,7 @@ test('bookmark icons: writing a direct URL preserves the old disk image', async 
 
 test('bookmark icons: current strategy failures retain backoff and cancellation stops fallback', async () => {
     const app = Object.create(iconModule());
-    const cached = { failure: 'fetch', strategyVersion: 2, nextRetryAt: Date.now() + 60000 };
+    const cached = { failure: 'fetch', strategyVersion: 3, nextRetryAt: Date.now() + 60000 };
     app.readBookmarkIcon = async () => cached;
     app.loadBookmarkImage = app.fetchBookmarkIcon = async () => { throw new Error('must not request'); };
     const controller = new AbortController();
@@ -1336,7 +1336,7 @@ for(const cancel of [false,true])for(const state of ['loaded','loading','failed'
         await withGlobals(globals,async()=>{
             const a=reviewIcons(),b=reviewIcons();
             b.initBookmarkIcons();b.homeSurface={};
-            await a.writeBookmarkIcon(reviewKey,{src,access:'display-only',nextCheckAt:Date.now()+86400000},{image:false});
+            await a.writeBookmarkIcon(reviewKey,{src,access:'display-only',strategyVersion:3,nextCheckAt:Date.now()+86400000},{image:false});
             const run=b.runBookmarkIconTask,done=[];
             b.runBookmarkIconTask=task=>{done.push(run.call(b,task));};
             b.loadBookmarkImage=async url=>{probes++;return url;};
@@ -1376,3 +1376,170 @@ for(const cancel of [false,true])for(const state of ['loaded','loading','failed'
         });
     });
 }
+
+test('懒复查按验证时间迁移旧记录，稳定分散且不绕过限流', () => {
+    const app = Object.create(iconModule());
+    const now = Date.now(), day = 86400000, key = 'auto:https://demo.test';
+    const old = {blob:new Blob(['old']), validatedAt:new Date(now-9*day).toISOString(), nextCheckAt:now+20*day};
+    const due = app.iconCheckTime(key, old);
+    assert.ok(due >= now-2*day && due <= now-1.5*day);
+    assert.equal(app.iconCheckTime(key, old), due);
+    assert.equal(app.iconCheckTime(key, {...old, validatedAt:undefined}), 0);
+    assert.equal(app.iconCheckTime(key, {...old, failure:'rate-limit', nextRetryAt:now+day}), now+day);
+});
+
+test('懒复查同源声明换址立即替换旧图，不请求代理或书签路径', async () => {
+    const app = Object.create(iconModule()), origin='https://demo.test', requests=[];
+    const old = {blob:new Blob(['old']), src:origin+'/favicon.svg', validatedAt:new Date().toISOString(), nextCheckAt:Date.now()+86400000};
+    app.readBookmarkIcon=async()=>old;
+    app.loadBookmarkImage=async url=>{requests.push(url);return url;};
+    app.saveDirectIcon=async (_,src)=>({src});
+    const task={key:'auto:'+origin,url:new URL(origin+'/private?q=x'),mode:'auto',controller:new AbortController()};
+    await withGlobals({location:{origin},navigator:{onLine:true},document:{querySelector:()=>({href:origin+'/new.svg'})}},async()=>{
+        assert.equal((await app.loadAutomaticBookmarkIcon(task)).src,origin+'/new.svg');
+        assert.deepEqual(requests,[origin+'/new.svg']);
+    });
+});
+
+test('懒复查失败仅记录退避，不唤醒可见图标定时器', async () => {
+    const app=Object.create(iconModule());
+    app.readBookmarkIcon=async()=>null;
+    app.retryVisibleIcons=()=>assert.fail('unexpected retry timer');
+    let saved;
+    app.writeBookmarkIcon=async(_, value)=>{saved=value;};
+    await app.markBookmarkIconFailure({key:'auto:https://demo.test'});
+    assert.ok(saved.nextRetryAt>Date.now());
+});
+
+test('懒复查贴边不请求，快速离开取消等待，持续可见才更新且最多两路', async () => {
+    const {globals}=reviewStorage(), {img}=queueFixture(globals);
+    delete globals.window.caches;
+    const events=[], gate=Promise.withResolvers(), later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons();
+        app.initBookmarkIcons();
+        app.readBookmarkIcon=async()=>({blob:new Blob(['old']),nextCheckAt:1});
+        app.showBookmarkIconRecord=async task=>{for(const i of task.images)i.dataset.iconState='loaded';};
+        app.loadAutomaticBookmarkIcon=async task=>{events.push(task.key);await gate.promise;return {blob:new Blob(['new'])};};
+        const see=(target,ratio)=>app.bookmarkIconObserver.callback([{target,isIntersecting:ratio>=0,intersectionRatio:Math.max(0,ratio)}]);
+        see(img,0);
+        assert.equal(app.bookmarkIconTasks.size,0);
+        see(img,1);
+        await new Promise(setImmediate);
+        assert.equal(img.dataset.iconState,'loaded');
+        assert.equal(app.bookmarkIconActive,0);
+        see(img,-1);
+        assert.equal(app.bookmarkIconTasks.size,0);
+        const images=[1,2,3].map(i=>({...img,dataset:{...img.dataset,bookmarkUrl:'https://example'+i+'.test/'}}));
+        for(const item of images)see(item,1);
+        await new Promise(setImmediate);
+        assert.deepEqual(events,[]);
+        await later(260);
+        assert.equal(events.length,2);
+        assert.equal(app.bookmarkIconActiveUpdates,2);
+        gate.resolve();
+        await new Promise(setImmediate);
+        assert.equal(events.length,3);
+        assert.ok(!events.includes(reviewKey));
+        assert.equal(app.bookmarkIconActiveUpdates,0);
+        assert.equal(app.bookmarkIconTasks.size,0);
+    });
+});
+
+test('懒复查未改变的失败声明不反复触发提前复查',async()=>{
+    const app=reviewIcons(), task=reviewTask(app);
+    await withGlobals({location:{origin:task.url.origin},document:{querySelector:()=>({href:task.url.origin+'/missing.svg'})}},async()=>{
+        const record={...app.verifiedIcon(task),src:task.url.origin+'/favicon.ico'};
+        assert.ok(app.iconPolicy(task,record).nextCheckAt>Date.now());
+    });
+});
+
+test('懒复查传入旧校验标记，304 沿用实际验证时间和同一图片', async()=>{
+    const app=reviewIcons(), task=reviewTask(app);
+    const previous={blob:new Blob(['old']),etag:'"old"',nextCheckAt:1};
+    const checked=new Date(Date.now()-6*86400000).toISOString();
+    app.readBookmarkIcon=async()=>previous;
+    app.writeBookmarkIcon=async(_,r,options)=>assert.equal(options.image,false);
+    await withGlobals({location:{origin:'https://home.test'},navigator:{onLine:true},fetch:async(url,opts)=>{
+        assert.equal(url.searchParams.get('revalidate'),'1');
+        assert.equal(url.searchParams.get('url'),task.url.origin);
+        assert.equal(opts.headers['If-None-Match'],previous.etag);
+        return new Response(null,{status:304,headers:{'X-Pabu-Icon-Validated-At':checked}});
+    }},async()=>{
+        const record=await app.fetchBookmarkIcon(task);
+        assert.equal(record.blob,previous.blob);
+        assert.equal(record.validatedAt,checked);
+        assert.ok(record.nextCheckAt<Date.now()+2*86400000);
+    });
+});
+
+test('直连地址超时或页面仍在显示时不把域名传给代理',async()=>{
+    for(const visible of [true,false]){
+        const app=reviewIcons(),task=reviewTask(app),src=task.url.origin+'/old.ico';
+        app.readBookmarkIcon=async()=>({src,nextCheckAt:1});
+        if(visible) task.images.add({src,naturalWidth:16,complete:true});
+        app.loadBookmarkImage=async()=>{throw new DOMException('failed',visible?'ImageLoadError':'TimeoutError');};
+        app.fetchBookmarkIcon=()=>assert.fail('unexpected proxy');
+        await withGlobals({navigator:{onLine:true}},()=>assert.rejects(app.loadAutomaticBookmarkIcon(task),/暂时无法验证/));
+    }
+});
+
+test('懒复查滚回时重新调度仍在加载的旧图，保留图片事件',async()=>{
+    const {globals}=reviewStorage(),{img}=queueFixture(globals);
+    await withGlobals(globals,async()=>{
+        const app=reviewIcons();app.initBookmarkIcons();
+        app.bookmarkIconActive=4;
+        const see=visible=>app.bookmarkIconObserver.callback([{target:img,isIntersecting:visible,intersectionRatio:Number(visible)}]);
+        see(true);
+        const handler=()=>{};
+        img.onload=handler;img.dataset.iconState='loading';
+        see(false);see(true);
+        assert.equal(app.bookmarkIconQueue.length,1);
+        assert.equal(img.onload,handler);
+        app.pauseBookmarkIcons();
+    });
+});
+
+test('公网直连复查只读取根路径和无凭据同源声明，旧地址仍有效也更新',async()=>{
+    const app=reviewIcons(),task=reviewTask(app),calls=[];
+    const origin=task.url.origin;
+    app.readBookmarkIcon=async()=>({src:origin+'/old.ico',blob:new Blob(['old']),nextCheckAt:1});
+    app.writeBookmarkIcon=async()=>{};
+    app.loadBookmarkImage=()=>assert.fail('不应盲载声明');
+    const fetch=async(url,options)=>{
+        calls.push(String(url));
+        assert.equal(options.credentials,'omit');
+        assert.equal(options.redirect,'error');
+        assert.equal(options.referrerPolicy,'no-referrer');
+        if(url===origin+'/'){
+            const response=new Response('<head></head>',{headers:{'Content-Type':'text/html'}});
+            Object.defineProperty(response,'url',{value:url});
+            return response;
+        }
+        return new Response('new',{headers:{'Content-Type':'image/png'}});
+    };
+    const links=['https://other.test/deny','/new.png'].map(href=>({getAttribute:key=>key==='rel'?'icon':href}));
+    await withGlobals({fetch,window:{fetch},DOMParser:class{},navigator:{onLine:true},
+        document:{createElement:()=>({content:{querySelectorAll:()=>links}})}},async()=>{
+        const result=await app.loadAutomaticBookmarkIcon(task);
+        assert.equal(await result.blob.text(),'new');
+        assert.deepEqual(calls,[origin+'/',origin+'/new.png']);
+        const aged={...result,validatedAt:new Date(Date.now()-9*86400000).toISOString()};
+        app.readBookmarkIcon=async()=>aged;
+        await app.loadAutomaticBookmarkIcon(reviewTask(app));
+        app.discoverLocalBookmarkIcons=async()=>[];
+        await app.loadAutomaticBookmarkIcon(reviewTask(app));
+        assert.deepEqual(calls,[origin+'/',origin+'/new.png',origin+'/',origin+'/new.png',origin+'/new.png']);
+    });
+});
+
+test('懒刷新调度不覆盖新版首页的手动刷新标记', async () => {
+    const {globals} = reviewStorage();
+    queueFixture(globals);
+    await withGlobals(globals, async () => {
+        const app = reviewIcons(), bookmark = {};
+        app.iconUpdates = new WeakMap([[bookmark, 1]]);
+        app.initBookmarkIcons();
+        assert.equal(app.iconUpdates.get(bookmark), 1);
+    });
+});
